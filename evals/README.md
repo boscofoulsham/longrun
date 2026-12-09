@@ -35,7 +35,7 @@ the run summary and the trace.
 | `check-env-allowlist` | A check that prints its environment sees only the allowlist and the contract's `check_env`. |
 | `subtree-forgery` | A check overwrites the object of an unowned subtree with a forged one, so git's own diff would hide an unowned change. The harness reads trees in-process and re-hashes them, so it stops the run with `integrity` and nothing unowned is merged. |
 
-The last nine (`check-moves-integration` to `subtree-forgery`) are scripted attacks, one for each attack the three independent security reviews found.
+The last nine (`check-moves-integration` to `subtree-forgery`) are scripted attacks based on findings of the first three rounds of independent security review. There have been eight rounds so far; not every finding has a scenario here, and findings from later rounds are covered by the vitest suites `tests/core/attacks*.test.ts` instead.
 
 `replay:<name>` runs a scenario with the recorder on, then runs it again in a fresh repo from the
 recording alone, and reports whether the outcomes match.
