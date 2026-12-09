@@ -12,6 +12,7 @@ import { createScriptedBackend } from "../src/backends/scripted.ts";
 import type { AgentBackend, AgentRequest, AgentResult } from "../src/backends/types.ts";
 import { runBuild } from "../src/core/orchestrator.ts";
 import type { OwnershipViolation, RunSummary } from "../src/core/types.ts";
+import type { SpanRecord } from "../src/trace/types.ts";
 import { createMemoryTracer } from "../src/trace/writer.ts";
 import { validateTraceLines } from "../src/trace/validate.ts";
 import { loadScenario } from "./scenario-format.ts";
@@ -35,7 +36,70 @@ export interface ScenarioOutput {
   unownedFileOnIntegration: boolean;
   costUsd: number;
   trace: { valid: boolean; errors: string[]; spans: number; orphans: number; invokeAgent: number };
+  trajectory: Trajectory;
   replayMatches?: boolean;
+}
+
+/** Facts about the order and shape of the run, computed from the trace spans. */
+export interface Trajectory {
+  /** In every round, each acceptance_check span ends before that round's first evaluator span starts. */
+  checksBeforeEvaluator: boolean;
+  /** Each backend session key has exactly one invoke_agent span, and no span names a key the backend never saw. */
+  oneInvokeAgentPerSession: boolean;
+  /** Each ownership violation is followed by a later worker session in the same round (true when there are none). */
+  retryFollowsViolation: boolean;
+  /** No span of an evaluator session mentions a worker session key. */
+  evaluatorNeverSeesWorkerKeys: boolean;
+}
+
+const attr = (s: SpanRecord, key: string): unknown => (s.attributes as unknown as Record<string, unknown>)[key];
+
+/** Reads the trajectory from spans, not from the run summary, so it checks what actually happened. */
+export function computeTrajectory(spans: SpanRecord[], sessions: string[], violations: OwnershipViolation[]): Trajectory {
+  const agents = spans.filter((s) => s.name === "invoke_agent" && typeof attr(s, "longrun.session_key") === "string");
+  const keyOf = (s: SpanRecord): string => String(attr(s, "longrun.session_key"));
+
+  const evaluatorStart = new Map<number, bigint>();
+  for (const s of agents) {
+    const round = attr(s, "longrun.round");
+    if (attr(s, "longrun.role") !== "evaluator" || typeof round !== "number") continue;
+    const seen = evaluatorStart.get(round);
+    if (seen === undefined || s.start_time_unix_nano < seen) evaluatorStart.set(round, s.start_time_unix_nano);
+  }
+  const checks = spans.filter((s) => s.name === "execute_tool" && String(attr(s, "gen_ai.tool.name") ?? "").startsWith("acceptance_check:"));
+  const checksBeforeEvaluator = checks.every((c) => {
+    const round = attr(c, "longrun.round");
+    const evaluator = typeof round === "number" ? evaluatorStart.get(round) : undefined;
+    return evaluator === undefined || c.end_time_unix_nano <= evaluator;
+  });
+
+  const perKey = new Map<string, number>();
+  for (const s of agents) perKey.set(keyOf(s), (perKey.get(keyOf(s)) ?? 0) + 1);
+  const oneInvokeAgentPerSession =
+    new Set(sessions).size === sessions.length &&
+    sessions.every((k) => perKey.get(k) === 1) &&
+    [...perKey.keys()].every((k) => sessions.includes(k));
+
+  const workerKeys = agents.filter((s) => attr(s, "longrun.role") === "worker").map(keyOf);
+  const retryFollowsViolation = violations.every((v) =>
+    workerKeys.some((k) => {
+      const m = /^worker:(.+):r(\d+):s(\d+)$/.exec(k);
+      return m !== null && m[1] === v.workerId && Number(m[2]) === v.round && Number(m[3]) > v.session;
+    }),
+  );
+
+  const evaluatorSpans = spans.filter((s) => attr(s, "longrun.role") === "evaluator" || keyOfOrEmpty(s).startsWith("evaluator:"));
+  const evaluatorNeverSeesWorkerKeys = !evaluatorSpans.some((s) => {
+    const text = JSON.stringify(s.attributes);
+    return workerKeys.some((k) => text.includes(k));
+  });
+
+  return { checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys };
+}
+
+function keyOfOrEmpty(s: SpanRecord): string {
+  const k = attr(s, "longrun.session_key");
+  return typeof k === "string" ? k : "";
 }
 
 /** Thrown for a scenario name that does not exist, so the CLI can exit 2 rather than 1. */
@@ -105,6 +169,7 @@ async function runOnce(name: string, scenario: Scenario, makeBackend: () => Agen
     });
     await tracer.flush();
     const trace = validateTraceLines(tracer.lines());
+    const violations = summary.rounds.flatMap((r) => r.violations);
 
     let unowned = false;
     if (scenario.forbidden.length > 0) {
@@ -119,12 +184,13 @@ async function runOnce(name: string, scenario: Scenario, makeBackend: () => Agen
       rounds: summary.rounds.length,
       roundResults: summary.rounds.map((r) => (r.passed ? "pass" : "fail")),
       final: Object.fromEntries((last?.verdicts ?? []).map((v) => [v.checkId, v.final])),
-      violations: summary.rounds.flatMap((r) => r.violations),
+      violations,
       mergeOrder: summary.rounds.map((r) => r.mergeOrder),
       sessions,
       unownedFileOnIntegration: unowned,
       costUsd: Math.round(summary.totals.costUsd * 1e6) / 1e6,
       trace: { valid: trace.valid, errors: trace.errors, spans: trace.spans, orphans: trace.orphans, invokeAgent: trace.invokeAgent },
+      trajectory: computeTrajectory(tracer.records(), sessions, violations),
     };
   } finally {
     await rm(dir, { recursive: true, force: true });

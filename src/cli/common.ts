@@ -99,9 +99,9 @@ export function summariseContract(contract: Contract, out: Output): void {
 }
 
 /** The short block printed after build, merge and demo. */
-export function summariseRun(summary: RunSummary, out: Output): void {
+export function summariseRun(summary: RunSummary, out: Output, title = "Result"): void {
   const ok = summary.status === "passed" || summary.status === "merged";
-  out.line(out.style("bold", "Result"));
+  out.line(out.style("bold", title));
   out.line(`  run:      ${summary.runId}`);
   out.line(`  status:   ${ok ? out.pass(summary.status) : out.fail(summary.status)} (${summary.stopReason})`);
   out.line(`  rounds:   ${summary.rounds.length}`);

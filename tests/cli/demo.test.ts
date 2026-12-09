@@ -8,10 +8,6 @@ import { cleanupTempDirs, makeIo, tempDir } from "./helpers.ts";
 afterEach(cleanupTempDirs);
 
 const RECORDING = join(packageRoot(), "examples", "demo-goal", "recording");
-const haveRecording = existsSync(join(RECORDING, "manifest.json"));
-const title = haveRecording
-  ? "runs plan, build and merge from the committed recording and says no model was called"
-  : "SKIPPED: examples/demo-goal/recording is absent, so the end-to-end demo cannot run in this checkout";
 
 describe("longrun demo", () => {
   it("resolves the package root from the module, not the working directory", () => {
@@ -27,7 +23,9 @@ describe("longrun demo", () => {
     expect(c.stderr()).toMatch(/is not empty|demo files are missing/);
   });
 
-  it.skipIf(!haveRecording)(title, { timeout: 120_000 }, async () => {
+  it("runs plan, build and merge from the committed recording and says no model was called", { timeout: 120_000 }, async () => {
+    // A missing recording must fail here, never skip.
+    expect(existsSync(join(RECORDING, "manifest.json")), "examples/demo-goal/recording is missing").toBe(true);
     const dir = join(tempDir(), "demo");
     const c = makeIo({ cwd: tempDir(), env: { ANTHROPIC_API_KEY: "" } });
     const code = await main(["demo", "--dir", dir], c.io);
@@ -35,6 +33,9 @@ describe("longrun demo", () => {
     expect(code).toBe(0);
     expect(c.stdout()).toContain("No model is called");
     expect(c.stdout()).toContain("replayed a recording: no model was called");
+    expect(c.stdout().match(/^Result$/gm)).toHaveLength(1);
+    expect(c.stdout()).toContain("After merge");
+    expect(c.stdout().trimEnd().split("\n").pop()).toBe("node src/cli.ts plan --help");
     expect(c.stdout()).toContain(join(dir, "contract.yaml"));
     expect(existsSync(join(dir, "contract.yaml"))).toBe(true);
     expect(existsSync(join(dir, "contract.yaml.plan.json"))).toBe(true);

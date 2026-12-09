@@ -70,7 +70,21 @@ One line of JSON on stdout:
 | `unownedFileOnIntegration` | True if a path in the scenario's `forbidden` list differs between the base commit and the integration branch. |
 | `costUsd` | Total cost of the scripted sessions. |
 | `trace` | Trace validation: `valid`, `errors`, `spans`, `orphans`, `invokeAgent`. |
+| `trajectory` | Four booleans computed from the trace spans, not the summary (below). |
 | `replayMatches` | Only for `replay:` runs: status, stop reason, rounds, round results, final verdicts, violations, merge order and sessions all equal. |
+
+## Trajectory
+
+`trajectory` checks how the run unfolded, from the spans:
+
+| Field | True when |
+|---|---|
+| `checksBeforeEvaluator` | In every round, each `acceptance_check` span ends before that round's first evaluator `invoke_agent` span starts. |
+| `oneInvokeAgentPerSession` | Each session key the backend saw has exactly one `invoke_agent` span (matched by `longrun.session_key`), and no span names a key the backend never saw. |
+| `retryFollowsViolation` | Every ownership violation is followed by a later session of the same worker in the same round. True when there are no violations. The violations themselves come from the run summary; the sessions come from the spans. |
+| `evaluatorNeverSeesWorkerKeys` | No attribute of an evaluator session's spans mentions a worker session key. |
+
+`markscheme.yml` asserts these on `happy-path`, `fix-loop`, `ownership-violation` and `dependency-order`.
 
 ## Scenario format
 

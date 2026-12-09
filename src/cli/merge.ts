@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { RunSummary } from "../core/types.ts";
 import { flag, helpText, parseCommandArgs, REPO_OPTION, str, type CommandSpec } from "./args.ts";
 import { reportError, resolveRepo } from "./common.ts";
@@ -26,9 +27,17 @@ export async function executeMerge(
   out: Output,
 ): Promise<RunSummary> {
   const { mergeRun } = await import("../core/orchestrator.ts");
-  const mergeOpts: Parameters<typeof mergeRun>[0] = { repoDir: opts.repo, runId: opts.runId, force: opts.force };
+  const { createFileTracer } = await import("../trace/writer.ts");
+  // Append to the run's own trace so the merge spans sit beside the build's.
+  const tracer = createFileTracer(join(opts.repo, ".traces", `${opts.runId}.jsonl`));
+  const mergeOpts: Parameters<typeof mergeRun>[0] = { repoDir: opts.repo, runId: opts.runId, force: opts.force, tracer };
   if (opts.into) mergeOpts.into = opts.into;
-  const summary = await mergeRun(mergeOpts);
+  let summary: RunSummary;
+  try {
+    summary = await mergeRun(mergeOpts);
+  } finally {
+    await tracer.flush();
+  }
   const merge = summary.merge;
   if (!merge) throw new Error("merge finished without recording a result in summary.json");
   out.line(out.style("bold", "Merge"));

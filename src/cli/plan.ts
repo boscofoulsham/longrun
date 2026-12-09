@@ -15,6 +15,7 @@ import {
   type CommandSpec,
 } from "./args.ts";
 import { assertOwnershipLayout, markApproved } from "./approve.ts";
+import { BASELINE_NOTE, BASELINE_OPTIONS, reviewBaseline } from "./baseline.ts";
 import {
   createBackendFor,
   defaultContractPath,
@@ -30,20 +31,22 @@ import { formatCost, Output, type Io } from "./output.ts";
 export const spec: CommandSpec = {
   name: "plan",
   summary: "Have the planner write a sprint contract for a goal",
-  usage: "plan (--goal <text> | --goal-file <path>) [--out contract.yaml] [--workers <n>] [--yes] [options]",
+  usage: "plan (--goal <text> | --goal-file <path>) [--out contract.yaml] [--workers <n>] [--yes] [--strict] [--skip-baseline] [options]",
   description:
     "Runs the planner (read-only) over the repository and writes a draft contract, then prints it so you can read\n" +
     "what will run: workers and the paths they own, deliverables, acceptance checks and budgets. Approving sets\n" +
     "status: approved. Without a terminal and without --yes the contract stays a draft.\n" +
     "Also writes <contract>.plan.json beside the contract: what planning cost (tokens, dollars, time). \"longrun build\"\n" +
     "reads it when its goal matches the contract's, so planning counts in the run's report and budgets.\n" +
-    "Approving or editing the contract leaves it alone.",
+    "Approving or editing the contract leaves it alone.\n" +
+    BASELINE_NOTE,
   options: {
     goal: { type: "string", value: "<text>", description: "The goal, as text" },
     "goal-file": { type: "string", value: "<path>", description: "Read the goal from a file" },
     out: { type: "string", value: "<path>", description: "Where to write the contract (default: <repo>/contract.yaml)" },
     workers: { type: "string", value: "<n>", description: "Most workers the planner may use (1 to 16)" },
     yes: { type: "boolean", description: "Approve without asking" },
+    ...BASELINE_OPTIONS,
     ...REPO_OPTION,
     ...BACKEND_OPTIONS,
   },
@@ -56,6 +59,10 @@ export interface PlanRun {
   contractPath: string;
   maxWorkers?: number;
   yes: boolean;
+  /** Refuse approval when a check already passes on the base commit. */
+  strict?: boolean;
+  /** Do not run the baseline review. */
+  skipBaseline?: boolean;
   backend: BackendChoice;
 }
 
@@ -115,6 +122,7 @@ export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<P
     out.line(`${hint} To approve it after reading or editing: longrun approve ${opts.contractPath}`.trim());
     return { contract: planned.contract, contractPath: opts.contractPath, approved: false, planner };
   }
+  await reviewBaseline({ repo: opts.repo, contract: planned.contract, out, strict: opts.strict ?? false, skip: opts.skipBaseline ?? false });
   const contract = markApproved(planned.contract, new Date(io.now()));
   await saveContract(opts.contractPath, contract);
   out.line(`Approved. Next: longrun build ${opts.contractPath}`);
@@ -151,6 +159,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
       goal,
       contractPath: str(v, "out") ? resolveFrom(io, str(v, "out") ?? "") : defaultContractPath(repo),
       yes: flag(v, "yes"),
+      strict: flag(v, "strict"),
+      skipBaseline: flag(v, "skip-baseline"),
       backend: backendChoice(v),
     };
     if (maxWorkers !== undefined) run.maxWorkers = maxWorkers;

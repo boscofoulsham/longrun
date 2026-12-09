@@ -1,13 +1,12 @@
 {
   "name": "@boscofoulsham/longrun",
   "version": "0.1.0",
+  "private": true,
   "description": "A long-running agent harness: a planner writes a contract for done, parallel workers build in their own git worktrees, and an evaluator that never saw the work decides whether it ships.",
   "license": "MIT",
   "author": "Bosco Foulsham",
   "type": "module",
   "engines": { "node": ">=22.18" },
-  "bin": { "longrun": "./src/cli.ts" },
-  "files": ["src", "README.md", "LICENSE"],
   "repository": { "type": "git", "url": "git+https://github.com/boscofoulsham/longrun.git" },
   "scripts": {
     "test": "vitest run",
@@ -20,7 +19,6 @@
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
-  "optionalDependencies": {},
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.19.0",

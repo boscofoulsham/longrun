@@ -51,6 +51,10 @@ describe("plan then build with the scripted backend", () => {
     expect(await main(["merge", "--run", runId], merge.io)).toBe(0);
     expect(merge.stdout()).toContain(`longrun/${runId}/result`);
     expect(merge.stdout()).toContain("never pushes");
+    const after = readFileSync(join(repo, ".traces", `${runId}.jsonl`), "utf8").trim().split("\n");
+    const mergeSpans = after.slice(trace.length).map((l) => JSON.parse(l) as { attributes: Record<string, unknown> });
+    expect(mergeSpans.length).toBeGreaterThan(0);
+    expect(mergeSpans.some((sp) => sp.attributes["longrun.phase"] === "merge")).toBe(true);
     const file = execFileSync("git", ["-C", repo, "show", `longrun/${runId}/result:hello.txt`], { encoding: "utf8" });
     expect(file).toContain("hello");
 

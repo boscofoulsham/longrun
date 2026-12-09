@@ -36,8 +36,10 @@ checks:
       - cli-tool
     timeout_ms: 120000
   - id: full-suite
-    description: npm test passes across the whole repo.
-    run: npm test
+    description: npm test passes across the whole repo, and all three test files exist (an empty suite
+      passes npm test on its own).
+    run: npm test && test -f tests/parse.test.mjs && test -f tests/summary.test.mjs && test -f
+      tests/weekly.test.mjs
     deliverables:
       - csv-parser
       - weekly-summary
@@ -140,4 +142,4 @@ budgets:
 models: {}
 memory:
   read: []
-approved_at: 2026-12-09T12:27:38.086Z
+approved_at: 2026-12-09T12:52:58.398Z

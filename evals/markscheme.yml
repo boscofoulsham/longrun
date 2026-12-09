@@ -183,3 +183,74 @@ cases:
     assert:
       - type: exit-code
         value: 2
+
+  - id: trajectory-happy-path
+    input: happy-path
+    assert:
+      - type: json-schema
+        name: trajectory read from the spans is correct on the happy path
+        value:
+          type: object
+          required: [trajectory]
+          properties:
+            trajectory:
+              type: object
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys]
+              properties:
+                checksBeforeEvaluator: { const: true }
+                oneInvokeAgentPerSession: { const: true }
+                retryFollowsViolation: { const: true }
+                evaluatorNeverSeesWorkerKeys: { const: true }
+
+  - id: trajectory-fix-loop
+    input: fix-loop
+    assert:
+      - type: json-schema
+        name: in a fix loop every round runs its checks before its evaluator, one span per session
+        value:
+          type: object
+          required: [trajectory]
+          properties:
+            trajectory:
+              type: object
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, evaluatorNeverSeesWorkerKeys]
+              properties:
+                checksBeforeEvaluator: { const: true }
+                oneInvokeAgentPerSession: { const: true }
+                evaluatorNeverSeesWorkerKeys: { const: true }
+
+  - id: trajectory-ownership-violation
+    input: ownership-violation
+    assert:
+      - type: json-schema
+        name: the violating worker gets a later session in the same round
+        value:
+          type: object
+          required: [trajectory]
+          properties:
+            trajectory:
+              type: object
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys]
+              properties:
+                checksBeforeEvaluator: { const: true }
+                oneInvokeAgentPerSession: { const: true }
+                retryFollowsViolation: { const: true }
+                evaluatorNeverSeesWorkerKeys: { const: true }
+
+  - id: trajectory-dependency-order
+    input: dependency-order
+    assert:
+      - type: json-schema
+        name: dependent workers keep the same trajectory guarantees
+        value:
+          type: object
+          required: [trajectory]
+          properties:
+            trajectory:
+              type: object
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys]
+              properties:
+                checksBeforeEvaluator: { const: true }
+                oneInvokeAgentPerSession: { const: true }
+                retryFollowsViolation: { const: true }
+                evaluatorNeverSeesWorkerKeys: { const: true }

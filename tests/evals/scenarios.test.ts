@@ -4,9 +4,10 @@
 import { describe, expect, it } from "vitest";
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { listScenarios, runScenario, UnknownScenarioError } from "../../evals/run-scenario.ts";
+import { computeTrajectory, listScenarios, runScenario, UnknownScenarioError } from "../../evals/run-scenario.ts";
 import { loadScenario } from "../../evals/scenario-format.ts";
 import type { ScenarioOutput } from "../../evals/run-scenario.ts";
+import type { SpanRecord } from "../../src/trace/types.ts";
 
 const TIMEOUT_MS = 120_000;
 const run = (name: string): Promise<ScenarioOutput> => runScenario(name);
@@ -110,5 +111,54 @@ describe("eval scenarios", () => {
   it("rejects unknown and unsafe scenario names", async () => {
     await expect(run("no-such-scenario")).rejects.toBeInstanceOf(UnknownScenarioError);
     await expect(run("../evals")).rejects.toBeInstanceOf(UnknownScenarioError);
+  });
+});
+
+describe("trajectory", () => {
+  const ALL_TRUE = { checksBeforeEvaluator: true, oneInvokeAgentPerSession: true, retryFollowsViolation: true, evaluatorNeverSeesWorkerKeys: true };
+
+  for (const name of ["happy-path", "fix-loop", "ownership-violation", "dependency-order"]) {
+    it(`${name} has a clean trajectory`, async () => {
+      expect((await run(name)).trajectory).toEqual(ALL_TRUE);
+    }, TIMEOUT_MS);
+  }
+
+  const span = (name: SpanRecord["name"], start: number, end: number, attributes: Record<string, string | number>): SpanRecord => ({
+    name,
+    trace_id: "0".repeat(32),
+    span_id: "1".repeat(16),
+    parent_span_id: null,
+    start_time_unix_nano: BigInt(start),
+    end_time_unix_nano: BigInt(end),
+    attributes: { "gen_ai.operation.name": name, ...attributes } as SpanRecord["attributes"],
+  });
+  const agent = (key: string, role: string, start: number, extra: Record<string, string | number> = {}) =>
+    span("invoke_agent", start, start + 5, { "longrun.session_key": key, "longrun.role": role, "longrun.round": 1, ...extra });
+  const check = (start: number, end: number) =>
+    span("execute_tool", start, end, { "gen_ai.tool.name": "acceptance_check:t", "longrun.round": 1 });
+
+  it("detects a check that ends after the evaluator starts", () => {
+    const spans = [agent("worker:a:r1:s1", "worker", 0), check(10, 40), agent("evaluator:r1:s1", "evaluator", 30)];
+    expect(computeTrajectory(spans, ["worker:a:r1:s1", "evaluator:r1:s1"], []).checksBeforeEvaluator).toBe(false);
+  });
+
+  it("detects a session with two invoke_agent spans and a span the backend never saw", () => {
+    const twice = [agent("worker:a:r1:s1", "worker", 0), agent("worker:a:r1:s1", "worker", 10)];
+    expect(computeTrajectory(twice, ["worker:a:r1:s1"], []).oneInvokeAgentPerSession).toBe(false);
+    const stray = [agent("worker:a:r1:s1", "worker", 0), agent("worker:b:r1:s1", "worker", 10)];
+    expect(computeTrajectory(stray, ["worker:a:r1:s1"], []).oneInvokeAgentPerSession).toBe(false);
+  });
+
+  it("detects a violation with no later session, and accepts one with a retry", () => {
+    const violation = { workerId: "a", round: 1, session: 1, paths: ["x"], reason: "unowned" as const };
+    const none = [agent("worker:a:r1:s1", "worker", 0)];
+    expect(computeTrajectory(none, ["worker:a:r1:s1"], [violation]).retryFollowsViolation).toBe(false);
+    const retried = [...none, agent("worker:a:r1:s2", "worker", 10)];
+    expect(computeTrajectory(retried, ["worker:a:r1:s1", "worker:a:r1:s2"], [violation]).retryFollowsViolation).toBe(true);
+  });
+
+  it("detects a worker session key leaking into an evaluator span", () => {
+    const spans = [agent("worker:a:r1:s1", "worker", 0), agent("evaluator:r1:s1", "evaluator", 10, { "gen_ai.tool.call.arguments": "see worker:a:r1:s1" })];
+    expect(computeTrajectory(spans, ["worker:a:r1:s1", "evaluator:r1:s1"], []).evaluatorNeverSeesWorkerKeys).toBe(false);
   });
 });

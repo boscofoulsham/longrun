@@ -6,10 +6,13 @@ import {
   formatCost,
   formatDuration,
   formatTokens,
+  MERGE_NA_NOTE,
   mergeCheckRows,
   oneLine,
+  PROVENANCE_NOTE,
   roleRows,
   roundCheckRows,
+  VERDICT_LEGEND,
   violationText,
 } from "./markdown.ts";
 
@@ -64,12 +67,19 @@ export function renderHtml(summary: RunSummary, spans: SpanRecord[]): string {
   ];
   for (const [k, v] of head) h.push(`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`);
   h.push("</dl>");
+  const note = PROVENANCE_NOTE[summary.backend];
+  if (note) h.push(`<p><strong>${esc(note)}</strong></p>`);
 
   h.push("<h2>Rounds</h2>");
   if (summary.rounds.length === 0) h.push("<p>No rounds were run.</p>");
+  let legend = false;
   for (const round of summary.rounds) {
     h.push(`<h3>Round ${round.round}: <span class="${round.passed ? "pass" : "fail"}">${round.passed ? "passed" : "failed"}</span></h3>`);
-    h.push(round.verdicts.length > 0 ? checkTable(roundCheckRows(round)) : "<p>No check verdicts were recorded.</p>");
+    if (round.verdicts.length > 0) {
+      h.push(checkTable(roundCheckRows(round)));
+      if (!legend) h.push(`<p class="muted">${esc(VERDICT_LEGEND)}</p>`);
+      legend = true;
+    } else h.push("<p>No check verdicts were recorded.</p>");
     const ev = round.evaluatorOk ? oneLine(round.evaluatorSummary) || "no summary" : "did not return a usable reply";
     h.push(`<p>Evaluator: ${esc(ev)}</p>`);
     if (round.violations.length > 0) {
@@ -114,7 +124,7 @@ export function renderHtml(summary: RunSummary, spans: SpanRecord[]): string {
     const m = summary.merge;
     h.push("<h2>Merge</h2>");
     h.push(`<p>Merged into ${esc(oneLine(m.into))} at ${esc(m.commit.slice(0, 7))}: ${m.passed ? "final checks passed" : "final checks failed"}.</p>`);
-    if (m.checks.length > 0) h.push(checkTable(mergeCheckRows(m.checks)));
+    if (m.checks.length > 0) h.push(checkTable(mergeCheckRows(m.checks)), `<p class="muted">${esc(MERGE_NA_NOTE)}</p>`);
   }
 
   return `<!doctype html>

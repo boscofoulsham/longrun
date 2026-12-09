@@ -112,10 +112,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     out.line();
     out.line(out.style("bold", "Demo finished"));
     out.line(`  contract: ${planned.contractPath}`);
-    summariseRun(merged, out);
+    summariseRun(merged, out, "After merge");
     out.line(`  report:   ${reports.html}`);
     out.line();
-    out.line("That run replayed a recording: no model was called. To run longrun on your own repo, see: longrun plan --help");
+    out.line("That run replayed a recording: no model was called. To run longrun on your own repo, from this clone:");
+    out.line("node src/cli.ts plan --help");
     return merged.merge?.passed ? 0 : 1;
   } catch (err) {
     return reportError(err, out, io);

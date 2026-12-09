@@ -75,9 +75,9 @@ export function formatTokens(n: number): string {
   return Math.round(n).toLocaleString("en-GB");
 }
 
-/** Agent-written text is untrusted: one line, no em dashes. */
+/** Agent-written text is untrusted data: collapsed to one line, otherwise left as written. */
 export function oneLine(text: string): string {
-  return text.replace(/\u2014/g, "-").replace(/\s+/g, " ").trim();
+  return text.replace(/\s+/g, " ").trim();
 }
 
 function cell(text: string): string {
@@ -97,6 +97,13 @@ export function roundCheckRows(round: RoundRecord): { id: string; harness: strin
 export function mergeCheckRows(checks: CheckRun[]): { id: string; harness: string; evaluator: string; final: string }[] {
   return checks.map((c) => ({ id: c.checkId, harness: c.passed ? "pass" : "fail", evaluator: "n/a", final: c.passed ? "pass" : "fail" }));
 }
+
+export const PROVENANCE_NOTE: Record<string, string> = {
+  replay: "Replayed from a recording: no model was called in this run.",
+  scripted: "Scripted agents: no model was called in this run.",
+};
+export const VERDICT_LEGEND = "Harness: the harness ran the check itself. Evaluator: a separate agent's verdict. Final: pass only if both passed.";
+export const MERGE_NA_NOTE = "n/a in the evaluator column: the evaluator does not run at merge; the harness re-runs every check.";
 
 export function roleRows(summary: RunSummary): { role: string; cost: RoleCost }[] {
   return [
@@ -122,13 +129,19 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
   L.push(`- Total cost: ${formatCost(summary.totals.costUsd, model.estimated)}`);
   L.push(`- Backend: ${oneLine(summary.backend)}`);
   L.push(`- Integration branch: ${oneLine(summary.integrationBranch)} (base ${summary.baseCommit.slice(0, 7)})`, "");
+  const note = PROVENANCE_NOTE[summary.backend];
+  if (note) L.push(`**${note}**`, "");
 
   L.push("## Rounds", "");
   if (summary.rounds.length === 0) L.push("No rounds were run.", "");
+  let legend = false;
   for (const round of summary.rounds) {
     L.push(`### Round ${round.round}: ${round.passed ? "passed" : "failed"}`, "");
-    if (round.verdicts.length > 0) L.push(...checkTable(roundCheckRows(round)), "");
-    else L.push("No check verdicts were recorded.", "");
+    if (round.verdicts.length > 0) {
+      L.push(...checkTable(roundCheckRows(round)), "");
+      if (!legend) L.push(`_${VERDICT_LEGEND}_`, "");
+      legend = true;
+    } else L.push("No check verdicts were recorded.", "");
     L.push(`Evaluator: ${round.evaluatorOk ? oneLine(round.evaluatorSummary) || "no summary" : "did not return a usable reply"}`, "");
     if (round.violations.length > 0) {
       L.push("Ownership violations:", "");
@@ -160,7 +173,7 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
     const m = summary.merge;
     L.push("## Merge", "");
     L.push(`Merged into ${oneLine(m.into)} at ${m.commit.slice(0, 7)}: ${m.passed ? "final checks passed" : "final checks failed"}.`, "");
-    if (m.checks.length > 0) L.push(...checkTable(mergeCheckRows(m.checks)), "");
+    if (m.checks.length > 0) L.push(...checkTable(mergeCheckRows(m.checks)), `_${MERGE_NA_NOTE}_`, "");
   }
   return L.join("\n");
 }
