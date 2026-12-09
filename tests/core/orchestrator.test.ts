@@ -804,6 +804,20 @@ workers:
     expect(worktreeCount()).toBe(1);
   }, 20_000);
 
+  it("an interrupted merge throws without recording a result", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": ok("src/parser.txt"),
+      "worker:cli:r1:s1": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    await build(backend, makeContract());
+    const controller = new AbortController();
+    controller.abort();
+    await expect(mergeRun({ repoDir: repo, runId: "run1", signal: controller.signal })).rejects.toThrow(/merge interrupted: longrun\/run1\/result is at [0-9a-f]{40}, but its final checks did not all run/);
+    expect(JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8"))).toMatchObject({ status: "passed" });
+    expect(worktreeCount()).toBe(1);
+  });
+
   it("an abort before the run starts runs no session", async () => {
     const controller = new AbortController();
     controller.abort();

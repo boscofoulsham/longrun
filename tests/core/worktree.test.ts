@@ -291,6 +291,23 @@ describe("mergeCommits", () => {
     expect(pinned.tree).toBe(sh(repo, "rev-parse", `${pinned.commit}^{tree}`));
   });
 
+  it("never moves a file the merged side did not touch: directory rename detection is off", async () => {
+    // theirs moves lib/ to lib2/; ours (another worker) added lib/new. With rename detection on directories,
+    // git would move lib/new too, a change to a path the merged worker never touched.
+    mkdirSync(join(repo, "lib"));
+    commitFile(repo, "lib/a", "a\n", "lib");
+    const start = sh(repo, "rev-parse", "HEAD");
+    const wt = await createWorktree(repo, { path: join(root, "wt-mv"), branch: "mv", from: start });
+    sh(wt.path, "mv", "lib", "lib2");
+    sh(wt.path, "commit", "-q", "-m", "move");
+    const theirs = sh(wt.path, "rev-parse", "HEAD");
+    await removeWorktree(repo, wt.path);
+    const ours = commitFile(repo, "lib/new", "n\n", "add lib/new");
+    const merged = await mergeCommits(repo, ours, theirs, "merge mv", start);
+    if (!merged.ok) throw new Error("expected a clean merge");
+    expect(sh(repo, "ls-tree", "-r", "--name-only", merged.commit).split("\n")).toEqual(["lib/new", "lib2/a", "shared.txt"]);
+  });
+
   it("takes only full shas and throws on failures that are not conflicts", async () => {
     await expect(mergeCommits(repo, base, "no-such-branch", "m", base)).rejects.toBeInstanceOf(GitError);
     await expect(mergeCommits(repo, base, "--abort", "m", base)).rejects.toBeInstanceOf(GitError);
