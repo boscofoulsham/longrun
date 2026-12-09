@@ -163,6 +163,7 @@ function hintFor(code: unknown): string {
   if (code === "aborted") return "The session was interrupted; run the command again when ready.";
   if (code === "error_max_budget_usd") return "The session reached its spend cap; raise the budget (--max-cost-usd, or max_cost_usd in the contract) and try again.";
   if (code === "replay_missing") return "The recording does not cover this run. Re-record it or use a different recording.";
+  if (code === "replay_invalid") return "The recording is malformed or was edited by hand (for example a read-only session carries a patch). Do not replay it; record it again.";
   return GENERIC_HINT;
 }
 
