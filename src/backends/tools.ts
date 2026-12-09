@@ -41,7 +41,7 @@ const EDIT_TOOLS = ["Write", "Edit"];
  * also govern Glob and Grep, and `Edit(...)` rules govern Write as well as Edit (a `Write(...)` rule
  * matches nothing), so these two rules cover all five tools. Under `--permission-mode dontAsk` anything
  * no rule approves is denied, so a path outside the working directory, `..` included and symlinks
- * resolved, is refused. Checked with Claude Code 2.1.340 (scripts/verify-claude-isolation.ts).
+ * resolved, is refused. Checked with Claude Code 2.1.340 and 2.1.341 (scripts/verify-claude-isolation.ts).
  */
 export const READ_RULES: readonly string[] = ["Read(./**)"];
 export const EDIT_RULES: readonly string[] = ["Edit(./**)"];

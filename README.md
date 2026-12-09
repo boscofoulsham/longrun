@@ -57,7 +57,7 @@ flowchart TD
 
 ## What the demo prints
 
-Real output from `longrun demo`, with `...` where I left lines out and the temporary directory (really `/tmp/longrun-demo-` plus random letters) shortened to `/tmp/longrun-demo`. The real output ends with a `Demo finished` summary:
+Real output from `longrun demo`, with `...` where I left lines out and the temporary directory (really `/tmp/longrun-demo-` plus random letters) shortened to `/tmp/longrun-demo`. After the push hint below, the real output goes on with a `Demo finished` section (the contract path, then the run's summary after merge: status `merged (all_checks_passed)`, each check and the report path) and ends with a pointer to `node src/cli.ts plan --help` for running longrun on your own repository:
 
 ```text
 $ NO_COLOR=1 node src/cli.ts demo

@@ -249,7 +249,7 @@ describe("RunGuard: the user's Claude Code files (round 8, L2)", () => {
     expect(await guard2.problems()).toEqual([]);
   });
 
-  it("parses imports the way Claude Code 2.1.340 does, erring towards more", () => {
+  it("parses imports the way Claude Code 2.1.340 and 2.1.341 do, erring towards more", () => {
     const home = "/h";
     const from = "/h/.claude/CLAUDE.md";
     expect(importedPaths("@a.md\n@./b.md @~/c.md\n@/abs/d.md\nx@no.md\n(@paren.md)\n@with\\ space.md\nsee @e.md.\n", from, home)).toEqual([

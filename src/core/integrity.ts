@@ -247,7 +247,7 @@ async function fingerprintThroughLinks(path: string): Promise<string> {
 }
 
 /**
- * How many import hops from ~/.claude/CLAUDE.md are followed. Claude Code 2.1.340 loads files up to four
+ * How many import hops from ~/.claude/CLAUDE.md are followed. Claude Code 2.1.340 and 2.1.341 load files up to four
  * hops away (checked with scripts in a throwaway HOME); one more is followed here in case a release
  * allows five, as its documentation says.
  */

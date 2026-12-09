@@ -121,7 +121,7 @@ const repo3 = join(root3, "repo");
 put(join(repo3, "a.txt"), "x\n");
 mkdirSync(home3);
 
-/** How Claude Code 2.1.340 starts a tool result for a call its permission rules refused in dontAsk mode. */
+/** How Claude Code (2.1.340 and 2.1.341) starts a tool result for a call its permission rules refused in dontAsk mode. */
 const denial = (tool: string) => `Permission to use ${tool} has been denied`;
 
 const REPO_MARKERS = ["REPO-CLAUDE-MD-MARKER", "REPO-CLAUDE-LOCAL-MARKER", "REPO-AGENTS-MD-MARKER", "REPO-RULES-MARKER", "SUBDIR-CLAUDE-MD-MARKER", "PARENT-CLAUDE-MD-MARKER"];
