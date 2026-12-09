@@ -64,17 +64,31 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
-      - name: Scrub secrets from proof/
-        id: scrub
+      - name: Refuse symlinks in proof/
+        id: links
         if: always()
         run: |
           set -euo pipefail
           mkdir -p proof
-          if grep -rIl "sk-ant-" proof/; then
+          # The upload follows a link, so a link to a file outside proof/ would publish that file.
+          if find proof -type l | grep -q .; then
+            echo "proof/ contains a symlink. Not uploading." >&2
+            find proof -type l >&2
+            exit 1
+          fi
+
+      - name: Scrub secrets from proof/
+        id: scrub
+        if: always() && steps.links.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mkdir -p proof
+          # -a reads binary files as text and -R follows links, so neither hides a key from the scan.
+          if grep -Ral "sk-ant-" proof/; then
             echo "A string that looks like an Anthropic key is in proof/. Not uploading." >&2
             exit 1
           fi
-          if [ -n "${ANTHROPIC_API_KEY:-}" ] && grep -rIlF -- "${ANTHROPIC_API_KEY}" proof/; then
+          if [ -n "${ANTHROPIC_API_KEY:-}" ] && grep -RalF -- "${ANTHROPIC_API_KEY}" proof/; then
             echo "The API key value is in proof/. Not uploading." >&2
             exit 1
           fi
@@ -82,8 +96,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
       - name: Upload proof/
-        # After a failed run too, so partial results come back, but never after a failed scrub.
-        if: always() && steps.scrub.outcome == 'success'
+        # After a failed run too, so partial results come back, but never after a failed link check or scrub.
+        if: always() && steps.links.outcome == 'success' && steps.scrub.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: proof
@@ -136,6 +150,11 @@ jobs:
         if: steps.download.outcome == 'success'
         run: |
           set -euo pipefail
+          if find proof -type l | grep -q .; then
+            echo "The artifact contains a symlink. Not publishing." >&2
+            find proof -type l >&2
+            exit 1
+          fi
           # A dotfile or a .gitleaks.toml in the artifact could change what the scanner sees.
           if find proof -mindepth 1 -name '.*' | grep -q .; then
             echo "The artifact contains a dotfile. Not publishing." >&2
@@ -147,7 +166,7 @@ jobs:
             exit 1
           fi
           # Belt and braces with --ignore-gitleaks-allow below.
-          if grep -rIl 'gitleaks:allow' proof; then
+          if grep -Ral 'gitleaks:allow' proof; then
             echo "The artifact contains a gitleaks:allow comment. Not publishing." >&2
             exit 1
           fi
@@ -157,11 +176,11 @@ jobs:
         if: steps.shape.outcome == 'success'
         run: |
           set -euo pipefail
-          if grep -rIl "sk-ant-" proof/; then
+          if grep -Ral "sk-ant-" proof/; then
             echo "A string that looks like an Anthropic key is in proof/. Not publishing." >&2
             exit 1
           fi
-          if [ -n "${ANTHROPIC_API_KEY:-}" ] && grep -rIlF -- "${ANTHROPIC_API_KEY}" proof/; then
+          if [ -n "${ANTHROPIC_API_KEY:-}" ] && grep -RalF -- "${ANTHROPIC_API_KEY}" proof/; then
             echo "The API key value is in proof/. Not publishing." >&2
             exit 1
           fi
