@@ -283,6 +283,8 @@ describe("readCommit and tree diffs", () => {
     const at = graph.indexOf(Buffer.from(realTree, "hex"));
     Buffer.from(cleanTree, "hex").copy(graph, at);
     createHash("sha1").update(graph.subarray(0, graph.length - 20)).digest().copy(graph, graph.length - 20);
+    // git writes the graph read-only (0444); replace the file rather than writing into it.
+    rmSync(file, { force: true });
     writeFileSync(file, graph);
     // Plain git now believes the commit changed nothing; the harness still sees both files.
     expect(sh(repo, "diff", "--name-only", base, head)).toBe("");
