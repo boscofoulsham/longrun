@@ -1,10 +1,10 @@
 // Worker handoffs: the note a worker leaves for its next session (after a context reset) and for the
 // harness. The files live in the worktree root only for the length of a session: the harness reads
 // them, then deletes them so they are never committed.
-import { constants } from "node:fs";
-import { open, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { scrubSecrets } from "../backends/tools.ts";
+import { readRegularFile } from "./fs.ts";
 import type { AgentResult } from "../backends/types.ts";
 import { HandoffSchema } from "./types.ts";
 import type { Handoff } from "./types.ts";
@@ -22,24 +22,8 @@ const MAX_BYTES = 64 * 1024;
  * lstat-then-read by swapping the progress file for a symlink to /proc/self/environ.
  */
 export async function readSmallRegularFile(path: string): Promise<string | null> {
-  let fh;
-  try {
-    fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return null;
-  }
-  try {
-    const info = await fh.stat();
-    if (!info.isFile() || info.size > MAX_BYTES) return null;
-    // Read at most one byte past the limit, in case the file grew after the stat.
-    const buf = Buffer.alloc(MAX_BYTES + 1);
-    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-    return bytesRead > MAX_BYTES ? null : buf.subarray(0, bytesRead).toString("utf8");
-  } catch {
-    return null;
-  } finally {
-    await fh.close();
-  }
+  const read = await readRegularFile(path, MAX_BYTES);
+  return read.kind === "ok" ? read.text : null;
 }
 
 /** A handoff with anything shaped like a credential replaced in every text field. */

@@ -1,22 +1,35 @@
 // The relay backend hands each agent session to an agent outside longrun, through files.
-// For every request it writes <dir>/<key>.request.json and waits for <dir>/<key>.result.json.
-// Whoever answers (in this repo's proof run: a Claude Code subagent started by a lead agent) does the
-// work in the request's cwd and writes the result file. The harness treats the result like any other
-// backend's: ownership is still enforced on the commit, checks still run, the evaluator is still separate.
+// For every request it writes <dir>/<area>/<stem>.request.json and waits for <stem>.result.json next to
+// it, where <area> is "review" for planner and evaluator sessions and "work" for workers, and <stem> is
+// the session key, a random id for this backend instance and a random nonce. Whoever answers (in this
+// repo's proof run: a Claude Code subagent started by a lead agent) does the work in the request's cwd
+// and writes the result file, echoing the nonce. The harness treats the result like any other
+// backend's: ownership is still enforced on the commit and the checks still run.
 //
-// What the relay cannot do: it cannot restrict the answering agent's tools (the request states the
-// tool profile and allowed commands; the answering agent is trusted to follow them, and ownership
-// enforcement catches file changes outside its paths), and it gets no token counts or cost.
-import { readFile, rename, writeFile, mkdir } from "node:fs/promises";
+// What the relay cannot do, and what it means for the evaluator: it cannot restrict the answering
+// agent's tools or environment (the request states the tool profile and allowed commands; the answering
+// agent is trusted to follow them, and ownership enforcement catches file changes outside its paths),
+// it enforces no spend cap and gets no token counts or cost, and the evaluator is only as independent
+// as whoever answers the review directory. A worker request never names that directory and the nonce
+// cannot be guessed, so a result cannot be planted ahead of a request; a process running as the same
+// user that watches the review directory can still answer it. See SECURITY.md.
+import { randomBytes } from "node:crypto";
+import { lstat, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { exists, readRegularFile, writeAtomic } from "../core/fs.ts";
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
 import { ZERO_USAGE } from "./types.ts";
 import { scrubSecrets } from "./tools.ts";
 
-export const RELAY_REQUEST_FORMAT = "longrun.relay-request/v1";
+export const RELAY_REQUEST_FORMAT = "longrun.relay-request/v2";
+
+/** A result file larger than this is refused, not read. */
+export const RELAY_MAX_RESULT_BYTES = 256 * 1024;
 
 const ResultSchema = z.object({
+  /** The request's nonce, echoed back: binds the result to this one request. */
+  nonce: z.string().max(100),
   finalText: z.string().max(200_000),
   ok: z.boolean().default(true),
   error: z.string().max(200).optional(),
@@ -30,20 +43,72 @@ export function relayFileStem(key: string): string {
   return key.replace(/[^A-Za-z0-9._-]/g, "_");
 }
 
+/** Planner and evaluator requests go to one subdirectory, workers to another, so no worker request names the review one. */
+export function relayArea(role: AgentRequest["role"]): "review" | "work" {
+  return role === "worker" ? "work" : "review";
+}
+
+/**
+ * Creates dir (mode 0700) if needed and refuses one that is a symlink, not a directory, not owned by
+ * the current user, or writable by group or others: anyone who can write there could answer for an agent.
+ */
+async function ensurePrivateDir(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const info = await lstat(dir);
+  if (!info.isDirectory()) throw new Error(`relay directory ${dir} is not a directory (a symlink or a file)`);
+  const uid = process.getuid?.();
+  if (uid !== undefined && info.uid !== uid) throw new Error(`relay directory ${dir} is not owned by the current user`);
+  if ((info.mode & 0o022) !== 0) throw new Error(`relay directory ${dir} is writable by group or others (mode ${(info.mode & 0o777).toString(8)})`);
+}
+
+/** Zod issues as paths and messages only: never the received values, which are untrusted text. */
+function issueText(err: z.ZodError): string {
+  return err.issues
+    .slice(0, 5)
+    .map((i) => `${i.path.join(".") || "(root)"}: ${i.code}`)
+    .join("; ");
+}
+
 export function createRelayBackend(opts: { dir: string; pollMs?: number; label?: string }): AgentBackend {
   const pollMs = opts.pollMs ?? 1000;
+  // One random id per backend instance (that is, per run): results left over from an earlier run never match.
+  const instanceId = randomBytes(4).toString("hex");
+  const label = scrubSecrets(opts.label ?? "relay");
   return {
     name: "relay",
     provider: "relay",
     async run(req: AgentRequest): Promise<AgentResult> {
       const started = Date.now();
-      await mkdir(opts.dir, { recursive: true });
-      const stem = relayFileStem(req.sessionKey);
-      const requestFile = join(opts.dir, `${stem}.request.json`);
-      const resultFile = join(opts.dir, `${stem}.result.json`);
+      const fail = (error: string, finalText: string): AgentResult => ({
+        ok: false,
+        finalText,
+        model: label,
+        usage: { ...ZERO_USAGE },
+        numTurns: 0,
+        durationMs: Date.now() - started,
+        toolCalls: [],
+        error,
+      });
+
+      const areaDir = join(opts.dir, relayArea(req.role));
+      try {
+        await ensurePrivateDir(opts.dir);
+        await ensurePrivateDir(areaDir);
+      } catch (err) {
+        return fail("relay_bad_dir", (err as Error).message);
+      }
+      const nonce = randomBytes(16).toString("hex");
+      const stem = `${relayFileStem(req.sessionKey)}.${instanceId}.${nonce}`;
+      const requestFile = join(areaDir, `${stem}.request.json`);
+      const resultFile = join(areaDir, `${stem}.result.json`);
+      // The names are random, so a result already there was planted by someone who saw this directory.
+      if ((await exists(resultFile)) || (await exists(requestFile))) {
+        return fail("relay_bad_result", `A relay file for ${req.sessionKey} existed before the request was written; refusing it.`);
+      }
       const request = {
         format: RELAY_REQUEST_FORMAT,
         key: req.sessionKey,
+        nonce,
         role: req.role,
         agentName: req.agentName,
         cwd: req.cwd,
@@ -56,46 +121,42 @@ export function createRelayBackend(opts: { dir: string; pollMs?: number; label?:
         prompt: req.prompt,
         createdAt: new Date(started).toISOString(),
       };
-      // Write then rename, so a watcher never reads half a request.
-      await writeFile(`${requestFile}.part`, `${JSON.stringify(request, null, 2)}\n`, "utf8");
-      await rename(`${requestFile}.part`, requestFile);
-
-      const fail = (error: string, finalText: string): AgentResult => ({
-        ok: false,
-        finalText,
-        model: opts.label ?? "relay",
-        usage: { ...ZERO_USAGE },
-        numTurns: 0,
-        durationMs: Date.now() - started,
-        toolCalls: [],
-        error,
-      });
+      // A random O_EXCL temporary file then a rename: a watcher never reads half a request, and a
+      // planted file or symlink at a guessable temporary name is never written through.
+      await writeAtomic(requestFile, `${JSON.stringify(request, null, 2)}\n`, 0o600);
 
       for (;;) {
         if (req.signal?.aborted) return fail("aborted", "The relay session was aborted.");
         if (Date.now() - started > req.timeoutMs) return fail("timeout", `No relay result for ${req.sessionKey} within ${req.timeoutMs} ms.`);
-        let text: string | null;
-        try {
-          text = await readFile(resultFile, "utf8");
-        } catch {
-          text = null;
-        }
-        if (text !== null) {
-          let parsed: z.infer<typeof ResultSchema>;
-          try {
-            parsed = ResultSchema.parse(JSON.parse(text));
-          } catch (err) {
-            return fail("relay_bad_result", `The relay result for ${req.sessionKey} is not valid: ${(err as Error).message.slice(0, 300)}`);
+        const read = await readRegularFile(resultFile, RELAY_MAX_RESULT_BYTES);
+        if (read.kind === "bad") return fail("relay_bad_result", `The relay result for ${req.sessionKey} was refused: ${read.reason}.`);
+        if (read.kind === "ok") {
+          const uid = process.getuid?.();
+          if (uid !== undefined && read.uid !== uid) {
+            return fail("relay_bad_result", `The relay result for ${req.sessionKey} was refused: it is not owned by the current user.`);
           }
+          let raw: unknown;
+          try {
+            raw = JSON.parse(read.text);
+          } catch {
+            // JSON.parse quotes the input in its message, so it is not passed on.
+            return fail("relay_bad_result", `The relay result for ${req.sessionKey} is not valid JSON.`);
+          }
+          const parsed = ResultSchema.safeParse(raw);
+          if (!parsed.success) return fail("relay_bad_result", `The relay result for ${req.sessionKey} is not valid: ${issueText(parsed.error)}.`);
+          if (parsed.data.nonce !== nonce) {
+            return fail("relay_bad_result", `The relay result for ${req.sessionKey} does not echo the request's nonce; refusing it.`);
+          }
+          const r = parsed.data;
           return {
-            ok: parsed.ok,
-            finalText: scrubSecrets(parsed.finalText),
-            model: parsed.model ?? opts.label ?? "relay",
+            ok: r.ok,
+            finalText: scrubSecrets(r.finalText),
+            model: r.model !== undefined ? scrubSecrets(r.model) : label,
             usage: { ...ZERO_USAGE },
-            numTurns: parsed.numTurns,
+            numTurns: r.numTurns,
             durationMs: Date.now() - started,
             toolCalls: [],
-            ...(parsed.error !== undefined ? { error: parsed.error } : {}),
+            ...(r.error !== undefined ? { error: scrubSecrets(r.error) } : {}),
           };
         }
         await new Promise((r) => setTimeout(r, pollMs));

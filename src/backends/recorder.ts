@@ -104,6 +104,9 @@ function scrubResult(result: AgentResult, cwd: string): AgentResult {
   return {
     ...result,
     finalText: scrub(result.finalText, cwd),
+    // A relay answerer writes model and error itself, so they are untrusted text like the final text.
+    model: scrub(result.model, cwd),
+    ...(result.error !== undefined ? { error: scrub(result.error, cwd) } : {}),
     toolCalls: result.toolCalls.map((c) => ({ ...c, args: scrub(c.args, cwd) })),
   };
 }
