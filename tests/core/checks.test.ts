@@ -1,0 +1,165 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Check } from "../../src/contract/schema.ts";
+import { checkEnv, isSecretEnvName, runCheck, runChecks } from "../../src/core/checks.ts";
+
+const check = (run: string, timeout_ms = 10_000, id = "c"): Check => ({ id, description: "d", run, deliverables: ["d"], timeout_ms });
+
+/** True when no live process has this pid (a zombie waiting to be reaped counts as dead). */
+function isDead(pid: number): boolean {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    // Field 3, after the parenthesised command name, is the state.
+    return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z");
+  } catch {
+    if (existsSync("/proc/self")) return true;
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+}
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "longrun-checks-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("runCheck", () => {
+  it("passes on exit 0, runs in cwd and captures combined output", async () => {
+    const r = await runCheck(check("pwd; echo out; echo err >&2; test \"$CI\" = 1"), dir);
+    expect(r).toMatchObject({ checkId: "c", exitCode: 0, passed: true, timedOut: false });
+    expect(r.outputTail).toContain("longrun-checks-");
+    expect(r.outputTail).toContain("out");
+    expect(r.outputTail).toContain("err");
+    expect(r.durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("fails on a non-zero exit and keeps the exit code", async () => {
+    const r = await runCheck(check("echo nope; exit 3"), dir);
+    expect(r).toMatchObject({ exitCode: 3, passed: false, timedOut: false });
+    expect(r.command).toBe("echo nope; exit 3");
+  });
+
+  it("keeps only the last 4,000 characters of output", async () => {
+    const r = await runCheck(check("i=0; while [ $i -lt 2000 ]; do printf 'abcdefghij'; i=$((i+1)); done; printf END"), dir);
+    expect(r.outputTail).toHaveLength(4000);
+    expect(r.outputTail.endsWith("END")).toBe(true);
+  });
+
+  it("kills the whole process group on timeout and returns promptly", async () => {
+    const started = Date.now();
+    const r = await runCheck(check("sh -c 'sleep 30 & echo bg=$!; sleep 30'", 300), dir);
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(5000);
+    expect(r).toMatchObject({ passed: false, timedOut: true, exitCode: null });
+    expect(r.outputTail).toContain("timed out after 300 ms");
+    const pid = Number(/bg=(\d+)/.exec(r.outputTail)?.[1]);
+    expect(pid).toBeGreaterThan(0);
+    // Give the kernel a moment to deliver SIGKILL, then confirm the background sleep is gone.
+    await new Promise((res) => setTimeout(res, 200));
+    expect(isDead(pid)).toBe(true);
+  });
+
+  it("does not wait for background processes left behind by a finished check, and kills them", async () => {
+    const started = Date.now();
+    const r = await runCheck(check("sleep 30 & echo bg=$!; echo done"), dir);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(r).toMatchObject({ passed: true, exitCode: 0, timedOut: false });
+    const pid = Number(/bg=(\d+)/.exec(r.outputTail)?.[1]);
+    await new Promise((res) => setTimeout(res, 200));
+    expect(isDead(pid)).toBe(true);
+  });
+
+  describe("environment", () => {
+    const planted: Record<string, string> = {
+      ANTHROPIC_API_KEY: "sk-ant-planted-1",
+      OPENAI_API_KEY: "sk-planted-2",
+      GH_TOKEN: "ghp_planted3",
+      GITHUB_TOKEN: "ghp_planted4",
+      NPM_TOKEN: "planted-npm-5",
+      AWS_SECRET_ACCESS_KEY: "planted-aws-6",
+      STRIPE_SECRET: "planted-stripe-7",
+      DB_PASSWORD: "planted-db-8",
+      my_lower_token: "planted-lower-9",
+      LONGRUN_TEST_SAFE: "visible-value",
+    };
+    beforeEach(() => {
+      for (const [k, v] of Object.entries(planted)) process.env[k] = v;
+    });
+    afterEach(() => {
+      for (const k of Object.keys(planted)) delete process.env[k];
+    });
+
+    it("hides secrets from the check and sets CI=1", async () => {
+      // The full environment goes to a file: it is longer than the 4,000-character output tail.
+      const r = await runCheck(check("env > env.txt"), dir);
+      expect(r.passed).toBe(true);
+      const env = readFileSync(join(dir, "env.txt"), "utf8");
+      for (const [k, v] of Object.entries(planted)) {
+        if (k === "LONGRUN_TEST_SAFE") continue;
+        expect(env).not.toContain(v);
+        expect(env).not.toContain(`${k}=`);
+      }
+      expect(env).toContain("LONGRUN_TEST_SAFE=visible-value");
+      expect(env).toMatch(/^CI=1$/m);
+    });
+
+    it("classifies names", () => {
+      expect(isSecretEnvName("GITHUB_TOKEN")).toBe(true);
+      expect(isSecretEnvName("SOME_API_KEY")).toBe(true);
+      expect(isSecretEnvName("x_secret")).toBe(true);
+      expect(isSecretEnvName("PGPASSWORD")).toBe(false);
+      expect(isSecretEnvName("PG_PASSWORD")).toBe(true);
+      expect(isSecretEnvName("PATH")).toBe(false);
+      expect(isSecretEnvName("KEYBOARD")).toBe(false);
+      expect(checkEnv({ PATH: "/bin", A_TOKEN: "t", CI: "0" })).toEqual({ PATH: "/bin", CI: "1" });
+    });
+  });
+
+  it("never rejects when the check cannot start", async () => {
+    const r = await runCheck(check("true"), join(dir, "does-not-exist"));
+    expect(r).toMatchObject({ passed: false, exitCode: null, timedOut: false });
+    expect(r.outputTail).toMatch(/\[longrun\] check could not run: .*ENOENT/);
+  });
+
+  it("kills the process group when aborted", async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 200);
+    const started = Date.now();
+    const r = await runCheck(check("sleep 30", 60_000), dir, { signal: controller.signal });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(r).toMatchObject({ passed: false, timedOut: false });
+    expect(r.outputTail).toContain("aborted");
+  });
+
+  it("does not start a check when the signal is already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const marker = join(dir, "ran");
+    const r = await runCheck(check(`touch '${marker}'`), dir, { signal: controller.signal });
+    expect(r.passed).toBe(false);
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("runChecks", () => {
+  it("runs checks one after another, in contract order", async () => {
+    const log = join(dir, "log");
+    const runs = await runChecks(
+      [check(`sleep 0.2; echo a >> '${log}'`, 10_000, "a"), check(`echo b >> '${log}'; exit 1`, 10_000, "b"), check(`echo c >> '${log}'`, 10_000, "c")],
+      dir,
+    );
+    expect(runs.map((r) => [r.checkId, r.passed])).toEqual([
+      ["a", true],
+      ["b", false],
+      ["c", true],
+    ]);
+    expect(readFileSync(log, "utf8")).toBe("a\nb\nc\n");
+  });
+});
