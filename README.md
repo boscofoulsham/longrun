@@ -213,9 +213,9 @@ npm run check
 Typechecks, lints and runs the unit tests. It took two to three minutes here. The last lines include:
 
 ```text
- Test Files  49 passed (49)
-      Tests  844 passed (844)
-   Duration  140.28s (tests 98%, import 2%)
+ Test Files  51 passed (51)
+      Tests  862 passed (862)
+   Duration  130.37s (tests 98%, import 2%)
 ```
 
 ```sh
@@ -280,7 +280,7 @@ Worker worktrees are fresh checkouts with no `node_modules`: a check that needs 
 Plan, approve, then for each round run the workers (dependencies first, others in parallel), merge accepted work into an integration branch, run every check, ask the evaluator, and send failures back to their owners until everything passes or a budget stops the run. The precise version is [docs/DESIGN.md section 3.8](docs/DESIGN.md#38-the-build-loop-precisely).
 
 - **The contract** is the definition of done, written before work starts and approved by a human: goal, deliverables, acceptance checks (shell commands), workers with the paths each owns, and budgets. A deliverable with no check is rejected. See [the example](docs/usage.md#a-complete-example) and [every field](docs/usage.md#writing-a-contract-by-hand).
-- **Ownership is enforced in git.** After each worker session the harness compares the worktree's tree with the session's start and rejects the session if it touches an unowned path, a reserved path (`.git`, `.longrun`, `.traces`, the handoff files), a symlink, a submodule or a path that differs from an unowned one only by case. A rejected session is reset and never merged; the next gets the violation as feedback. An accepted one becomes a single-parent commit the harness makes itself, so a worker controls file contents and nothing else. Merge conflicts are not dropped: the conflicting worker's work goes back to it next round. See [DESIGN 3.2](docs/DESIGN.md#32-globts-and-ownershipts).
+- **Ownership is enforced in git.** After each worker session the harness compares the worktree's tree with the session's start and rejects the session if it touches an unowned path, a reserved path (`.git`, `.longrun`, `.traces`, the handoff files, and `CLAUDE.md`, `CLAUDE.local.md` and `.claude` at any depth), a symlink, a submodule or a path that differs from an unowned one only by case or Unicode normalisation. A rejected session is reset and never merged; the next gets the violation as feedback. An accepted one becomes a single-parent commit the harness makes itself, so a worker controls file contents and nothing else. Merge conflicts are not dropped: the conflicting worker's work goes back to it next round. See [DESIGN 3.2](docs/DESIGN.md#32-globts-and-ownershipts).
 - **An integrity guard** runs after every worker, check and evaluator session. It compares branches, refs, git config, hooks, the object store's pack listing and the hashes of the frozen contract and `summary.json` with what the harness recorded. A difference stops the run with `integrity`. Accepted work is merged by commit SHA with the base pinned, and every object reachable from the result is re-hashed (`git fsck` plus an in-process tree walk) before a round passes and before `merge` moves its target. See [DESIGN 3.4](docs/DESIGN.md#34-checksts-and-integrityts) and [section 6](docs/DESIGN.md#6-safety).
 - **The evaluator rule.** The harness runs every check itself, each in a fresh detached checkout. Then a separate evaluator session, which never saw the build, gets the contract, the merged diff and the check output, and returns pass or fail per check with evidence. A check passes only if the harness's run passes and the evaluator says pass, so an evaluator can only make a verdict stricter. No valid verdict (after one retry) means nothing ships. See [DESIGN 3.6](docs/DESIGN.md#36-plannerts-evaluatorts-promptsts).
 - **Budgets** cover cost, tokens (cache tokens included), wall clock, rounds and sessions, and the planner's spend counts. Each session also gets a spend cap (not under the `relay` backend, which enforces no cost or token limits), and every session and check timeout is capped at the wall clock left. A run can overshoot by at most the caps of sessions already running. Backend errors that a retry cannot fix (authentication, a missing CLI) stop at once, with a hint, instead of burning retries. See [How budgets are enforced](docs/usage.md#how-budgets-are-enforced).
@@ -310,7 +310,7 @@ The threat model is in [SECURITY.md](SECURITY.md); it is the one place to read i
 - **Only detected, with a backstop, for code that deliberately attacks git or the harness while running on the same host.** Worker-written code that checks run has your permissions. Parallel sessions can race the guard, which verifies between sessions. Forged objects are caught by the verified tree walk and `git fsck` before merge, not prevented. A process that outlives the run is out of reach, and SIGKILL of longrun leaves its sessions running.
 - **The real boundary for untrusted goals is a container or disposable VM with no credentials in it.**
 
-Agents and checks get an allowlisted environment, not yours, but `HOME` is passed, so code they run can use your `~/.ssh` keys and `gh` login. longrun itself never pushes. Details: [DESIGN section 6](docs/DESIGN.md#6-safety) and [3.9](docs/DESIGN.md#39-what-the-checks-guarantee-and-where-they-stop).
+Agents and checks are started with an allowlisted environment, not yours. Agent sessions load only your user-level Claude Code settings, never the repository's `.claude/` settings, hooks or `CLAUDE.md` files, so a repo cannot run code in the planner or steer the evaluator that way. `HOME` is passed, so code they run can use your `~/.ssh` keys and `gh` login. longrun itself never pushes. Details: [DESIGN section 6](docs/DESIGN.md#6-safety) and [3.9](docs/DESIGN.md#39-what-the-checks-guarantee-and-where-they-stop).
 
 ## Limits
 
