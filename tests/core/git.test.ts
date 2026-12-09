@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   GitError,
@@ -15,6 +17,7 @@ import {
   headCommit,
   moveBranch,
   parseRawDiff,
+  readCommit,
   resolveRef,
   withoutSecrets,
 } from "../../src/core/git.ts";
@@ -241,6 +244,50 @@ describe("changedPaths", () => {
   it("refuses commits that look like options", async () => {
     await expect(changedPaths(repo, "--output=/tmp/x", "HEAD")).rejects.toBeInstanceOf(GitError);
     await expect(changedPaths(repo, "HEAD", "-R")).rejects.toBeInstanceOf(GitError);
+  });
+});
+
+describe("readCommit and tree diffs", () => {
+  it("reads tree, parents, committer and message from the commit object", async () => {
+    const base = sh(repo, "rev-parse", "HEAD");
+    writeFileSync(join(repo, "b.txt"), "b\n");
+    const head = (await commitAll(repo, "second\n\nLongrun-Run: x")) as string;
+    const c = await readCommit(repo, head);
+    expect(c).toEqual({ sha: head, tree: sh(repo, "rev-parse", `${head}^{tree}`), parents: [base], committer: "longrun <longrun@localhost>", message: "second\n\nLongrun-Run: x\n" });
+  });
+
+  it("refuses a commit whose loose object no longer hashes to its id", async () => {
+    writeFileSync(join(repo, "b.txt"), "b\n");
+    const head = (await commitAll(repo, "original")) as string;
+    const path = join(repo, ".git", "objects", head.slice(0, 2), head.slice(2));
+    const raw = execFileSync("git", ["cat-file", "commit", head], { cwd: repo });
+    const forged = Buffer.from(raw.toString("utf8").replace("original", "forged!!"));
+    chmodSync(path, 0o644);
+    writeFileSync(path, deflateSync(Buffer.concat([Buffer.from(`commit ${forged.length}\0`), forged])));
+    // git itself or the harness's own hash check refuses it, depending on how the object is read.
+    await expect(readCommit(repo, head)).rejects.toThrow(/hash mismatch|does not match its own object id/);
+  });
+
+  it("ignores a forged commit-graph: diffs read the commit objects", async () => {
+    // Security review round 2, C1: a commit-graph claiming a clean root tree hid an unowned file from diffs.
+    const base = sh(repo, "rev-parse", "HEAD");
+    mkdirSync(join(repo, ".github"));
+    writeFileSync(join(repo, ".github", "pwn.yml"), "on: push\n");
+    writeFileSync(join(repo, "ok.txt"), "ok\n");
+    const head = (await commitAll(repo, "work")) as string;
+    const realTree = sh(repo, "rev-parse", `${head}^{tree}`);
+    const cleanTree = sh(repo, "rev-parse", `${base}^{tree}`);
+    sh(repo, "commit-graph", "write", "--reachable");
+    const file = join(repo, ".git", "objects", "info", "commit-graph");
+    const graph = readFileSync(file);
+    const at = graph.indexOf(Buffer.from(realTree, "hex"));
+    Buffer.from(cleanTree, "hex").copy(graph, at);
+    createHash("sha1").update(graph.subarray(0, graph.length - 20)).digest().copy(graph, graph.length - 20);
+    writeFileSync(file, graph);
+    // Plain git now believes the commit changed nothing; the harness still sees both files.
+    expect(sh(repo, "diff", "--name-only", base, head)).toBe("");
+    expect((await changedPaths(repo, base, head)).map((c) => c.path)).toEqual([".github/pwn.yml", "ok.txt"]);
+    expect((await readCommit(repo, head)).tree).toBe(realTree);
   });
 });
 

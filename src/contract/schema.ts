@@ -89,6 +89,14 @@ export const ContractSchema = z
     deliverables: z.array(DeliverableSchema).min(1).max(50),
     checks: z.array(CheckSchema).min(1).max(50),
     workers: z.array(WorkerSchema).min(1).max(16),
+    /**
+     * Environment variables passed to acceptance checks as they are, on top of a short allowlist (PATH,
+     * HOME, locale, proxy and CA settings). They reach worker code, because checks run it. Default none.
+     */
+    check_env: z
+      .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, "check_env names are environment variable names: letters, digits and _, not starting with a digit"))
+      .max(50)
+      .default([]),
     budgets: BudgetsSchema.default(BudgetsSchema.parse({})),
     models: ModelsSchema.default({}),
     /** Optional memory files (mcp-commonplace layout) given to every worker as read-only context. */

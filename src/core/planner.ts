@@ -27,6 +27,8 @@ export interface PlanOptions {
   timeoutMs?: number;
   /** Clock and cost estimate hooks. */
   hooks?: SessionHooks;
+  /** Budget for planning in US dollars. The planner runs one session at a time, so each session's cap (AgentRequest.maxBudgetUsd) is what is left of it. */
+  maxBudgetUsd?: number;
 }
 
 /** The body of the first ```yaml (or ```yml) fenced block, or null if there is none. */
@@ -59,6 +61,8 @@ export interface PlannerSpend {
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
+  /** Cache read plus cache write tokens. */
+  cacheTokens: number;
   durationMs: number;
   sessions: number;
 }
@@ -84,6 +88,7 @@ export async function plan(opts: PlanOptions): Promise<PlanResult> {
   let costUsd = 0;
   let inputTokens = 0;
   let outputTokens = 0;
+  let cacheTokens = 0;
   let durationMs = 0;
   let retry: { issues: string[]; previousReply: string } | undefined;
   let issues: string[] = [];
@@ -103,17 +108,19 @@ export async function plan(opts: PlanOptions): Promise<PlanResult> {
         tools: "read",
         allowedCommands: [],
         timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        ...(opts.maxBudgetUsd !== undefined ? { maxBudgetUsd: Math.max(0, opts.maxBudgetUsd - costUsd) } : {}),
       };
       const outcome = await runAgentSession(req, { backend: opts.backend, tracer: opts.tracer, parent: root, ...opts.hooks });
       const { result } = outcome;
       costUsd += outcome.costUsd;
       inputTokens += result.usage.inputTokens;
       outputTokens += result.usage.outputTokens;
+      cacheTokens += result.usage.cacheReadTokens + result.usage.cacheWriteTokens;
       durationMs += result.durationMs;
       const out = contractFromReply(result.finalText, maxWorkers);
       if (out.contract) {
         if (!opts.parent) opts.tracer.end(root, { "longrun.cost_usd": costUsd }, now());
-        return { contract: out.contract, attempts: attempt, costUsd, inputTokens, outputTokens, durationMs, sessions: attempt, result };
+        return { contract: out.contract, attempts: attempt, costUsd, inputTokens, outputTokens, cacheTokens, durationMs, sessions: attempt, result };
       }
       issues = result.ok ? out.issues : [`the planner session failed (${result.error ?? "unknown error"})`, ...out.issues];
       retry = { issues, previousReply: result.finalText };

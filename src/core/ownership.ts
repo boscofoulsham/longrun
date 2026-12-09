@@ -111,7 +111,7 @@ function overlapIssue(aId: string, pa: string, bId: string, pb: string): string 
  * A path the harness must never accept, whoever owns it: inside a reserved top-level path, or with
  * a ".git" segment anywhere. Compared without case because macOS and Windows file systems ignore it.
  */
-export function isReservedPath(path: string): boolean {
+function isReservedPath(path: string): boolean {
   const segments = path.toLowerCase().split("/");
   const reserved = RESERVED_PATHS as readonly string[];
   if (reserved.includes(segments[0] as string)) return true;

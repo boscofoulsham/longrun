@@ -4,7 +4,7 @@
 import { appendFile, lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { exists } from "./fs.ts";
-import { GitError, IDENTITY_CONFIG, assertNotOption, assertSha, git, gitOk, resolveRef } from "./git.ts";
+import { GitError, assertNotOption, assertSha, commitTree, git, gitOk, resolveRef } from "./git.ts";
 
 // Run files and traces live inside the target repo but must never show up as changes or be recorded.
 const EXCLUDE_LINES = [".longrun/", ".traces/"];
@@ -205,29 +205,46 @@ async function createBranchNow(repoDir: string, branch: string, at: string): Pro
 
 /**
  * Merges commit `theirs` into commit `ours` without a worktree or index: git merge-tree --write-tree
- * computes the merged tree, then commit-tree makes a merge commit (always two parents, never a
- * fast-forward) as longrun. Moves no ref: the caller moves its branch with a compare-and-swap. On a
- * conflict returns the conflicting paths and creates nothing.
+ * with the merge base pinned to `mergeBase` computes the merged tree, then commit-tree makes a merge
+ * commit (always two parents, never a fast-forward) as longrun. The base is pinned so that the history
+ * of `theirs` cannot choose it: a commit with an extra parent would otherwise move the base and turn the
+ * other side's work into changes to undo. Directory rename detection is off, so a merge never moves a
+ * file that `theirs` did not touch. Moves no ref: the caller moves its branch with a compare-and-swap.
+ * On a conflict returns the conflicting paths and creates nothing.
  */
 export async function mergeCommits(
   repoDir: string,
   ours: string,
   theirs: string,
   message: string,
-): Promise<{ ok: true; commit: string } | { ok: false; conflicts: string[] }> {
+  mergeBase: string,
+): Promise<{ ok: true; commit: string; tree: string } | { ok: false; conflicts: string[] }> {
   assertSha(ours);
   assertSha(theirs);
+  assertSha(mergeBase);
+  const tree = await mergeTree(repoDir, ours, theirs, mergeBase);
+  if (!tree.ok) return tree;
+  const commit = await commitTree(repoDir, tree.tree, [ours, theirs], message);
+  return { ok: true, commit, tree: tree.tree };
+}
+
+/** The tree `git merge-tree --write-tree --merge-base=<mergeBase>` makes of two commits, or the conflicting paths. */
+export async function mergeTree(repoDir: string, ours: string, theirs: string, mergeBase: string): Promise<{ ok: true; tree: string } | { ok: false; conflicts: string[] }> {
+  assertSha(ours);
+  assertSha(theirs);
+  assertSha(mergeBase);
   // rerere off: a recorded resolution must never quietly settle a conflict between workers.
-  const r = await git(["-c", "rerere.enabled=false", "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs], { cwd: repoDir });
+  const r = await git(
+    ["-c", "rerere.enabled=false", "-c", "merge.directoryRenames=false", "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", `--merge-base=${mergeBase}`, ours, theirs],
+    { cwd: repoDir },
+  );
   const fields = r.stdout.split("\0");
   const tree = fields[0] ?? "";
   const treeOk = /^[0-9a-f]{40,64}$/.test(tree);
   const conflicts = [...new Set(fields.slice(1).filter((p) => p.length > 0))];
-  // Exit 1 with a tree and conflicting paths is a content conflict; anything else (an unknown commit,
-  // unrelated histories) is a real error.
+  // Exit 1 with a tree and conflicting paths is a content conflict; anything else (an unknown commit)
+  // is a real error.
   if (r.code === 1 && treeOk && conflicts.length > 0) return { ok: false, conflicts };
   if (r.code !== 0 || !treeOk) throw new GitError(["merge-tree", ours, theirs], r.code, `${r.stdout}\n${r.stderr}`);
-  // The message goes on stdin so nothing in it can be read as an option.
-  const commit = await gitOk([...IDENTITY_CONFIG, "commit-tree", tree, "-p", ours, "-p", theirs, "-F", "-"], { cwd: repoDir, input: message });
-  return { ok: true, commit };
+  return { ok: true, tree };
 }

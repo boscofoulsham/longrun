@@ -51,6 +51,9 @@ describe("plan then build with the scripted backend", () => {
     expect(await main(["merge", "--run", runId], merge.io)).toBe(0);
     expect(merge.stdout()).toContain(`longrun/${runId}/result`);
     expect(merge.stdout()).toContain("never pushes");
+    // The push hint names the verified merge commit and a fully qualified branch, never a short name.
+    const resultSha = execFileSync("git", ["-C", repo, "rev-parse", `refs/heads/longrun/${runId}/result`], { encoding: "utf8" }).trim();
+    expect(merge.stdout()).toContain(`git push <remote> ${resultSha}:refs/heads/longrun/${runId}/result`);
     const after = readFileSync(join(repo, ".traces", `${runId}.jsonl`), "utf8").trim().split("\n");
     const mergeSpans = after.slice(trace.length).map((l) => JSON.parse(l) as { attributes: Record<string, unknown> });
     expect(mergeSpans.length).toBeGreaterThan(0);

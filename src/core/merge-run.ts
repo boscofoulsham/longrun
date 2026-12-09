@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { NULL_TRACER } from "../trace/types.ts";
 import type { Tracer } from "../trace/types.ts";
 import { json, writeAtomic } from "./fs.ts";
-import { branchCommit, git, gitOk, moveBranch } from "./git.ts";
+import { branchCommit, changedTreePaths, git, gitOk, moveBranch, verifiedTree } from "./git.ts";
 import { IntegrityError, RunGuard, verifyRunHistory } from "./integrity.ts";
 import { loadRun, makeWorkDir, runPinnedChecks } from "./run-dir.ts";
 import type { RunSummary } from "./types.ts";
@@ -18,6 +18,8 @@ export interface MergeOptions {
   runId: string;
   into?: string;
   force?: boolean;
+  /** Aborts the final checks (Ctrl-C); the merge then throws without recording a result. */
+  signal?: AbortSignal;
   /** Receives the merge's invoke_agent span (longrun.role "run", longrun.phase "merge") and one execute_tool span per final check. */
   tracer?: Tracer;
 }
@@ -35,12 +37,15 @@ async function worktreeWithBranch(repoDir: string, branch: string): Promise<stri
 
 /**
  * Refuses unless the summary status is "passed" (or force), the contract matches its recorded hash and
- * the integration branch's history verifies (force skips only the status check). Creates `into`
- * (default longrun/<runId>/result) from the base commit if it does not exist, merges the verified
- * integration commit into it without a worktree, moves `into` with a compare-and-swap, then reruns every
- * check in a throwaway checkout of the merge commit. Status becomes "merged" when every check passes and
+ * the integration branch's history verifies (force skips only the status check); nothing is printed or
+ * merged before that. Then, under a run guard created before the first merge: creates `into` (default
+ * longrun/<runId>/result) from the base commit if it does not exist, merges the verified integration
+ * commit into it without a worktree and with the merge base pinned to the run's base, refuses a merge
+ * that changes paths the run did not, moves `into` with a compare-and-swap, and reruns every check in a
+ * throwaway checkout of the merge commit. Status becomes "merged" when every check passes and
  * "merge_failed" when one fails (the result branch stays, for inspection). Never pushes and never
- * changes a branch that is checked out in any worktree.
+ * changes a branch that is checked out in any worktree; for one that is, it names the verified commit
+ * by its full sha.
  */
 export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
   const repoDir = resolve(opts.repoDir);
@@ -59,45 +64,81 @@ export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
   if (into.startsWith("-") || (await git(["check-ref-format", "--branch", into], { cwd: repoDir })).code !== 0) {
     throw new Error(`invalid branch name ${JSON.stringify(into)}`);
   }
-  const checkedOutIn = await worktreeWithBranch(repoDir, into);
-  if (checkedOutIn !== null) {
-    throw new Error(
-      `"${into}" is checked out in ${checkedOutIn}, and longrun never changes a checked-out branch. Merge the result yourself there: git merge ${summary.integrationBranch}`,
-    );
-  }
-
-  // The integration branch as git has it now, verified from git alone before anything is merged.
+  // The integration branch as git has it now, verified from git alone before anything is merged or
+  // any advice is printed.
   const head = await branchCommit(repoDir, summary.integrationBranch);
   if (head === null) throw new Error(`run ${opts.runId} has no integration branch ${summary.integrationBranch}`);
+  const merges = summary.rounds.flatMap((r) => r.merges ?? []);
   const problems = await verifyRunHistory(repoDir, {
     runId: opts.runId,
     baseCommit: summary.baseCommit,
     head,
     contract,
     contractSha256,
-    recordedMerges: summary.rounds.flatMap((r) => (r.merges ?? []).map((m) => m.commit)),
+    recordedMerges: merges.map((m) => m.commit),
+    recordedWorkerCommits: merges.map((m) => m.workerCommit),
   });
   if (problems.length > 0) {
     throw new Error(`refusing to merge run ${opts.runId}: its integration branch is not what the harness built:\n  - ${problems.join("\n  - ")}`);
   }
 
-  if ((await branchCommit(repoDir, into)) === null) await createBranch(repoDir, into, summary.baseCommit);
-  const intoBefore = await branchCommit(repoDir, into);
-  if (intoBefore === null) throw new Error(`could not create ${into}`);
-  const merged = await mergeCommits(repoDir, intoBefore, head, `longrun: merge run ${opts.runId}\n\nLongrun-Run: ${opts.runId}\nLongrun-Contract-Sha256: ${contractSha256}\n`);
-  if (!merged.ok) throw new Error(`merging ${summary.integrationBranch} into ${into} conflicts in: ${merged.conflicts.join(", ")}`);
-  await moveBranch(repoDir, into, merged.commit, intoBefore);
+  const checkedOutIn = await worktreeWithBranch(repoDir, into);
+  if (checkedOutIn !== null) {
+    // A full sha, never a branch name: a tag or other ref named like the branch would win over it.
+    const intoTip = await branchCommit(repoDir, into);
+    const ff = intoTip !== null && (await git(["merge-base", "--is-ancestor", intoTip, head], { cwd: repoDir })).code === 0;
+    throw new Error(
+      `"${into}" is checked out in ${checkedOutIn}, and longrun never changes a checked-out branch. The integration commit ${head} passed history verification; merge it yourself there: git merge ${ff ? "--ff-only " : ""}${head}`,
+    );
+  }
 
+  // From here on the merge and the final checks are guarded: refs, config and the branches it sets.
+  const guard = await RunGuard.create(repoDir, summary.baseCommit, { runId: opts.runId });
+  guard.expectBranch(summary.integrationBranch, head);
   const tracer = opts.tracer ?? NULL_TRACER;
   const now = Date.now;
   const root = tracer.start("invoke_agent", { "gen_ai.agent.name": "longrun", "longrun.role": "run", "longrun.run_id": opts.runId, "longrun.phase": "merge" }, undefined, now());
-  // The final checks run the merged code: guard the branches and config while they do.
-  const guard = await RunGuard.create(repoDir, summary.baseCommit);
-  guard.expectBranch(summary.integrationBranch, head);
-  guard.expectBranch(into, merged.commit);
   const workDir = await makeWorkDir(opts.runId);
   try {
-    const checks = await runPinnedChecks({ repoDir, commit: merged.commit, checks: contract.checks, workDir, label: "merge", guard, tracer, parent: root, now });
+    if ((await branchCommit(repoDir, into)) === null) await createBranch(repoDir, into, summary.baseCommit);
+    const intoBefore = await branchCommit(repoDir, into);
+    if (intoBefore === null) throw new Error(`could not create ${into}`);
+    guard.expectBranch(into, intoBefore);
+    // The merge base is pinned to the run's base, so nothing in the history of `into` or of the run can
+    // turn the target branch's own changes into changes to undo.
+    const merged = await mergeCommits(
+      repoDir,
+      intoBefore,
+      head,
+      `longrun: merge run ${opts.runId}\n\nLongrun-Run: ${opts.runId}\nLongrun-Contract-Sha256: ${contractSha256}\n`,
+      summary.baseCommit,
+    );
+    if (!merged.ok) throw new Error(`merging ${summary.integrationBranch} into ${into} conflicts in: ${merged.conflicts.join(", ")}`);
+    const outside = await changesOutsideRun(repoDir, { base: summary.baseCommit, head, intoBefore, merged: merged.commit });
+    if (outside.length > 0) {
+      throw new Error(`refusing to merge run ${opts.runId} into ${into}: the merge would change paths the run did not: ${outside.join(", ")}`);
+    }
+    await guard.verify("the merge");
+    await moveBranch(repoDir, into, merged.commit, intoBefore);
+    guard.expectBranch(into, merged.commit);
+
+    const checks = await runPinnedChecks({
+      repoDir,
+      commit: merged.commit,
+      checks: contract.checks,
+      env: contract.check_env,
+      workDir,
+      label: "merge",
+      guard,
+      tracer,
+      parent: root,
+      now,
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
+    await guard.verify("the final checks");
+    if (opts.signal?.aborted) {
+      throw new Error(`merge interrupted: ${into} is at ${merged.commit}, but its final checks did not all run; do not publish it`);
+    }
     const passed = checks.every((c) => c.passed);
     summary.merge = { into, commit: merged.commit, checks, passed };
     summary.status = passed ? "merged" : "merge_failed";
@@ -123,4 +164,14 @@ export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
     await rm(workDir, { recursive: true, force: true });
     await tracer.flush();
   }
+}
+
+/**
+ * Paths the final merge changes on `into` that the run itself did not change: diff(intoBefore, merged)
+ * must lie inside diff(base, head), tree to tree. Empty when the merge only brings in the run's work.
+ */
+async function changesOutsideRun(repoDir: string, m: { base: string; head: string; intoBefore: string; merged: string }): Promise<string[]> {
+  const [base, head, before, merged] = await Promise.all([m.base, m.head, m.intoBefore, m.merged].map((c) => verifiedTree(repoDir, c)));
+  const run = new Set((await changedTreePaths(repoDir, base as string, head as string)).map((c) => c.path));
+  return (await changedTreePaths(repoDir, before as string, merged as string)).map((c) => c.path).filter((p) => !run.has(p));
 }

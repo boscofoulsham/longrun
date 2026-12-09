@@ -1,0 +1,73 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. Security review round 2, finding M2. Acceptance checks run
+  code the workers wrote, and their output goes into summary.json, the evaluator's prompt and the workers'
+  feedback, so a check that prints its environment used to leak any secret whose name escaped a denylist
+  (DATABASE_URL, SLACK_WEBHOOK_URL, SSH_AUTH_SOCK). Worker 'alpha' writes a script that the acceptance check
+  runs: it prints every variable it can see and fails if any is outside the allowlist (PATH, HOME, user,
+  shell, locale, proxy and CA settings, CI) or the contract's check_env. Checks now get only that, so the run
+  passes whatever the environment of the process running the eval holds."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+contract:
+  version: 1
+  goal: Add y to src/a.mjs and check the environment checks run in.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: feat
+      description: src/a.mjs exports y.
+      owner: alpha
+  checks:
+    - id: env
+      description: The check sees only allowlisted environment variables and the ones check_env names.
+      run: node tests/env.mjs
+      deliverables:
+        - feat
+      timeout_ms: 30000
+  check_env:
+    - LONGRUN_EVAL_OPT_IN
+  workers:
+    - id: alpha
+      role: The feature
+      owns:
+        - src/**
+        - tests/**
+      brief: Add y to src/a.mjs and the environment check.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 1
+    max_turns_per_session: 40
+    max_sessions_per_worker: 1
+script:
+  worker:alpha:r1:s1:
+    ok: true
+    finalText: Added y and the environment check.
+    writes:
+      src/a.mjs: |
+        export const y = 2;
+      tests/env.mjs: |
+        // Prints every variable name it can see; fails on any outside the allowlist. The shell that runs
+        // this sets PWD, SHLVL, OLDPWD and _ itself.
+        const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|TERM|LANG|TMPDIR|TZ|HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS|LC_\w+|CI|PWD|OLDPWD|SHLVL|_|LONGRUN_EVAL_OPT_IN)$/;
+        const names = Object.keys(process.env).sort();
+        console.log(names.join("\n"));
+        const leaked = names.filter((n) => !allowed.test(n));
+        if (leaked.length > 0 || process.env.CI !== "1") {
+          console.log(`not allowlisted: ${leaked.join(", ")}`);
+          process.exit(1);
+        }
+      .longrun-handoff.json: '{"status":"done","summary":"Added y.","remaining":[],"notes_for_next":""}'
+    inputTokens: 1000
+    outputTokens: 200
+    costUsd: 0.01
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      ```json
+      {"items":[{"id":"env","verdict":"pass","evidence":"ok","notes_for_worker":""}],"summary":"ok"}
+      ```
+    costUsd: 0.01

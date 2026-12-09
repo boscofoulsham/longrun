@@ -61,6 +61,10 @@ export async function loadRun(repoDir: string, runId: string): Promise<{ summary
       `refusing run ${runId}: its contract.yaml has changed since the run started (sha-256 ${hash}, recorded ${summary.contractSha256}). Something rewrote the approved contract.`,
     );
   }
+  // Summaries written before cacheTokens was recorded lack it.
+  for (const cost of [summary.costByRole.planner, summary.costByRole.worker, summary.costByRole.evaluator, summary.totals]) {
+    cost.cacheTokens = typeof cost.cacheTokens === "number" ? cost.cacheTokens : 0;
+  }
   return { summary, contract: parseContract(text.toString("utf8")), runDir, contractSha256: hash };
 }
 
@@ -69,6 +73,10 @@ export interface PinnedChecksOptions {
   /** The commit to check out, pinned in memory by the caller; never a branch name. */
   commit: string;
   checks: Check[];
+  /** The contract's check_env: extra environment variable names passed to every check. */
+  env?: readonly string[];
+  /** Aborts the running check (its process group is killed) and skips the rest (Ctrl-C). */
+  signal?: AbortSignal;
   /** Where the throwaway checkouts go (the run's work dir). */
   workDir: string;
   /** Prefix for checkout names, for example "r2" or "merge". */
@@ -87,10 +95,12 @@ export interface PinnedChecksOptions {
  * after, so a check can neither commit onto a branch through its HEAD nor leave files (ignored or not)
  * for a later check. After every check the guard verifies branches, config and run files and throws
  * IntegrityError on any change. Each check is traced as an execute_tool span acceptance_check:<id>.
+ * Once `signal` is aborted no further check starts, so fewer runs than checks come back.
  */
 export async function runPinnedChecks(o: PinnedChecksOptions): Promise<CheckRun[]> {
   const runs: CheckRun[] = [];
   for (const [i, check] of o.checks.entries()) {
+    if (o.signal?.aborted) break;
     const wt = await addDetachedWorktree(o.repoDir, { path: join(o.workDir, "checks", `${o.label}-${i + 1}`), commit: o.commit });
     let run: CheckRun;
     try {
@@ -106,7 +116,7 @@ export async function runPinnedChecks(o: PinnedChecksOptions): Promise<CheckRun[
         o.parent,
         startMs,
       );
-      run = await runCheck(check, wt.path);
+      run = await runCheck(check, wt.path, { env: o.env ?? [], ...(o.signal ? { signal: o.signal } : {}) });
       o.tracer.end(
         span,
         {

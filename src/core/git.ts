@@ -2,6 +2,7 @@
 // interpreted by a shell, and every call carries config overrides and an environment that stop
 // repository-controlled code from running inside the harness's own git commands with the user's secrets.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 
 export class GitError extends Error {
   readonly args: string[];
@@ -38,13 +39,16 @@ export const LONGRUN_NAME = "longrun";
 export const LONGRUN_EMAIL = "longrun@localhost";
 
 /** -c flags for commits and merges made by the harness: fixed identity, never signed. */
-export const IDENTITY_CONFIG = ["-c", `user.name=${LONGRUN_NAME}`, "-c", `user.email=${LONGRUN_EMAIL}`, "-c", "commit.gpgsign=false"];
+const IDENTITY_CONFIG = ["-c", `user.name=${LONGRUN_NAME}`, "-c", `user.email=${LONGRUN_EMAIL}`, "-c", "commit.gpgsign=false"];
 
 // Applied to every invocation. Hooks are shared by every worktree of the repo, so never run them.
 // fsmonitor is a configured command, so switch it off too. The global attributes file is outside the
 // repo, where a worker's code could write `* filter=x`; ignore it (the repo's own config and
 // info/attributes are hashed and verified instead, see integrity.ts). quotePath=false keeps non-ASCII
-// names as they are.
+// names as they are. The commit-graph and multi-pack-index are caches git trusts without checking
+// them against the objects: a forged commit-graph made `git diff` see one root tree for a commit while
+// merge-tree read the real one, so the harness reads every commit from its object instead. Automatic
+// gc and maintenance are off so the harness's own commands never write such files.
 const BASE_CONFIG = [
   "-c",
   "core.hooksPath=/dev/null",
@@ -54,6 +58,14 @@ const BASE_CONFIG = [
   "core.attributesFile=/dev/null",
   "-c",
   "core.quotePath=false",
+  "-c",
+  "core.commitGraph=false",
+  "-c",
+  "core.multiPackIndex=false",
+  "-c",
+  "gc.auto=0",
+  "-c",
+  "maintenance.auto=false",
 ];
 
 // Variables that would point git at a different repository, index, object store or diff program than
@@ -110,36 +122,46 @@ export function gitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const MAX_BUFFER = 256 * 1024 * 1024;
 
-/** execFile("git", args) with no shell. Never throws on non-zero exit. */
-export function git(args: string[], opts: GitOptions): Promise<GitResult> {
+function gitArgs(args: string[], opts: GitOptions): string[] {
+  return [...BASE_CONFIG, ...(opts.gitDir !== undefined ? [`--git-dir=${opts.gitDir}`, `--work-tree=${opts.cwd}`] : []), ...args];
+}
+
+function execGit<T extends string | Buffer>(args: string[], opts: GitOptions, encoding: "utf8" | "buffer"): Promise<{ stdout: T; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       "git",
-      [...BASE_CONFIG, ...(opts.gitDir !== undefined ? [`--git-dir=${opts.gitDir}`, `--work-tree=${opts.cwd}`] : []), ...args],
+      gitArgs(args, opts),
       {
         cwd: opts.cwd,
         env: gitEnv(),
         timeout: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         killSignal: "SIGKILL",
         maxBuffer: MAX_BUFFER,
-        encoding: "utf8",
+        encoding,
         windowsHide: true,
       },
       (err, stdout, stderr) => {
-        if (!err) return resolve({ stdout, stderr, code: 0 });
+        const out = stdout as T;
+        const errText = stderr.toString();
+        if (!err) return resolve({ stdout: out, stderr: errText, code: 0 });
         const e = err as NodeJS.ErrnoException & { code?: number | string; killed?: boolean; signal?: NodeJS.Signals | null };
-        if (typeof e.code === "number") return resolve({ stdout, stderr, code: e.code });
+        if (typeof e.code === "number") return resolve({ stdout: out, stderr: errText, code: e.code });
         if (e.killed || e.signal) {
-          return resolve({ stdout, stderr: `${stderr}\ngit was killed (${e.signal ?? "timeout"})`, code: null });
+          return resolve({ stdout: out, stderr: `${errText}\ngit was killed (${e.signal ?? "timeout"})`, code: null });
         }
         // Spawn failures (git missing, cwd missing) and an exceeded output buffer.
-        reject(new GitError(args, null, stderr ?? "", `git ${args.join(" ")} could not run: ${e.message}`));
+        reject(new GitError(args, null, errText, `git ${args.join(" ")} could not run: ${e.message}`));
       },
     );
     // Without input, close stdin at once so git never waits on it.
     child.stdin?.on("error", () => {});
     child.stdin?.end(opts.input ?? "");
   });
+}
+
+/** execFile("git", args) with no shell. Never throws on non-zero exit. */
+export function git(args: string[], opts: GitOptions): Promise<GitResult> {
+  return execGit<string>(args, opts, "utf8");
 }
 
 /** Like git() but throws GitError on non-zero exit. Returns trimmed stdout. */
@@ -238,24 +260,99 @@ export function parseRawDiff(stdout: string): ChangedPath[] {
   return out;
 }
 
-/** Changes between two commits, renames split into delete + add (--no-renames), NUL-separated parsing so any file name is safe. */
-export async function changedPaths(cwd: string, from: string, to: string): Promise<ChangedPath[]> {
-  assertNotOption("commit", from);
-  assertNotOption("commit", to);
-  // --no-relative and --ignore-submodules=none override config or .gitmodules settings that could
-  // otherwise hide changes. Names that are not valid UTF-8 decode with replacement characters, but
-  // "/" is ASCII so the directory structure the ownership check relies on is never altered.
-  const stdout = await gitOk(
-    ["diff", "--raw", "-z", "--no-renames", "--no-relative", "--ignore-submodules=none", "--no-ext-diff", "--end-of-options", from, to, "--"],
-    { cwd },
-  );
+/** A commit as its object says, read with `git cat-file` and checked against its own id. */
+export interface CommitObject {
+  sha: string;
+  tree: string;
+  parents: string[];
+  /** The committer line without the date: "name <email>". */
+  committer: string;
+  message: string;
+}
+
+/**
+ * Reads a commit from its object and checks that the bytes hash to its id, so no cache (the
+ * commit-graph), replaced loose file or replace ref can make the harness see another tree or other
+ * parents than the ones git will merge. Throws GitError if it is not a commit or the hash differs.
+ */
+export async function readCommit(cwd: string, rev: string): Promise<CommitObject> {
+  assertNotOption("commit", rev);
+  const sha = await gitOk(["rev-parse", "--verify", "--end-of-options", `${rev}^{commit}`], { cwd });
+  const r = await execGit<Buffer>(["cat-file", "commit", sha], { cwd }, "buffer");
+  if (r.code !== 0) throw new GitError(["cat-file", "commit", sha], r.code, r.stderr);
+  const body = r.stdout;
+  const algorithm = sha.length === 64 ? "sha256" : "sha1";
+  const actual = createHash(algorithm).update(`commit ${body.length}\0`).update(body).digest("hex");
+  if (actual !== sha) throw new GitError(["cat-file", "commit", sha], null, "", `commit ${sha} does not match its own object id (it hashes to ${actual}): the object store was tampered with`);
+  const text = body.toString("utf8");
+  const split = text.indexOf("\n\n");
+  const headers = (split === -1 ? text : text.slice(0, split)).split("\n");
+  const message = split === -1 ? "" : text.slice(split + 2);
+  let tree = "";
+  const parents: string[] = [];
+  let committer = "";
+  for (const line of headers) {
+    if (line.startsWith("tree ")) tree = line.slice(5);
+    else if (line.startsWith("parent ")) parents.push(line.slice(7));
+    else if (line.startsWith("committer ")) committer = line.slice(10).replace(/ \d+ [+-]\d{4}$/, "");
+  }
+  assertSha(tree);
+  for (const p of parents) assertSha(p);
+  // rev-parse must agree with the object: with the caches off it reads the same bytes.
+  const peeled = await gitOk(["rev-parse", "--verify", "--end-of-options", `${sha}^{tree}`], { cwd });
+  if (peeled !== tree) throw new GitError(["rev-parse", `${sha}^{tree}`], null, "", `git reads commit ${sha}'s tree as ${peeled}, its object says ${tree}`);
+  return { sha, tree, parents, committer, message };
+}
+
+/** The root tree of a commit, from its hash-checked object (readCommit). */
+export async function verifiedTree(cwd: string, rev: string): Promise<string> {
+  return (await readCommit(cwd, rev)).tree;
+}
+
+/**
+ * Changes between two trees (full ids), renames split into delete + add, NUL-separated parsing so any
+ * file name is safe. Tree to tree, so nothing a commit says about itself is involved.
+ */
+export async function changedTreePaths(cwd: string, fromTree: string, toTree: string): Promise<ChangedPath[]> {
+  assertSha(fromTree);
+  assertSha(toTree);
+  if (fromTree === toTree) return [];
+  // Names that are not valid UTF-8 decode with replacement characters, but "/" is ASCII so the
+  // directory structure the ownership check relies on is never altered.
+  const stdout = await gitOk(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", "--end-of-options", fromTree, toTree], { cwd });
   return parseRawDiff(stdout);
 }
 
-/** Unified diff between two commits, truncated to maxChars with a marker line. */
+/** Changes between two commits: the diff of their hash-checked root trees (changedTreePaths). */
+export async function changedPaths(cwd: string, from: string, to: string): Promise<ChangedPath[]> {
+  return changedTreePaths(cwd, await verifiedTree(cwd, from), await verifiedTree(cwd, to));
+}
+
+/**
+ * Stages everything in a worktree (git add -A) and writes the index as a tree. Returns the tree id. The
+ * tree is the worktree's content and nothing else: no commit, no parents, no history.
+ */
+export async function worktreeTree(cwd: string, gitDir: string): Promise<string> {
+  const where = { cwd, gitDir };
+  await gitOk(["add", "-A"], where);
+  const tree = await gitOk(["write-tree"], where);
+  assertSha(tree);
+  return tree;
+}
+
+/** git commit-tree as longrun, message on stdin. Returns the new commit's id. */
+export async function commitTree(cwd: string, tree: string, parents: string[], message: string): Promise<string> {
+  assertSha(tree);
+  for (const p of parents) assertSha(p);
+  const sha = await gitOk([...IDENTITY_CONFIG, "commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-F", "-"], { cwd, input: message });
+  assertSha(sha);
+  return sha;
+}
+
+/** Unified diff between the hash-checked root trees of two commits, truncated to maxChars with a marker line. */
 export async function diffText(cwd: string, from: string, to: string, maxChars: number): Promise<string> {
-  assertNotOption("commit", from);
-  assertNotOption("commit", to);
+  const fromTree = await verifiedTree(cwd, from);
+  const toTree = await verifiedTree(cwd, to);
   const r = await git(
     [
       "diff",
@@ -267,13 +364,13 @@ export async function diffText(cwd: string, from: string, to: string, maxChars: 
       "--src-prefix=a/",
       "--dst-prefix=b/",
       "--end-of-options",
-      from,
-      to,
+      fromTree,
+      toTree,
       "--",
     ],
     { cwd },
   );
-  if (r.code !== 0) throw new GitError(["diff", from, to], r.code, r.stderr);
+  if (r.code !== 0) throw new GitError(["diff", fromTree, toTree], r.code, r.stderr);
   const text = r.stdout;
   const limit = Math.max(0, Math.floor(maxChars));
   if (text.length <= limit) return text;
