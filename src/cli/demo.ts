@@ -93,7 +93,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     );
     out.line();
     const built = await executeBuild(
-      { repo: dir, contract: planned.contract, backend, keepWorktrees: flag(parsed.values, "keep") },
+      { repo: dir, contract: planned.contract, backend, keepWorktrees: flag(parsed.values, "keep"), planner: planned.planner },
       io,
       out,
     );

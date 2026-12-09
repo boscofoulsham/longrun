@@ -116,6 +116,7 @@ describe("plan", () => {
     const out = await plan({ repoDir: repo, goal: "Add CSV export", backend, tracer, model: "planner-model" });
     expect(out.attempts).toBe(1);
     expect(out.costUsd).toBe(0.25);
+    expect(out).toMatchObject({ inputTokens: 10, outputTokens: 10, durationMs: 5, sessions: 1 });
     expect(out.contract.status).toBe("draft");
     expect(out.contract.workers).toHaveLength(2);
     const [req] = backend.requests;
@@ -135,6 +136,8 @@ describe("plan", () => {
     const out = await plan({ repoDir: repo, goal: "g", backend, tracer: recordingTracer(), model: "m" });
     expect(out.attempts).toBe(2);
     expect(out.costUsd).toBe(0.5);
+    // Spend is summed over both attempts, not just the last one.
+    expect(out).toMatchObject({ inputTokens: 20, outputTokens: 20, durationMs: 10, sessions: 2 });
     expect(backend.requests.map((r) => r.sessionKey)).toEqual(["planner:s1", "planner:s2"]);
     expect(backend.requests[1]?.prompt).toContain("Your previous contract was rejected");
     expect(backend.requests[1]?.prompt).toMatch(/overlap/);

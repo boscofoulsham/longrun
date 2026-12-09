@@ -164,6 +164,11 @@ export interface BuildOptions {
   log?: (line: string) => void;  // progress lines for the CLI
   sessionTimeoutMs?: number;     // per agent session, default 30 minutes
   keepWorktrees?: boolean;       // leave worker worktrees in place for inspection
+  planner?: { costUsd: number; inputTokens: number; outputTokens: number; durationMs: number; sessions: number };
+                                 // what plan() spent; recorded as role "planner" before the first worker session, so it
+                                 // appears in costByRole.planner and totals and counts against max_cost_usd and max_tokens
+  onEvent?: (e: { kind: "session"; key: string; role: AgentRole; accepted?: boolean; costUsd: number; inputTokens: number; outputTokens: number; durationMs: number }) => void;
+                                 // one event per finished session (accepted is set for workers), for progress lines with tokens and cost
 }
 export function newRunId(now?: number): string; // "20261209-114500-a1b2" style: UTC date-time plus 4 hex
 export function runDirFor(repoDir: string, runId: string): string; // <repoDir>/.longrun/runs/<runId>
@@ -185,6 +190,8 @@ evaluator/r<round>.txt evaluator final text
 worktrees/<worker>/  worker worktrees (removed at the end of the run unless --keep-worktrees)
 worktrees/_eval-r<round>/ evaluator checkout
 ```
+
+`longrun plan` also writes `<contract path>.plan.json` next to the contract (`{ format: "longrun.plan/v1", goal, model, costUsd, inputTokens, outputTokens, durationMs, sessions, createdAt }`). `longrun build` reads it when its goal equals the contract's goal and passes it as `planner`; `longrun approve` leaves it alone. It lives beside the contract, not in the run directory.
 
 Branches: `longrun/<runId>/integration` (created from the base commit) and `longrun/<runId>/<worker>-r<round>` (one per worker per round). `longrun/<runId>/result` is created by merge.
 

@@ -20,6 +20,8 @@ import {
   defaultContractPath,
   reportError,
   resolveFrom,
+  writePlanSidecar,
+  type PlannerSpend,
   resolveRepo,
   summariseContract,
 } from "./common.ts";
@@ -32,7 +34,10 @@ export const spec: CommandSpec = {
   description:
     "Runs the planner (read-only) over the repository and writes a draft contract, then prints it so you can read\n" +
     "what will run: workers and the paths they own, deliverables, acceptance checks and budgets. Approving sets\n" +
-    "status: approved. Without a terminal and without --yes the contract stays a draft.",
+    "status: approved. Without a terminal and without --yes the contract stays a draft.\n" +
+    "Also writes <contract>.plan.json beside the contract: what planning cost (tokens, dollars, time). \"longrun build\"\n" +
+    "reads it when its goal matches the contract's, so planning counts in the run's report and budgets.\n" +
+    "Approving or editing the contract leaves it alone.",
   options: {
     goal: { type: "string", value: "<text>", description: "The goal, as text" },
     "goal-file": { type: "string", value: "<path>", description: "Read the goal from a file" },
@@ -58,6 +63,7 @@ export interface PlanOutcome {
   contract: Contract;
   contractPath: string;
   approved: boolean;
+  planner: PlannerSpend;
 }
 
 export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<PlanOutcome> {
@@ -84,6 +90,19 @@ export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<P
   }
   await assertOwnershipLayout(planned.contract);
   await saveContract(opts.contractPath, planned.contract);
+  const planner: PlannerSpend = {
+    costUsd: planned.costUsd,
+    inputTokens: planned.inputTokens,
+    outputTokens: planned.outputTokens,
+    durationMs: planned.durationMs,
+    sessions: planned.sessions,
+  };
+  await writePlanSidecar(opts.contractPath, {
+    ...planner,
+    goal: planned.contract.goal,
+    model: opts.backend.model,
+    createdAt: new Date(io.now()).toISOString(),
+  });
   out.progress(`planner done in ${planned.attempts} attempt${planned.attempts === 1 ? "" : "s"} (${formatCost(planned.costUsd)})`);
   out.line();
   summariseContract(planned.contract, out);
@@ -94,12 +113,12 @@ export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<P
   if (!approve) {
     const hint = opts.yes ? "" : io.stdinIsTTY ? "Not approved." : "No terminal to ask on, so it stays a draft.";
     out.line(`${hint} To approve it after reading or editing: longrun approve ${opts.contractPath}`.trim());
-    return { contract: planned.contract, contractPath: opts.contractPath, approved: false };
+    return { contract: planned.contract, contractPath: opts.contractPath, approved: false, planner };
   }
   const contract = markApproved(planned.contract, new Date(io.now()));
   await saveContract(opts.contractPath, contract);
   out.line(`Approved. Next: longrun build ${opts.contractPath}`);
-  return { contract, contractPath: opts.contractPath, approved: true };
+  return { contract, contractPath: opts.contractPath, approved: true, planner };
 }
 
 export async function run(argv: string[], io: Io): Promise<number> {

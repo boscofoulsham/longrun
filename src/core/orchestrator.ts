@@ -5,7 +5,7 @@
 import { randomBytes } from "node:crypto";
 import { appendFile, lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { AgentBackend, AgentRequest, Usage } from "../backends/types.ts";
+import type { AgentBackend, AgentRequest, AgentResult, AgentRole, Usage } from "../backends/types.ts";
 import { ContractError, loadContract, saveContract } from "../contract/schema.ts";
 import type { Check, Contract, Worker } from "../contract/schema.ts";
 import { estimateCostUsd } from "../trace/cost.ts";
@@ -28,6 +28,18 @@ import { createBranch, createWorktree, ensureExcluded, mergeBranch, removeWorktr
 const DEFAULT_SESSION_TIMEOUT_MS = 30 * 60_000;
 const SUMMARY_FORMAT = "longrun.summary/v1";
 
+export interface SessionEvent {
+  kind: "session";
+  key: string;
+  role: AgentRole;
+  /** Workers only: whether the session's work was accepted. */
+  accepted?: boolean;
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  durationMs: number;
+}
+
 export interface BuildOptions {
   repoDir: string;
   contract: Contract; // must have status "approved"; runBuild throws otherwise
@@ -42,6 +54,13 @@ export interface BuildOptions {
   sessionTimeoutMs?: number; // per agent session, default 30 minutes
   /** Keep the worktrees on disk when the run ends (--keep-worktrees). Branches are always kept. */
   keepWorktrees?: boolean;
+  /**
+   * What the planner spent, from plan(). Recorded into the budget tracker as role "planner" before the first
+   * worker session, so it shows in costByRole.planner and the totals and counts against max_cost_usd and max_tokens.
+   */
+  planner?: { costUsd: number; inputTokens: number; outputTokens: number; durationMs: number; sessions: number };
+  /** Structured progress, one event per finished session, for callers that show tokens and cost. `log` is unaffected. */
+  onEvent?: (e: SessionEvent) => void;
   /** Cost estimate for backends that report no cost. Defaults to the price table in trace/cost.ts. */
   estimateCost?: (model: string, usage: Usage) => number | undefined;
 }
@@ -246,6 +265,7 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
   await saveContract(join(runDir, "contract.yaml"), contract);
 
   const budget = new BudgetTracker(contract.budgets, now, startedAtMs);
+  if (opts.planner) budget.addRole("planner", opts.planner);
   const evaluatorTexts = new Map<string, string>();
   const hooks: SessionHooks = {
     now,
@@ -261,6 +281,8 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
         outputTokens: o.result.usage.outputTokens,
         durationMs: o.result.durationMs,
       });
+      // Worker events are emitted once the session's acceptance is known.
+      if (o.req.role !== "worker") opts.onEvent?.(sessionEvent(o.req.sessionKey, o.req.role, o.costUsd, o.result));
       if (o.req.role === "evaluator") evaluatorTexts.set(o.req.sessionKey, o.result.finalText);
     },
   };
@@ -377,6 +399,10 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
   }
   if (failure) throw failure;
   return ctx.summary;
+}
+
+function sessionEvent(key: string, role: AgentRole, costUsd: number, result: AgentResult): SessionEvent {
+  return { kind: "session", key, role, costUsd, inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens, durationMs: result.durationMs };
 }
 
 async function writeSummary(ctx: RunContext): Promise<void> {
@@ -638,6 +664,7 @@ async function runWorkerRound(
     if (rejected) await resetWorktree(wt, sessionStart);
     const acceptedNow = !rejected && changes.length > 0;
     if (acceptedNow) accepted = true;
+    opts.onEvent?.({ ...sessionEvent(req.sessionKey, "worker", costUsd, result), accepted: acceptedNow });
 
     const record: WorkerSessionRecord = {
       workerId: worker.id,

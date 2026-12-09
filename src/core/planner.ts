@@ -54,8 +54,24 @@ export function contractFromReply(text: string, maxWorkers: number): { contract:
   return issues.length ? { contract: null, issues } : { contract, issues: [] };
 }
 
+/** What a plan() call spent across all its sessions, in the shape BuildOptions.planner takes. */
+export interface PlannerSpend {
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  durationMs: number;
+  sessions: number;
+}
+
+export interface PlanResult extends PlannerSpend {
+  contract: Contract;
+  attempts: number;
+  /** The final session's result. */
+  result: AgentResult;
+}
+
 /** Runs the planner (session key "planner:s1", one retry "planner:s2" fed the validation errors). Throws ContractError after the retry fails. */
-export async function plan(opts: PlanOptions): Promise<{ contract: Contract; attempts: number; costUsd: number; result: AgentResult }> {
+export async function plan(opts: PlanOptions): Promise<PlanResult> {
   const maxWorkers = opts.maxWorkers ?? DEFAULT_MAX_WORKERS;
   // The CLI writes the plan's trace into <repo>/.traces before any build has run.
   await ensureExcluded(opts.repoDir);
@@ -66,6 +82,9 @@ export async function plan(opts: PlanOptions): Promise<{ contract: Contract; att
   // A plan run on its own gets its own root span so its trace has the same shape as a build.
   const root = opts.parent ?? opts.tracer.start("invoke_agent", { "gen_ai.agent.name": "longrun", "longrun.role": "run", "gen_ai.provider.name": opts.backend.provider, "longrun.phase": "plan" }, undefined, now());
   let costUsd = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let durationMs = 0;
   let retry: { issues: string[]; previousReply: string } | undefined;
   let issues: string[] = [];
   try {
@@ -84,12 +103,15 @@ export async function plan(opts: PlanOptions): Promise<{ contract: Contract; att
         timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       };
       const outcome = await runAgentSession(req, { backend: opts.backend, tracer: opts.tracer, parent: root, ...opts.hooks });
-      costUsd += outcome.costUsd;
       const { result } = outcome;
+      costUsd += outcome.costUsd;
+      inputTokens += result.usage.inputTokens;
+      outputTokens += result.usage.outputTokens;
+      durationMs += result.durationMs;
       const out = contractFromReply(result.finalText, maxWorkers);
       if (out.contract) {
         if (!opts.parent) opts.tracer.end(root, { "longrun.cost_usd": costUsd }, now());
-        return { contract: out.contract, attempts: attempt, costUsd, result };
+        return { contract: out.contract, attempts: attempt, costUsd, inputTokens, outputTokens, durationMs, sessions: attempt, result };
       }
       issues = result.ok ? out.issues : [`the planner session failed (${result.error ?? "unknown error"})`, ...out.issues];
       retry = { issues, previousReply: result.finalText };
