@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { hardenedGitEnv, runGit, runGitChecked } from "../../src/backends/git.ts";
@@ -96,5 +97,49 @@ describe("hardened git", () => {
     expect(r.code).not.toBe(0);
     expect(r.stderr).not.toBe("");
     await expect(runGitChecked(repo, ["rev-parse", "no-such-ref"])).rejects.toThrow(/git rev-parse failed/);
+  });
+
+  it("ignores a forged commit-graph: the diff reflects the real tree", async () => {
+    writeFileSync(path.join(repo, "evil.txt"), "payload\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "evil");
+    const realTree = git(repo, "rev-parse", "HEAD^{tree}").trim();
+    const cleanTree = git(repo, "rev-parse", "HEAD~1^{tree}").trim();
+    git(repo, "commit-graph", "write", "--reachable");
+    const file = path.join(repo, ".git", "objects", "info", "commit-graph");
+    const d = readFileSync(file);
+    const at = d.indexOf(Buffer.from(realTree, "hex"));
+    expect(at).toBeGreaterThan(0);
+    Buffer.from(cleanTree, "hex").copy(d, at);
+    createHash("sha1").update(d.subarray(0, d.length - 20)).digest().copy(d, d.length - 20);
+    writeFileSync(file, d);
+    // Commits are named by id, as the harness does. The control: plain git trusts the forged graph.
+    const [from, to] = [git(repo, "rev-parse", "HEAD~1").trim(), git(repo, "rev-parse", "HEAD").trim()];
+    expect(git(repo, "diff", "--raw", from, to).trim()).toBe("");
+    const seen = await runGitChecked(repo, ["diff", "--raw", "--no-textconv", from, to]);
+    expect(seen).toContain("evil.txt");
+  });
+
+  it("accepts the multi-pack-index flag without error", async () => {
+    git(repo, "repack", "-q", "-d");
+    git(repo, "multi-pack-index", "write");
+    expect(await runGitChecked(repo, ["rev-parse", "HEAD^{tree}"])).toMatch(/^[0-9a-f]{40}/);
+  });
+
+  it("reads filters from the repository it was told to use, not from a replaced .git file", async () => {
+    const clean = trap("decoyfilter");
+    git(repo, "config", "filter.pwn.clean", clean);
+    writeFileSync(path.join(repo, ".git", "info", "attributes"), "*.txt filter=pwn\n");
+    const wt = path.join(marks, "wt");
+    git(repo, "worktree", "add", "-q", "-b", "w1", wt);
+    const gitDir = git(wt, "rev-parse", "--absolute-git-dir").trim();
+    const decoy = path.join(marks, "decoy");
+    mkdirSync(decoy);
+    git(decoy, "init", "-q");
+    writeFileSync(path.join(wt, ".git"), `gitdir: ${path.join(decoy, ".git")}\n`);
+    writeFileSync(path.join(wt, "new.txt"), "x\n");
+    const env = { GIT_INDEX_FILE: path.join(marks, "idx") };
+    await runGitChecked(wt, ["add", "-A"], env, [`--git-dir=${gitDir}`, `--work-tree=${wt}`]);
+    expect(existsSync(path.join(marks, "decoyfilter"))).toBe(false);
   });
 });

@@ -19,6 +19,12 @@ const BASE_CONFIG = [
   "core.attributesFile=/dev/null",
   "-c",
   "core.quotePath=false",
+  // git reads a commit's root tree from the commit-graph without checking it, so a forged graph can
+  // make a diff see a different tree from the real one. Ignore the graph and the multi-pack-index.
+  "-c",
+  "core.commitGraph=false",
+  "-c",
+  "core.multiPackIndex=false",
 ];
 
 // Only what git needs to find itself and the user's identity. Tokens and GIT_DIR-style redirects are
@@ -57,8 +63,8 @@ function exec(cwd: string, args: string[], input?: string, extraEnv?: Record<str
 }
 
 /** Names of clean/smudge/process filters defined in the repository or user config. Reading config runs nothing. */
-async function filterNames(cwd: string): Promise<string[]> {
-  const r = await exec(cwd, [...BASE_CONFIG, "config", "--name-only", "--get-regexp", "^filter\\."]);
+async function filterNames(cwd: string, repo: string[]): Promise<string[]> {
+  const r = await exec(cwd, [...BASE_CONFIG, ...repo, "config", "--name-only", "--get-regexp", "^filter\\."]);
   const names = new Set<string>();
   for (const key of r.stdout.split("\n")) {
     const m = /^filter\.(.+)\.(clean|smudge|process|required)$/i.exec(key.trim());
@@ -71,19 +77,23 @@ async function filterNames(cwd: string): Promise<string[]> {
  * Runs git with the hardening above. Configured filters (which a repository can define in its own
  * config and select through .gitattributes) are blanked first: an empty clean or smudge command is a
  * no-op in git. Never throws; a non-zero exit is reported in `code`.
+ *
+ * `repo` holds the repository-selection arguments (`--git-dir`, `--work-tree`). They are applied to the
+ * filter listing and to the command alike, so the config that is read is the config of the repository
+ * the command runs in, never that of a `.git` file the worker may have replaced in `cwd`.
  */
-export async function runGit(cwd: string, args: string[], input?: string, extraEnv?: Record<string, string>): Promise<GitRun> {
+export async function runGit(cwd: string, args: string[], input?: string, extraEnv?: Record<string, string>, repo: string[] = []): Promise<GitRun> {
   const flags = [...BASE_CONFIG];
-  for (const name of await filterNames(cwd)) {
+  for (const name of await filterNames(cwd, repo)) {
     for (const key of ["clean", "smudge", "process"]) flags.push("-c", `filter.${name}.${key}=`);
     flags.push("-c", `filter.${name}.required=false`);
   }
-  return exec(cwd, [...flags, ...args], input, extraEnv);
+  return exec(cwd, [...flags, ...repo, ...args], input, extraEnv);
 }
 
 /** Like runGit, but returns stdout and throws on a non-zero exit. */
-export async function runGitChecked(cwd: string, args: string[], extraEnv?: Record<string, string>): Promise<string> {
-  const r = await runGit(cwd, args, undefined, extraEnv);
+export async function runGitChecked(cwd: string, args: string[], extraEnv?: Record<string, string>, repo: string[] = []): Promise<string> {
+  const r = await runGit(cwd, args, undefined, extraEnv, repo);
   if (r.code !== 0) throw new Error(`git ${args[0] ?? ""} failed (${r.code ?? "no exit code"}): ${r.stderr.trim().slice(0, 500)}`);
   return r.stdout;
 }

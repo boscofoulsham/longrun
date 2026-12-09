@@ -37,7 +37,7 @@ function repoArgs(cwd: string, gitDir?: string): string[] {
 
 /** Status of the working tree, as a list of records, without the harness's own folders. */
 async function statusRecords(cwd: string, gitDir?: string): Promise<string[]> {
-  const out = await git(cwd, [...repoArgs(cwd, gitDir), "status", "--porcelain=v2", "-z"]);
+  const out = await git(cwd, ["status", "--porcelain=v2", "-z"], undefined, repoArgs(cwd, gitDir));
   return out.split("\0").filter((r) => r !== "" && !/(^|\s)\.(longrun|traces)(\/|$)/.test(r));
 }
 
@@ -51,14 +51,14 @@ async function capturePatch(cwd: string, gitDir?: string): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "longrun-rec-"));
   const env = { GIT_INDEX_FILE: path.join(dir, "index") };
   try {
-    const hasHead = (await runGit(cwd, [...r, "rev-parse", "--verify", "-q", "HEAD"], undefined, env)).code === 0;
+    const hasHead = (await runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"], undefined, env, r)).code === 0;
     const base = hasHead ? "HEAD" : "4b825dc642cb6eb9a060e54bf8d69288fbee4904"; // the empty tree
-    await git(cwd, [...r, ...(hasHead ? ["read-tree", "HEAD"] : ["read-tree", "--empty"])], env);
-    await git(cwd, [...r, "add", "-A"], env);
+    await git(cwd, hasHead ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], env, r);
+    await git(cwd, ["add", "-A"], env, r);
     // Belt and braces with ensureExcluded: run state and traces are never part of a recorded session.
     // (An exclude pathspec cannot be used here: git rejects it when the folder is also git-ignored.)
-    await git(cwd, [...r, "reset", "-q", "--", ".longrun", ".traces"], env);
-    return await git(cwd, [...r, "diff", "--binary", "--no-textconv", "--no-ext-diff", "--cached", base], env);
+    await git(cwd, ["reset", "-q", "--", ".longrun", ".traces"], env, r);
+    return await git(cwd, ["diff", "--binary", "--no-textconv", "--no-ext-diff", "--cached", base], env, r);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

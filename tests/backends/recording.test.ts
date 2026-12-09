@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -149,6 +150,29 @@ describe("recorder and replay", () => {
     const patch = [...sessions.values()][0]?.patch ?? "";
     expect(patch).toContain("real.txt");
     expect(patch).not.toContain("seed.txt");
+  });
+
+  it("records the real tree even when the commit-graph claims HEAD has a different one", async () => {
+    // HEAD really contains evil.txt; the forged graph says its root tree is the parent's.
+    writeFileSync(path.join(repo, "evil.txt"), "payload\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "evil");
+    const realTree = git(repo, "rev-parse", "HEAD^{tree}").trim();
+    const cleanTree = git(repo, "rev-parse", "HEAD~1^{tree}").trim();
+    git(repo, "commit-graph", "write", "--reachable");
+    const file = path.join(repo, ".git", "objects", "info", "commit-graph");
+    const d = readFileSync(file);
+    Buffer.from(cleanTree, "hex").copy(d, d.indexOf(Buffer.from(realTree, "hex")));
+    createHash("sha1").update(d.subarray(0, d.length - 20)).digest().copy(d, d.length - 20);
+    writeFileSync(file, d);
+    const backend = fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "new.txt"), "work\n"));
+    const recorder = withRecorder(backend, rec, meta);
+    await recorder.run(req(repo));
+    await recorder.finish();
+    const { sessions } = await loadRecording(rec);
+    const patch = [...sessions.values()][0]?.patch ?? "";
+    expect(patch).toContain("new.txt");
+    expect(patch).not.toContain("evil.txt");
   });
 
   it("never records the harness's own run files or traces, even when git does not exclude them", async () => {
