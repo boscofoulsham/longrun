@@ -1,19 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { SessionAccumulator, agentEnv, builtInTools, containsSecret, scrubSecrets, toolsFor } from "../../src/backends/tools.ts";
+import { SessionAccumulator, agentEnv, containsSecret, scrubSecrets, toolsFor } from "../../src/backends/tools.ts";
 
 describe("toolsFor", () => {
-  it("read allows only Read, Glob and Grep", () => {
-    expect(toolsFor("read", ["npm test"]).allowed).toEqual(["Read", "Glob", "Grep"]);
+  it("read has only Read, Glob and Grep, approved inside the working directory only", () => {
+    const { tools, allowed } = toolsFor("read", ["npm test"]);
+    expect(tools).toEqual(["Read", "Glob", "Grep"]);
+    // Read(...) rules govern Glob and Grep too; there is no rule for them, so outside cwd they are denied.
+    expect(allowed).toEqual(["Read(./**)"]);
   });
 
-  it("check adds a Bash rule per command and no write tools", () => {
-    const { allowed } = toolsFor("check", ["npm test", "tsc --noEmit"]);
-    expect(allowed).toEqual(["Read", "Glob", "Grep", "Bash(npm test:*)", "Bash(tsc --noEmit:*)"]);
+  it("check adds Bash and a Bash rule per command, and no write tools", () => {
+    const { tools, allowed } = toolsFor("check", ["npm test", "tsc --noEmit"]);
+    expect(tools).toEqual(["Read", "Glob", "Grep", "Bash"]);
+    expect(allowed).toEqual(["Read(./**)", "Bash(npm test:*)", "Bash(tsc --noEmit:*)"]);
   });
 
-  it("edit adds Write and Edit as well", () => {
-    const { allowed } = toolsFor("edit", ["npm test"]);
-    expect(allowed).toEqual(["Read", "Glob", "Grep", "Write", "Edit", "Bash(npm test:*)"]);
+  it("check with no commands has no Bash tool at all", () => {
+    expect(toolsFor("check", [])).toMatchObject({ tools: ["Read", "Glob", "Grep"], allowed: ["Read(./**)"] });
+  });
+
+  it("edit adds Write and Edit, approved inside the working directory only", () => {
+    const { tools, allowed } = toolsFor("edit", ["npm test"]);
+    expect(tools).toEqual(["Read", "Glob", "Grep", "Write", "Edit", "Bash"]);
+    // Edit(...) rules govern Write as well; a Write(...) rule would match nothing.
+    expect(allowed).toEqual(["Read(./**)", "Edit(./**)", "Bash(npm test:*)"]);
+  });
+
+  it("never emits a bare file-tool rule, which would approve every path on the machine", () => {
+    for (const profile of ["read", "check", "edit"] as const) {
+      const { allowed } = toolsFor(profile, ["npm test"]);
+      for (const rule of allowed) {
+        expect(rule).toMatch(/\(/);
+        if (!rule.startsWith("Bash(")) expect(rule).toMatch(/^(Read|Edit)\(\.\/\*\*\)$/);
+      }
+    }
   });
 
   it("always disallows push, remote, config and web tools", () => {
@@ -40,12 +60,6 @@ describe("toolsFor", () => {
 
   it("deduplicates repeated commands", () => {
     expect(toolsFor("check", ["x", "x"]).allowed.filter((t) => t.startsWith("Bash"))).toHaveLength(1);
-  });
-});
-
-describe("builtInTools", () => {
-  it("reduces rules to tool names, once each", () => {
-    expect(builtInTools(["Read", "Bash(npm test:*)", "Bash(tsc \\(x\\):*)", "Edit"])).toEqual(["Read", "Bash", "Edit"]);
   });
 });
 

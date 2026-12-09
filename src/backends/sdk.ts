@@ -1,7 +1,7 @@
 // Backend over the Claude Agent SDK. The SDK is not a dependency of longrun: it is imported only on first use.
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
 import { BackendError } from "./types.ts";
-import { SETTING_SOURCES, SessionAccumulator, agentEnv, builtInTools, toolsFor } from "./tools.ts";
+import { SETTING_SOURCES, SessionAccumulator, agentEnv, toolsFor } from "./tools.ts";
 
 export type QueryFn = (params: { prompt: string; options: Record<string, unknown> }) => AsyncIterable<unknown>;
 
@@ -32,7 +32,7 @@ export function createSdkBackend(opts: { query?: QueryFn } = {}): AgentBackend {
         throw new BackendError("auth", "ANTHROPIC_API_KEY is not set; the sdk backend needs it");
       }
       query ??= await loadQuery();
-      const { allowed, disallowed } = toolsFor(req.tools, req.allowedCommands);
+      const { tools, allowed, disallowed } = toolsFor(req.tools, req.allowedCommands);
       const controller = new AbortController();
       let timedOut = false;
       let aborted = false;
@@ -53,8 +53,9 @@ export function createSdkBackend(opts: { query?: QueryFn } = {}): AgentBackend {
         maxTurns: req.maxTurns,
         // Append to Claude Code's own prompt, as the CLI backend's --append-system-prompt does.
         systemPrompt: { type: "preset", preset: "claude_code", append: req.systemPrompt },
-        // `tools` names the built-in tools that exist; the rule strings (Bash(cmd:*)) only pre-approve.
-        tools: builtInTools(allowed),
+        // `tools` names the built-in tools that exist; the rule strings (Read(./**), Bash(cmd:*)) only
+        // pre-approve, file tools only inside cwd, as for the CLI backend.
+        tools,
         allowedTools: allowed,
         disallowedTools: disallowed,
         permissionMode: "dontAsk",

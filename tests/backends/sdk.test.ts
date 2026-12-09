@@ -58,7 +58,7 @@ describe("sdk backend", () => {
     expect(JSON.stringify(o)).not.toContain("bypassPermissions");
     // `tools` holds built-in tool names only; the Bash(...) rule strings belong in allowedTools.
     expect(o["tools"]).toEqual(["Read", "Glob", "Grep", "Write", "Edit", "Bash"]);
-    expect(o["allowedTools"]).toContain("Bash(npm test:*)");
+    expect(o["allowedTools"]).toEqual(["Read(./**)", "Edit(./**)", "Bash(npm test:*)"]);
     expect(o["disallowedTools"]).toContain("Bash(git push:*)");
     expect(o["maxTurns"]).toBe(7);
     expect(o["model"]).toBe("claude-test");

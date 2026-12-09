@@ -69,7 +69,8 @@ describe("cli backend", () => {
     expect(argv[argv.indexOf("--mcp-config") + 1]).toBe("/etc/mcp.json");
     expect(argv.join(" ")).not.toContain("bypassPermissions");
     const allowed = argv.slice(argv.indexOf("--allowedTools") + 1, argv.indexOf("--disallowedTools"));
-    expect(allowed).toEqual(["Read", "Glob", "Grep", "Write", "Edit", "Bash(npm test:*)"]);
+    // File tools are approved only inside the session's cwd; a bare Read or Edit would approve any path.
+    expect(allowed).toEqual(["Read(./**)", "Edit(./**)", "Bash(npm test:*)"]);
     const disallowed = argv.slice(argv.indexOf("--disallowedTools") + 1, argv.indexOf("--append-system-prompt"));
     expect(disallowed).toEqual(["Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "WebFetch", "WebSearch"]);
     expect(call.env.ANTHROPIC_BASE_URL).toBeNull();
