@@ -1,0 +1,100 @@
+// The planner: one read-only agent session that turns a goal into a draft sprint contract, with one
+// retry that is told exactly what was wrong with the first attempt.
+import type { AgentBackend, AgentRequest, AgentResult } from "../backends/types.ts";
+import { ContractError, parseContract } from "../contract/schema.ts";
+import type { Contract } from "../contract/schema.ts";
+import type { SpanHandle, Tracer } from "../trace/types.ts";
+import { runAgentSession } from "./budget.ts";
+import type { SessionHooks } from "./budget.ts";
+import { gitOk } from "./git.ts";
+import { validateOwnershipLayout } from "./ownership.ts";
+import { buildPlannerPrompt, plannerSystemPrompt } from "./prompts.ts";
+
+const MAX_LISTED_FILES = 400;
+const DEFAULT_MAX_WORKERS = 4;
+const DEFAULT_TIMEOUT_MS = 30 * 60_000;
+const PLANNER_MAX_TURNS = 40;
+
+export interface PlanOptions {
+  repoDir: string;
+  goal: string;
+  backend: AgentBackend;
+  tracer: Tracer;
+  model: string;
+  maxWorkers?: number;
+  parent?: SpanHandle;
+  timeoutMs?: number;
+  /** Clock and cost estimate hooks. */
+  hooks?: SessionHooks;
+}
+
+/** The body of the first ```yaml (or ```yml) fenced block, or null if there is none. */
+export function extractYamlBlock(text: string): string | null {
+  const m = /```ya?ml[^\S\n]*\n([\s\S]*?)```/i.exec(text);
+  return m ? (m[1] ?? "") : null;
+}
+
+/** Turns planner output into a draft contract, or the list of reasons it is not one. */
+export function contractFromReply(text: string, maxWorkers: number): { contract: Contract; issues: [] } | { contract: null; issues: string[] } {
+  const yamlText = extractYamlBlock(text);
+  if (yamlText === null) return { contract: null, issues: ["the reply had no ```yaml fenced block containing the contract"] };
+  let parsed: Contract;
+  try {
+    parsed = parseContract(yamlText);
+  } catch (err) {
+    if (err instanceof ContractError) return { contract: null, issues: err.issues };
+    throw err;
+  }
+  // Whatever the planner wrote, only a human approves a contract.
+  const contract: Contract = { ...parsed, status: "draft" };
+  delete contract.approved_at;
+  const issues = validateOwnershipLayout(contract);
+  if (contract.workers.length > maxWorkers) issues.push(`the contract has ${contract.workers.length} workers; use at most ${maxWorkers}`);
+  return issues.length ? { contract: null, issues } : { contract, issues: [] };
+}
+
+/** Runs the planner (session key "planner:s1", one retry "planner:s2" fed the validation errors). Throws ContractError after the retry fails. */
+export async function plan(opts: PlanOptions): Promise<{ contract: Contract; attempts: number; costUsd: number; result: AgentResult }> {
+  const maxWorkers = opts.maxWorkers ?? DEFAULT_MAX_WORKERS;
+  const tracked = (await gitOk(["ls-files", "-z"], { cwd: opts.repoDir })).split("\0").filter(Boolean);
+  const files = tracked.slice(0, MAX_LISTED_FILES);
+  const now = opts.hooks?.now ?? Date.now;
+
+  // A plan run on its own gets its own root span so its trace has the same shape as a build.
+  const root = opts.parent ?? opts.tracer.start("invoke_agent", { "gen_ai.agent.name": "longrun", "longrun.role": "run", "gen_ai.provider.name": opts.backend.provider, "longrun.phase": "plan" }, undefined, now());
+  let costUsd = 0;
+  let retry: { issues: string[]; previousReply: string } | undefined;
+  let issues: string[] = [];
+  try {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const req: AgentRequest = {
+        role: "planner",
+        agentName: "planner",
+        sessionKey: `planner:s${attempt}`,
+        cwd: opts.repoDir,
+        systemPrompt: plannerSystemPrompt(),
+        prompt: buildPlannerPrompt({ goal: opts.goal, files, totalFiles: tracked.length, maxWorkers, retry }),
+        model: opts.model,
+        maxTurns: PLANNER_MAX_TURNS,
+        tools: "read",
+        allowedCommands: [],
+        timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      };
+      const outcome = await runAgentSession(req, { backend: opts.backend, tracer: opts.tracer, parent: root, ...opts.hooks });
+      costUsd += outcome.costUsd;
+      const { result } = outcome;
+      const out = contractFromReply(result.finalText, maxWorkers);
+      if (out.contract) {
+        if (!opts.parent) opts.tracer.end(root, { "longrun.cost_usd": costUsd }, now());
+        return { contract: out.contract, attempts: attempt, costUsd, result };
+      }
+      issues = result.ok ? out.issues : [`the planner session failed (${result.error ?? "unknown error"})`, ...out.issues];
+      retry = { issues, previousReply: result.finalText };
+    }
+  } catch (err) {
+    if (!opts.parent) opts.tracer.end(root, { "error.type": "error", "longrun.cost_usd": costUsd }, now());
+    throw err;
+  }
+  if (!opts.parent) opts.tracer.end(root, { "error.type": "invalid_contract", "longrun.cost_usd": costUsd }, now());
+  throw new ContractError("the planner did not produce a valid contract after a retry", issues);
+}

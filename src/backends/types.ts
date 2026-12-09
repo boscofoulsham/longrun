@@ -65,7 +65,7 @@ export interface AgentResult {
   numTurns: number;
   durationMs: number;
   toolCalls: ToolCallRecord[];
-  /** Short machine-readable reason when ok is false, e.g. "max_turns", "timeout", "auth", "replay_missing". */
+  /** Short machine-readable reason when ok is false, e.g. "error_max_turns" (the SDK result subtype), "timeout", "auth", "replay_missing". */
   error?: string;
 }
 

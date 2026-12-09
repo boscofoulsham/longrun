@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "check": "npm run typecheck && npm run lint && npm test",
-    "eval": "node evals/run-suite.ts"
+    "eval": "node scripts/eval.ts"
   },
   "dependencies": {
     "yaml": "^2.9.1",

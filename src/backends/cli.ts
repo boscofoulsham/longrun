@@ -18,8 +18,15 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
     provider: "anthropic",
     run(req: AgentRequest): Promise<AgentResult> {
       const { allowed, disallowed } = toolsFor(req.tools, req.allowedCommands);
+      // --tools limits which built-in tools exist at all; --allowedTools only pre-approves them.
+      const builtIns = [...new Set(allowed.map((t) => t.replace(/\(.*$/s, "")))];
       const args = [
         "-p",
+        "--tools",
+        builtIns.join(","),
+        // No MCP servers unless the user passes a config, and no transcripts left behind in ~/.claude.
+        "--strict-mcp-config",
+        "--no-session-persistence",
         "--output-format",
         "stream-json",
         "--verbose",
