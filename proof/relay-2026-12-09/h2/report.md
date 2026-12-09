@@ -1,5 +1,7 @@
 # longrun report: 20261209-193629-593c
 
+> Note added after the run: this report predates two fixes. Its cost reads `$0.0000 (est.)`, but no cost was measured (the relay backend reports none; current reports say "unreported"), and its planner time reads `<1 ms`, but the planner sessions took one to three minutes. See [the proof run's README](../README.md).
+
 - Goal: Build a Node built-ins-only CLI, node src/weekly.mjs <input.csv> [--week-start monday|sunday], that turns a CSV of daily product metrics into a weekly Markdown summary, with node --test tests run by npm test.
 - Status: failed
 - Stop reason: no_progress

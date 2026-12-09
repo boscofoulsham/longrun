@@ -4,10 +4,10 @@
 [![CI](https://github.com/boscofoulsham/longrun/actions/workflows/ci.yml/badge.svg)](https://github.com/boscofoulsham/longrun/actions/workflows/ci.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-A harness for long agent runs: a planner writes a contract for done, parallel workers build in their own git worktrees, and an evaluator that never saw the work decides whether it ships (under the `relay` backend, only as independent as whoever answers its requests).
+A harness for long agent runs: a planner writes a contract for done, parallel workers build in their own git worktrees, and an evaluator that never saw the work decides whether it ships.
 
 **Status:** v0.1, built December 2026. The package is private: run it from a clone, not from npm.
-**Built by Bosco Foulsham.** It uses [markscheme](https://github.com/boscofoulsham/markscheme) for its own evals and [mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace) for shared memory.
+**Built by Bosco Foulsham.** It uses [markscheme](https://github.com/boscofoulsham/markscheme) for its own evals and reads and writes a local checkout of an [mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace) memory repo (files, not the MCP server) for shared memory.
 
 It is for founders and operators at AI-first startups, and the engineers who run coding agents for them. Long agent runs drift from the goal, mark their own homework and touch files they should not. longrun puts a written definition of done in front of the work, enforces who may change what in git, and lets a separate evaluator decide, with budgets that stop the run and a trace of every session.
 
@@ -57,7 +57,7 @@ flowchart TD
 
 ## What the demo prints
 
-Real output from `longrun demo`, with `...` where I left lines out and the temporary directory shortened to `/tmp/longrun-demo`:
+Real output from `longrun demo`, with `...` where I left lines out and the temporary directory (really `/tmp/longrun-demo-` plus random letters) shortened to `/tmp/longrun-demo`. The real output ends with a `Demo finished` summary:
 
 ```text
 $ NO_COLOR=1 node src/cli.ts demo
@@ -229,7 +229,7 @@ markscheme: longrun-harness: 100% (threshold 100%) PASSED
   deterministic 100%, judged n/a; 35 pass, 0 fail, 0 error, 0 skipped
 ```
 
-The count is individual assertions, not cases: the 26 cases hold 35 assertions between them.
+The count is individual assertions, not cases: the 26 cases hold 35 assertions between them. 100% means every scripted scenario behaves as designed. It does not mean real agents succeed (see [Evals on itself](#evals-on-itself) and the [proof run](#proof-run-live-models)).
 
 ## Use it on your own repo
 
