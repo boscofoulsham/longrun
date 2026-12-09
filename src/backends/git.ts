@@ -56,6 +56,8 @@ export function hardenedGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.Pr
     if (value !== undefined && (KEEP.has(name) || name.startsWith("LC_"))) env[name] = value;
   }
   env["GIT_TERMINAL_PROMPT"] = "0";
+  // Same as src/core/git.ts: refs/replace must never change what an object id reads as.
+  env["GIT_NO_REPLACE_OBJECTS"] = "1";
   // Output is parsed (config names, status); a fixed locale keeps it stable whatever LC_* was passed.
   env["LC_ALL"] = "C";
   return env;

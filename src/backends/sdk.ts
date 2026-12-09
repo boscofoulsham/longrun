@@ -22,7 +22,7 @@ async function loadQuery(): Promise<QueryFn> {
   return query as QueryFn;
 }
 
-export function createSdkBackend(opts: { query?: QueryFn; mcpServers?: Record<string, unknown>; extraEnv?: Record<string, string> } = {}): AgentBackend {
+export function createSdkBackend(opts: { query?: QueryFn } = {}): AgentBackend {
   let query: QueryFn | undefined = opts.query;
   return {
     name: "sdk",
@@ -60,9 +60,8 @@ export function createSdkBackend(opts: { query?: QueryFn; mcpServers?: Record<st
         permissionMode: "dontAsk",
         abortController: controller,
         // An allowlisted environment: no GitHub tokens, cloud keys or other secrets.
-        env: agentEnv(process.env, opts.extraEnv),
+        env: agentEnv(process.env),
       };
-      if (opts.mcpServers) options["mcpServers"] = opts.mcpServers;
       // The SDK option name is taken from its result subtype (error_max_budget_usd); not confirmed against a live SDK run.
       const budget = req.maxBudgetUsd;
       if (budget !== undefined) options["maxBudgetUsd"] = budget;
