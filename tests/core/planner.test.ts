@@ -125,6 +125,10 @@ describe("plan", () => {
     expect(req?.prompt).toContain("README.md");
     expect(req?.prompt).toContain("(6 more files not listed)");
     expect(req?.prompt).not.toContain("many/f404.txt");
+    // The system prompt and the prompt name the same per-prompt fence tag.
+    const tag = /untrusted-data-([0-9a-f]+)/.exec(req?.prompt ?? "")?.[1];
+    expect(tag).toBeTruthy();
+    expect(req?.systemPrompt).toContain(`untrusted-data-${tag}`);
     // Without a parent, the plan gets its own root span, and every span is ended.
     expect(tracer.spans[0]).toMatchObject({ name: "invoke_agent", parent: null, attributes: { "gen_ai.agent.name": "longrun", "longrun.phase": "plan" } });
     expect(tracer.spans[1]).toMatchObject({ name: "invoke_agent", parent: tracer.spans[0]?.id, attributes: { "gen_ai.agent.name": "planner" } });

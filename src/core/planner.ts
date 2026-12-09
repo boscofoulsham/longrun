@@ -9,7 +9,7 @@ import type { SessionHooks } from "./session.ts";
 import { gitOk } from "./git.ts";
 import { ensureExcluded } from "./worktree.ts";
 import { validateOwnershipLayout } from "./ownership.ts";
-import { buildPlannerPrompt, plannerSystemPrompt } from "./prompts.ts";
+import { buildPlannerPrompt, newFenceNonce, plannerSystemPrompt } from "./prompts.ts";
 
 const MAX_LISTED_FILES = 400;
 const DEFAULT_MAX_WORKERS = 4;
@@ -89,13 +89,15 @@ export async function plan(opts: PlanOptions): Promise<PlanResult> {
   let issues: string[] = [];
   try {
     for (let attempt = 1; attempt <= 2; attempt++) {
+      // A fresh fence tag per prompt, so text in the repo cannot know how to close it.
+      const nonce = newFenceNonce();
       const req: AgentRequest = {
         role: "planner",
         agentName: "planner",
         sessionKey: `planner:s${attempt}`,
         cwd: opts.repoDir,
-        systemPrompt: plannerSystemPrompt(),
-        prompt: buildPlannerPrompt({ goal: opts.goal, files, totalFiles: tracked.length, maxWorkers, retry }),
+        systemPrompt: plannerSystemPrompt(nonce),
+        prompt: buildPlannerPrompt({ goal: opts.goal, files, totalFiles: tracked.length, maxWorkers, retry, nonce }),
         model: opts.model,
         maxTurns: PLANNER_MAX_TURNS,
         tools: "read",

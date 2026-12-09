@@ -6,7 +6,7 @@ import type { SpanHandle, Tracer } from "../trace/types.ts";
 import { runAgentSession } from "./session.ts";
 import type { SessionHooks } from "./session.ts";
 import { diffText } from "./git.ts";
-import { buildEvaluatorPrompt, evaluatorSystemPrompt } from "./prompts.ts";
+import { buildEvaluatorPrompt, evaluatorSystemPrompt, newFenceNonce } from "./prompts.ts";
 import { EvaluatorReplySchema } from "./types.ts";
 import type { CheckRun, EvaluatorReply, ItemVerdict } from "./types.ts";
 
@@ -135,13 +135,15 @@ export async function evaluate(opts: EvaluateOptions): Promise<{ verdicts: ItemV
   let result: AgentResult | undefined;
 
   for (let attempt = 1; attempt <= 2; attempt++) {
+    // A fresh fence tag per prompt, so the diff and check output cannot know how to close it.
+    const nonce = newFenceNonce();
     const req: AgentRequest = {
       role: "evaluator",
       agentName: "evaluator",
       sessionKey: `evaluator:r${opts.round}:s${attempt}`,
       cwd: opts.cwd,
-      systemPrompt: evaluatorSystemPrompt(),
-      prompt: buildEvaluatorPrompt({ contract: opts.contract, round: opts.round, diff, checks: opts.checks, retryProblem: problem }),
+      systemPrompt: evaluatorSystemPrompt(nonce),
+      prompt: buildEvaluatorPrompt({ contract: opts.contract, round: opts.round, diff, checks: opts.checks, retryProblem: problem, nonce }),
       model,
       maxTurns: opts.contract.budgets.max_turns_per_session,
       tools: "check",
