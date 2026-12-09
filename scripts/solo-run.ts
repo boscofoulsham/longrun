@@ -62,6 +62,8 @@ async function main(): Promise<void> {
     options: {
       runs: { type: "string", default: "3" },
       backend: { type: "string", default: "cli" },
+      "relay-dir": { type: "string" },
+      "relay-label": { type: "string", default: "claude-sonnet-5-5 (Claude Code subagent via relay)" },
       model: { type: "string", default: DEFAULT_MODEL },
       out: { type: "string", default: "proof" },
       "max-budget-usd": { type: "string", default: "1.5" },
@@ -74,14 +76,19 @@ async function main(): Promise<void> {
   }
   const runs = Number(values.runs);
   if (!Number.isInteger(runs) || runs < 1 || runs > 10) throw new Error("--runs must be a whole number from 1 to 10");
-  if (values.backend !== "cli" && values.backend !== "sdk") throw new Error('--backend must be "cli" or "sdk"');
+  if (values.backend !== "cli" && values.backend !== "sdk" && values.backend !== "relay") throw new Error('--backend must be "cli", "sdk" or "relay"');
   const backendName = values.backend;
+  if (backendName === "relay" && !values["relay-dir"]) throw new Error("--backend relay needs --relay-dir <dir>");
   const maxBudget = Number(values["max-budget-usd"]);
   if (!(maxBudget > 0)) throw new Error("--max-budget-usd must be a positive number");
-  await requireCredentials(backendName);
-  // One cheap session first: a bad key fails here once, before any run is started.
-  const preflight = await authPreflight(backendName, values.model);
-  process.stderr.write(`auth preflight ok (cost ${preflight.costUsd === null ? "unreported" : `$${preflight.costUsd}`})\n`);
+  // The relay backend uses no key: another agent answers each session (see src/backends/relay.ts).
+  let preflight: Awaited<ReturnType<typeof authPreflight>> | null = null;
+  if (backendName !== "relay") {
+    await requireCredentials(backendName);
+    // One cheap session first: a bad key fails here once, before any run is started.
+    preflight = await authPreflight(backendName, values.model);
+    process.stderr.write(`auth preflight ok (cost ${preflight.costUsd === null ? "unreported" : `$${preflight.costUsd}`})\n`);
+  }
 
   const out = resolve(values.out);
   await mkdir(out, { recursive: true });
@@ -90,7 +97,10 @@ async function main(): Promise<void> {
   const { createBackend } = await import("../src/backends/index.ts");
   const spec: Parameters<typeof createBackend>[0] = { name: backendName };
   if (backendName === "cli") spec.claudePath = await budgetLauncher(scratch, maxBudget);
-  else process.stderr.write("note: --max-budget-usd is only enforced by the cli backend; the sdk backend has no spend cap here.\n");
+  else if (backendName === "relay") {
+    spec.relayDir = resolve(values["relay-dir"] ?? "");
+    spec.relayLabel = values["relay-label"];
+  } else process.stderr.write("note: --max-budget-usd is only enforced by the cli backend; the sdk backend has no spend cap here.\n");
   const backend = await createBackend(spec);
 
   const records: SoloRunRecord[] = [];

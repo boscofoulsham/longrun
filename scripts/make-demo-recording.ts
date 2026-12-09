@@ -27,7 +27,7 @@ export const ROOT = resolve(here, "..");
 export const DEMO_DIR = join(ROOT, "examples", "demo-goal");
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
 
-export type BackendName = "scripted" | "cli" | "sdk";
+export type BackendName = "scripted" | "cli" | "sdk" | "relay";
 
 export interface DemoRunOptions {
   backend: BackendName;
@@ -42,6 +42,9 @@ export interface DemoRunOptions {
   maxCostUsd?: number;
   scriptPath?: string;
   claudePath?: string;
+  /** Relay directory and the answering agent's label (--backend relay). */
+  relayDir?: string;
+  relayLabel?: string;
   /** Parent directory for the throwaway repo. Defaults to the system temp directory. */
   tmpRoot?: string;
   keepRepo?: boolean;
@@ -214,7 +217,7 @@ export async function runDemoGoal(opts: DemoRunOptions): Promise<DemoRunResult> 
       recordMeta: {
         name: opts.name,
         source: opts.source,
-        model: opts.backend === "scripted" ? "scripted" : opts.model,
+        model: opts.backend === "scripted" ? "scripted" : opts.backend === "relay" ? (opts.relayLabel ?? "relay") : opts.model,
         goal: goal.trim(),
         longrunVersion: VERSION,
         ...(opts.notes ? { notes: opts.notes } : {}),
@@ -222,6 +225,11 @@ export async function runDemoGoal(opts: DemoRunOptions): Promise<DemoRunResult> 
     };
     if (opts.backend === "scripted") spec.script = opts.scriptPath ?? join(DEMO_DIR, "scripted.yaml");
     if (opts.claudePath) spec.claudePath = opts.claudePath;
+    if (opts.backend === "relay") {
+      if (!opts.relayDir) throw new Error("--backend relay needs --relay-dir");
+      spec.relayDir = opts.relayDir;
+      if (opts.relayLabel) spec.relayLabel = opts.relayLabel;
+    }
     const backend = await createBackend(spec);
 
     const runId = newRunId();

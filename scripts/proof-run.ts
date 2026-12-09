@@ -45,6 +45,8 @@ async function main(): Promise<void> {
       model: { type: "string", default: DEFAULT_MODEL },
       out: { type: "string", default: "proof" },
       "max-cost-usd": { type: "string", default: "3" },
+      "relay-dir": { type: "string" },
+      "relay-label": { type: "string", default: "claude-sonnet-5-5 (Claude Code subagent via relay)" },
       help: { type: "boolean", default: false },
     },
   });
@@ -54,14 +56,19 @@ async function main(): Promise<void> {
   }
   const runs = Number(values.runs);
   if (!Number.isInteger(runs) || runs < 1 || runs > 10) throw new Error("--runs must be a whole number from 1 to 10");
-  if (values.backend !== "cli" && values.backend !== "sdk") throw new Error('--backend must be "cli" or "sdk"');
+  if (values.backend !== "cli" && values.backend !== "sdk" && values.backend !== "relay") throw new Error('--backend must be "cli", "sdk" or "relay"');
   const backend = values.backend;
+  if (backend === "relay" && !values["relay-dir"]) throw new Error("--backend relay needs --relay-dir <dir>");
   const maxCostUsd = Number(values["max-cost-usd"]);
   if (!(maxCostUsd > 0)) throw new Error("--max-cost-usd must be a positive number");
-  await requireCredentials(backend);
-  // One cheap session first: a bad key fails here once, before any run is started.
-  const preflight = await authPreflight(backend, values.model);
-  process.stderr.write(`auth preflight ok (cost ${preflight.costUsd === null ? "unreported" : `$${preflight.costUsd}`})\n`);
+  // The relay backend uses no key: another agent answers each session (see src/backends/relay.ts).
+  let preflight: Awaited<ReturnType<typeof authPreflight>> | null = null;
+  if (backend !== "relay") {
+    await requireCredentials(backend);
+    // One cheap session first: a bad key fails here once, before any run is started.
+    preflight = await authPreflight(backend, values.model);
+    process.stderr.write(`auth preflight ok (cost ${preflight.costUsd === null ? "unreported" : `$${preflight.costUsd}`})\n`);
+  }
 
   const out = resolve(values.out);
   await mkdir(out, { recursive: true });
@@ -107,6 +114,7 @@ async function main(): Promise<void> {
         name: `demo-goal-live-${i}`,
         notes: `Live run ${i} of ${runs} on the ${backend} backend with ${values.model}. Contract cost budget $${maxCostUsd}.`,
         maxCostUsd,
+        ...(backend === "relay" ? { relayDir: resolve(values["relay-dir"] ?? "", `harness-${i}`), relayLabel: values["relay-label"] } : {}),
         log: (line) => process.stderr.write(`  [${i}] ${line}\n`),
       });
       await writeRunFiles(dir, res, { source: "live", backend, model: values.model, run: i });
