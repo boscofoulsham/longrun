@@ -1,0 +1,68 @@
+name: Self eval
+
+# Runs longrun's own deterministic eval suite with the markscheme action. No API key is needed:
+# the scenarios use the scripted backend. Pull requests run the suite; only a push to main publishes
+# the badge.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  eval-pr:
+    name: Eval (pull request)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Configure git identity for scenarios
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      # The scenario runner imports this repository's src.
+      - run: npm ci
+      - uses: boscofoulsham/markscheme@v1
+        with:
+          working-directory: evals
+          config: markscheme.yml
+          publish-badge: "false"
+          artifact-name: longrun-self-eval
+
+  eval-main:
+    name: Eval (main, publishes badge)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # Only this job can write, and only to push the badges branch.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Configure git identity for scenarios
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.invalid
+          git config --global init.defaultBranch main
+      - run: npm ci
+      - uses: boscofoulsham/markscheme@v1
+        with:
+          working-directory: evals
+          config: markscheme.yml
+          publish-badge: "true"
+          artifact-name: longrun-self-eval
