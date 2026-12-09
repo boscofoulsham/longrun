@@ -1,4 +1,4 @@
-// Held-out acceptance tests for the weekly summary goal. The agents never see these.
+// Held-out acceptance tests for the weekly summary goal. These are not given to the agents.
 // Run through scripts/acceptance.ts, which sets LONGRUN_ACCEPTANCE_REPO to the repo under test.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";

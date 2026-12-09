@@ -158,7 +158,7 @@ flowchart TD
 
 ## Proof run (live models)
 
-The proof run is not finished, so there are no results here yet. It is meant to answer one question: does the harness do better than a single agent on the same goal? It makes 3 live harness runs and 3 solo runs (one agent, no planner, no evaluator) on the [demo goal](examples/demo-goal/goal.md) with real model calls. Both arms get the same $2.50 budget per run. Each result is judged by the same 28 held-out acceptance tests, which the agents never see. GitHub Actions runs it from [`.github/workflows/proof-run.yml`](.github/workflows/proof-run.yml). Until its numbers are published here, nothing in this README is a claim about live-model quality.
+The proof run is not finished, so there are no results here yet. It is meant to answer one question: does the harness do better than a single agent on the same goal? It makes 3 live harness runs and 3 solo runs (one agent, no planner, no evaluator) on the [demo goal](examples/demo-goal/goal.md) with real model calls. Both arms get the same $2.50 budget per run. Each result is judged by the same 28 held-out acceptance tests, which are not given to the agents (they sit outside the agents' repo, though code on the same host could still find them). GitHub Actions runs it from [`.github/workflows/proof-run.yml`](.github/workflows/proof-run.yml). Until its numbers are published here, nothing in this README is a claim about live-model quality.
 
 ## Quick start
 
