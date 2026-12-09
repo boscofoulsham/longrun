@@ -94,7 +94,8 @@ Rules the harness enforces, so the contract must respect them:
 
 - Ids are lowercase letters, digits and hyphens, start with a letter, at most 32 characters. Ids are unique within their list.
 - Ownership is exclusive. No two workers may own patterns that could match the same path, and no pattern may be a directory prefix of another worker's pattern. A worker's commit that touches any path it does not own is rejected and thrown away. Patterns are relative to the repository root, use forward slashes, and support * (any characters except /), ** (any number of directories) and ? (one character). No absolute paths and no "..".
-- No worker may own .git, .longrun, .traces, ${HANDOFF_FILE} or ${PROGRESS_FILE}.
+- No worker may own .git, .longrun, .traces, ${HANDOFF_FILE} or ${PROGRESS_FILE}. The check is case-insensitive and exact, so a top-level pattern such as *.md or *.json is refused because it could match ${PROGRESS_FILE} or ${HANDOFF_FILE}.
+- Prefer explicit file paths (src/csv.ts) and directory globs (src/parser/**, tests/parser/**). Never use ** on its own or a top-level * pattern: they overlap everything. For a top-level file, name it exactly (README.md, package.json).
 - Shared files are the usual source of trouble: if two workers would both need to edit the same file (an index, a router, package.json), give that file to one worker and tell the other in its brief what it can rely on, or add a dependency so one goes first.
 - depends_on must not form a cycle. Only add a dependency when a worker really needs another's merged code.
 - Each check covers one or more deliverables; when a check fails, its deliverables' owners are sent back to fix it. Prefer one focused check per deliverable plus whole-project checks such as the type checker.
@@ -207,6 +208,8 @@ export interface WorkerPromptInput {
   previousProgress?: string | null;
   /** Ownership violations from the previous session in this round; that session's commit was thrown away. */
   violations?: OwnershipViolation[];
+  /** Why the previous session's work was discarded, when it broke the git rules. */
+  discardedReason?: string | null;
   /** Fix rounds: the failing items routed to this worker. */
   feedback?: WorkerFeedbackItem[];
 }
@@ -264,6 +267,11 @@ export function buildWorkerPrompt(input: WorkerPromptInput): string {
     const lines = input.violations.map((v) => `${VIOLATION_REASONS[v.reason]} (${v.reason}):\n${fenceUntrusted("rejected-paths", v.paths.join("\n"))}`);
     parts.push(
       `Your previous session's commit was rejected and reset, so none of its changes are in the worktree. It touched paths you may not change:\n\n${lines.join("\n\n")}\n\nRedo the work using only the paths you own.`,
+    );
+  }
+  if (input.discardedReason) {
+    parts.push(
+      `Your previous session's work was discarded: ${input.discardedReason}. The worktree is back where that session started. Do not run git commands that switch branches, commit, reset or rewrite history; the harness does that.`,
     );
   }
   if (input.previousHandoff) {
