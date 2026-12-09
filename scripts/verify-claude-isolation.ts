@@ -13,7 +13,7 @@
 // planted repository files do load when nothing stops them, so a pass is not a broken test. Exits 1 on
 // any failed expectation.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createCliBackend } from "../src/backends/cli.ts";
