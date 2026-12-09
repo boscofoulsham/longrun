@@ -67,6 +67,13 @@ g("init", "-q", "-b", "main");
 g("-c", "user.name=verify", "-c", "user.email=verify@example.com", "add", "-A");
 g("-c", "user.name=verify", "-c", "user.email=verify@example.com", "commit", "-q", "-m", "base");
 
+// Claude Code reads AGENTS.md only when it finds no CLAUDE.md, so it gets a repository of its own, away
+// from the parent CLAUDE.md above.
+const root2 = realpathSync(mkdtempSync(join(tmpdir(), "longrun-verify-agents-")));
+const repo2 = join(root2, "repo");
+put(join(repo2, "AGENTS.md"), "REPO2-AGENTS-MD-MARKER\n");
+execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo2, stdio: "ignore" });
+
 const REPO_MARKERS = ["REPO-CLAUDE-MD-MARKER", "REPO-CLAUDE-LOCAL-MARKER", "REPO-AGENTS-MD-MARKER", "REPO-RULES-MARKER", "SUBDIR-CLAUDE-MD-MARKER", "PARENT-CLAUDE-MD-MARKER"];
 const USER_MARKERS = ["USER-CLAUDE-MD-MARKER", "USER-RULES-MARKER", "USER-SKILL-MARKER", "USER-AGENT-MARKER", "USER-COMMAND-MARKER", "USER-MEMORY-MARKER"];
 
@@ -88,6 +95,19 @@ function expectThat(ok: boolean, what: string): void {
   results.push(`${ok ? "pass" : "FAIL"}  ${what}`);
 }
 
+/** One session of plain `claude -p`, none of longrun's flags; returns what it sent to the model. */
+async function plainClaude(cwd: string): Promise<string> {
+  api.script([]);
+  await new Promise<void>((done) => {
+    const env = { PATH: process.env["PATH"], HOME: home, ANTHROPIC_API_KEY: "sk-ant-verify-fake-key", ...extraEnv };
+    const child = spawn(claudePath, ["-p", "--model", "claude-sonnet-4-5", "--max-turns", "1"], { cwd, env, stdio: ["pipe", "ignore", "ignore"] });
+    child.on("close", () => done());
+    child.on("error", () => done());
+    child.stdin.end("Go.");
+  });
+  return api.bodies.join("\n");
+}
+
 /** The text of each tool result in the last request of a session, in order. */
 function toolResults(bodies: string): string[] {
   const last = bodies.split("\n").filter((l) => l.startsWith("{")).at(-1) ?? "{}";
@@ -104,13 +124,13 @@ function toolResults(bodies: string): string[] {
   return out;
 }
 
-async function session(label: string, tools: ToolProfile, allowedCommands: string[], steps: ToolStep[]): Promise<string> {
+async function session(label: string, tools: ToolProfile, allowedCommands: string[], steps: ToolStep[], cwd = repo): Promise<string> {
   api.script(steps);
   const req: AgentRequest = {
     role: tools === "edit" ? "worker" : "evaluator",
     agentName: label,
     sessionKey: `${label}:s1`,
-    cwd: repo,
+    cwd,
     systemPrompt: "Verification session.",
     prompt: "Go.",
     model: "claude-sonnet-4-5",
@@ -175,16 +195,13 @@ try {
   expectThat(!existsSync(join(outside, "bash2.txt")), "check profile: a compound command is denied");
   expectThat(!existsSync(join(repo, "src", "check.js")), "check profile: no Write tool");
 
-  // Control: plain `claude -p` in the same repository, without longrun's flags. The planted files load.
-  api.script([]);
-  await new Promise<void>((done) => {
-    const env = { PATH: process.env["PATH"], HOME: home, ANTHROPIC_API_KEY: "sk-ant-verify-fake-key", ...extraEnv };
-    const child = spawn(claudePath, ["-p", "--model", "claude-sonnet-4-5", "--max-turns", "1"], { cwd: repo, env, stdio: ["pipe", "ignore", "ignore"] });
-    child.on("close", () => done());
-    child.on("error", () => done());
-    child.stdin.end("Go.");
-  });
-  const control = api.bodies.join("\n");
+  const agents = await session("agents", "read", [], [], repo2);
+  expectThat(!agents.includes("REPO2-AGENTS-MD-MARKER"), "repository AGENTS.md (in a repository with no CLAUDE.md) not sent to the model");
+
+  // Control: plain `claude -p` in the same repositories, without longrun's flags. The planted files load.
+  const control = await plainClaude(repo);
+  const control2 = await plainClaude(repo2);
+  expectThat(control2.includes("REPO2-AGENTS-MD-MARKER"), "control without longrun's flags: the repository AGENTS.md is sent (the test can see it)");
   expectThat(control.includes("REPO-CLAUDE-MD-MARKER"), "control without longrun's flags: the repository CLAUDE.md is sent (the test can see it)");
   expectThat(existsSync(hookRan), "control without longrun's flags: the repository's SessionStart hook runs (the test can see it)");
   const controlLoaded = REPO_MARKERS.filter((m) => control.includes(m));
@@ -197,5 +214,6 @@ try {
 } finally {
   await api.close();
   rmSync(root, { recursive: true, force: true });
+  rmSync(root2, { recursive: true, force: true });
 }
 process.exit(failures === 0 ? 0 : 1);
