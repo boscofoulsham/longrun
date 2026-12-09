@@ -212,14 +212,18 @@ async function allRefs(repoDir: string): Promise<Map<string, string>> {
 const ABSENT = "absent";
 
 /**
- * The user-level Claude Code files that every later session of the run loads: instructions (CLAUDE.md
- * and the files it imports) and settings, whose hooks run commands. Check code runs with the user's
- * HOME and can write them; an evaluator started after that check would then load them. Watched so that
- * such a change stops the run before the next session starts. Other user-level files (rules, skills,
- * agents, commands, auto memory, plugins) are not watched; SECURITY.md says so.
+ * The user-level Claude Code files that every later session of the run loads, checked with Claude Code
+ * 2.1.340 and 2.1.341 in a throwaway HOME: settings (whose hooks run commands), CLAUDE.md and the files it
+ * imports, every file under rules/ (any depth, and their imports), and auto memory under
+ * projects/<key>/memory/. Check code runs with the user's HOME and can write them; an evaluator started
+ * after that check would then load them. Watched so that such a change stops the run before the next
+ * session starts. Skills, agents, commands and plugins are not watched; SECURITY.md says so.
  */
 const USER_SETTINGS = "settings.json";
 const USER_INSTRUCTIONS = "CLAUDE.md";
+const USER_RULES = "rules";
+const USER_PROJECTS = "projects";
+const MEMORY_DIR = "memory";
 
 /**
  * Like fingerprint, but a symlink also carries its real path and the fingerprint of what it points at.
@@ -255,16 +259,22 @@ const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
 
 /**
  * The paths a CLAUDE.md-style file imports, resolved as Claude Code resolves them: `~/` from the home
- * directory, absolute as is, anything else from the directory of the importing file's real path. This
- * errs towards watching more: it does not skip imports inside code spans, code blocks or HTML comments,
- * which Claude Code ignores, and it keeps both the path as written and the path with trailing
- * punctuation dropped.
+ * directory, absolute as is, anything else from the directory of the importing file's real path. Each
+ * import yields several candidates, so the guard watches every file Claude Code could have meant: the
+ * path as written, with trailing punctuation dropped, and cut at the first `#` or `?` (Claude Code loads
+ * `@notes.md#section` as notes.md). It does not skip imports inside code spans, code blocks or HTML
+ * comments, which Claude Code ignores. The extra candidates are only ever more paths to watch.
  */
 export function importedPaths(text: string, importerRealPath: string, home: string): string[] {
   const out = new Set<string>();
   for (const m of text.matchAll(IMPORT)) {
     const raw = (m[1] as string).replace(/\\ /g, " ");
-    for (const p of new Set([raw, raw.replace(TRAILING_PUNCTUATION, "")])) {
+    const candidates = new Set<string>();
+    for (const p of [raw, raw.split("#")[0] as string, raw.split("?")[0] as string, raw.split(/[#?]/)[0] as string]) {
+      candidates.add(p);
+      candidates.add(p.replace(TRAILING_PUNCTUATION, ""));
+    }
+    for (const p of candidates) {
       if (p === "" || p === "~") continue;
       out.add(p.startsWith("~/") ? join(home, p.slice(2)) : resolve(dirname(importerRealPath), p));
     }
@@ -273,46 +283,131 @@ export function importedPaths(text: string, importerRealPath: string, home: stri
 }
 
 /**
- * At most this much of an instruction file is searched for imports, so a huge file cannot stall the guard.
- * An import past the first megabyte of a file is not watched (the file itself still is).
+ * The most of an instruction file that is searched for imports. Claude Code loads imports anywhere in the
+ * file, so a file over this size is not skimmed: it is reported as a guard problem when the snapshot is
+ * taken (and at every check after), and the run does not start. A real CLAUDE.md is far smaller.
  */
-const MAX_INSTRUCTION_BYTES = 1024 * 1024;
+export const MAX_INSTRUCTION_BYTES = 1024 * 1024;
+/** The most files the guard walks under rules/ and projects/<key>/memory/; more is a guard problem, not a silent skip. */
+const MAX_TREE_FILES = 10_000;
+/** How deep the walk under rules/ and projects/<key>/memory/ goes; deeper is a guard problem too. */
+const MAX_TREE_DEPTH = 16;
+
+interface ClaudeFiles {
+  /** Fingerprint by absolute path. */
+  files: Map<string, string>;
+  /** What the guard could not watch in full; non-empty means it cannot vouch for these files. */
+  problems: string[];
+}
 
 /**
- * Fingerprints the user's settings.json and CLAUDE.md, through symlinks, and every file CLAUDE.md
- * imports, transitively up to MAX_IMPORT_HOPS hops. A missing import is recorded as absent, so creating
- * it later shows up too.
+ * Adds every file under dir (following symlinked files and directories, as Claude Code reads through
+ * them) to files, keyed by its path under dir. Empty directories leave no trace, so Claude Code creating
+ * one is not a change. Returns the .md files found, whose imports Claude Code follows for rules/.
  */
-async function userClaudeFiles(claudeDir: string, home: string): Promise<Map<string, string>> {
+async function walkTree(dir: string, files: Map<string, string>, problems: string[], depth = 0, seen = new Set<string>()): Promise<string[]> {
+  let names: string[];
+  try {
+    const real = await realpath(dir);
+    if (seen.has(real)) return [];
+    seen.add(real);
+    names = (await readdir(dir)).sort();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") files.set(dir, "unreadable");
+    return [];
+  }
+  const md: string[] = [];
+  for (const name of names) {
+    const path = join(dir, name);
+    let isDir = false;
+    try {
+      isDir = (await stat(path)).isDirectory();
+    } catch {
+      // A dangling link or an unreadable entry: fingerprinted as a file below, so it shows as such.
+    }
+    if (isDir) {
+      if (depth + 1 > MAX_TREE_DEPTH) {
+        problems.push(`${path} is nested more than ${MAX_TREE_DEPTH} directories deep: the guard does not watch that deep`);
+        continue;
+      }
+      md.push(...(await walkTree(path, files, problems, depth + 1, seen)));
+      continue;
+    }
+    if (files.size >= MAX_TREE_FILES) {
+      problems.push(`more than ${MAX_TREE_FILES} files under the watched Claude Code directories: the guard does not watch that many`);
+      return md;
+    }
+    files.set(path, await fingerprintThroughLinks(path));
+    if (name.endsWith(".md")) md.push(path);
+  }
+  return md;
+}
+
+/**
+ * Fingerprints the user's settings.json, CLAUDE.md and every file under rules/ (through symlinks), every
+ * file CLAUDE.md or a rules file imports, transitively up to MAX_IMPORT_HOPS hops, and every file under
+ * projects/<any key>/memory/. A missing import is recorded as absent, so creating it later shows up too.
+ * All project keys are watched, not only the run's: Claude Code derives the key from the main
+ * repository's path, which the guard would otherwise have to predict.
+ */
+async function userClaudeFiles(claudeDir: string, home: string): Promise<ClaudeFiles> {
   const out = new Map<string, string>();
+  const problems: string[] = [];
   const settings = join(claudeDir, USER_SETTINGS);
   out.set(settings, await fingerprintThroughLinks(settings));
-  let frontier = [join(claudeDir, USER_INSTRUCTIONS)];
+  const ruleFiles = await walkTree(join(claudeDir, USER_RULES), out, problems);
+  let projects: string[] = [];
+  try {
+    projects = (await readdir(join(claudeDir, USER_PROJECTS))).sort();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") out.set(join(claudeDir, USER_PROJECTS), "unreadable");
+  }
+  for (const key of projects) await walkTree(join(claudeDir, USER_PROJECTS, key, MEMORY_DIR), out, problems);
+
+  // Imports: rule files are already fingerprinted, but their imports are followed like CLAUDE.md's.
+  let frontier = [join(claudeDir, USER_INSTRUCTIONS), ...ruleFiles];
+  const scanned = new Set<string>();
   for (let hop = 0; hop <= MAX_IMPORT_HOPS && frontier.length > 0; hop++) {
     const next: string[] = [];
     for (const path of frontier) {
-      if (out.has(path)) continue;
-      out.set(path, await fingerprintThroughLinks(path));
+      if (scanned.has(path)) continue;
+      scanned.add(path);
+      if (!out.has(path)) out.set(path, await fingerprintThroughLinks(path));
       if (hop === MAX_IMPORT_HOPS) continue;
       try {
         const real = await realpath(path);
         const st = await stat(real);
         if (!st.isFile()) continue;
-        const text = (await readFile(real)).subarray(0, MAX_INSTRUCTION_BYTES).toString("utf8");
-        next.push(...importedPaths(text, real, home));
+        if (st.size > MAX_INSTRUCTION_BYTES) {
+          problems.push(`${path} is larger than ${MAX_INSTRUCTION_BYTES} bytes: Claude Code loads imports from anywhere in it, and the guard does not search a file that large; make it smaller`);
+          continue;
+        }
+        next.push(...importedPaths(await readFile(real, "utf8"), real, home));
       } catch {
         // Missing or unreadable: its fingerprint above already says so.
       }
     }
     frontier = next;
   }
-  return out;
+  return { files: out, problems };
 }
 
-/** Claude Code's user config dir, as it resolves it: CLAUDE_CONFIG_DIR, else ~/.claude. */
+/**
+ * Claude Code's user config dir: CLAUDE_CONFIG_DIR, else ~/.claude. A relative CLAUDE_CONFIG_DIR (a
+ * literal `~` included) is refused: Claude Code resolves it against each session's own working
+ * directory, so it names a different directory per session, and none of them is the one the guard
+ * would watch. agentEnv refuses it for the same reason.
+ */
 export function userClaudeDir(env: NodeJS.ProcessEnv = process.env): string {
   const dir = env["CLAUDE_CONFIG_DIR"];
-  return dir !== undefined && dir !== "" ? resolve(dir) : join(homedir(), ".claude");
+  if (dir === undefined || dir === "") return join(homedir(), ".claude");
+  if (!isAbsolute(dir)) {
+    throw new Error(
+      `CLAUDE_CONFIG_DIR must be an absolute path, not ${JSON.stringify(dir)}: Claude Code would resolve it against each session's working directory, so sessions would load user settings and hooks from the repository they work in. Set it to an absolute path or unset it.`,
+    );
+  }
+  return resolve(dir);
 }
 
 export interface RunGuardOptions {
@@ -371,8 +466,10 @@ export class RunGuard {
     const loose = await fingerprint(join(config.commonDir, "longrun"));
     const dir = opts.claudeDir ?? userClaudeDir();
     const home = opts.homeDir ?? homedir();
-    const files = await userClaudeFiles(dir, home);
-    return new RunGuard(repoDir, config, baseCommit, baseTree, refs, loose, opts.runId, { dir, home, files });
+    const claude = await userClaudeFiles(dir, home);
+    // Fail closed: a file the guard cannot watch in full would leave a way to change what sessions load.
+    if (claude.problems.length > 0) throw new IntegrityError("taking the guard snapshot", claude.problems);
+    return new RunGuard(repoDir, config, baseCommit, baseTree, refs, loose, opts.runId, { dir, home, files: claude.files });
   }
 
   /**
@@ -479,11 +576,12 @@ export class RunGuard {
     }
     // Recomputed whole, so an import added during the run shows up as well as a changed file.
     const claudeNow = await userClaudeFiles(this.#claudeDir, this.#homeDir);
-    for (const path of new Set([...this.#claudeFiles.keys(), ...claudeNow.keys()])) {
-      if (claudeNow.get(path) !== this.#claudeFiles.get(path)) {
-        problems.push(`${path} changed during the run: every later Claude Code session loads it (instructions, an import of ~/.claude/CLAUDE.md, or hooks that run commands); inspect it before running claude again`);
+    for (const path of new Set([...this.#claudeFiles.keys(), ...claudeNow.files.keys()])) {
+      if (claudeNow.files.get(path) !== this.#claudeFiles.get(path)) {
+        problems.push(`${path} changed during the run: every later Claude Code session loads it (instructions, a rule, auto memory, an import, or hooks that run commands); inspect it before running claude again`);
       }
     }
+    problems.push(...claudeNow.problems);
     problems.push(...(await gitConfigChanges(this.config)));
     return problems;
   }

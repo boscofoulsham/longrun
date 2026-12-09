@@ -103,6 +103,15 @@ describe("agentEnv", () => {
     expect(vertex).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
   });
 
+  it("refuses a relative or literal-~ CLAUDE_CONFIG_DIR, keeps an absolute one and drops an empty one", () => {
+    for (const dir of ["cfg", "./cfg", "~/cc", "~"]) {
+      expect(() => agentEnv({ CLAUDE_CONFIG_DIR: dir })).toThrow(/CLAUDE_CONFIG_DIR must be an absolute path/);
+      expect(() => agentEnv({}, { CLAUDE_CONFIG_DIR: dir })).toThrow(/CLAUDE_CONFIG_DIR must be an absolute path/);
+    }
+    expect(agentEnv({ CLAUDE_CONFIG_DIR: "/abs/cc" })["CLAUDE_CONFIG_DIR"]).toBe("/abs/cc");
+    expect(agentEnv({ CLAUDE_CONFIG_DIR: "" })).not.toHaveProperty("CLAUDE_CONFIG_DIR");
+  });
+
   it("does not modify the base environment", () => {
     const base = { PATH: "/bin", GH_TOKEN: "t" };
     agentEnv(base, { X: "1" });

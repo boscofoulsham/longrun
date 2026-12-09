@@ -1,5 +1,6 @@
 // Pure mapping from a tool profile to tool lists, plus the stream-message accumulator that the sdk and cli
 // backends share (the SDK yields the same message objects that `claude -p --output-format stream-json` prints).
+import { isAbsolute } from "node:path";
 import type { AgentResult, ToolCallRecord, ToolProfile, Usage } from "./types.ts";
 import { BackendError, ZERO_USAGE } from "./types.ts";
 
@@ -119,6 +120,12 @@ function flagSet(value: string | undefined): boolean {
  * here (GH_TOKEN, GITHUB_TOKEN, AWS keys, OPENAI_API_KEY, any *_SECRET) never reaches the agent, or
  * the commands it runs. Cloud-provider variables pass only when the matching CLAUDE_CODE_USE_* flag
  * is set. `extra` is applied last and may add anything, including ANTHROPIC_BASE_URL.
+ *
+ * CLAUDE_CONFIG_DIR must be absolute (an empty one is dropped, as if unset). Claude Code resolves a
+ * relative one, or a literal `~`, against the session's working directory, so a worker would load user
+ * settings and their hooks from its own worktree, while the run guard watches the directory resolved
+ * from longrun's. Refusing is simpler to reason about than resolving it once here: the guard
+ * (userClaudeDir in core/integrity.ts) refuses it the same way, so both sides agree.
  */
 export function agentEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -135,7 +142,15 @@ export function agentEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> 
     for (const name of Object.keys(base)) if (name.startsWith("VERTEX_REGION_CLAUDE_")) keep(name);
   }
   if (flagSet(base["CLAUDE_CODE_USE_FOUNDRY"])) FOUNDRY_VARS.forEach(keep);
-  return Object.assign(env, extra);
+  Object.assign(env, extra);
+  const configDir = env["CLAUDE_CONFIG_DIR"];
+  if (configDir === "") delete env["CLAUDE_CONFIG_DIR"];
+  else if (configDir !== undefined && !isAbsolute(configDir)) {
+    throw new Error(
+      `CLAUDE_CONFIG_DIR must be an absolute path, not ${JSON.stringify(configDir)}: Claude Code would resolve it against each session's working directory, so sessions would load user settings and hooks from the repository they work in. Set it to an absolute path or unset it.`,
+    );
+  }
+  return env;
 }
 
 /** One `Bash(<cmd>:*)` rule. Parentheses and backslashes are escaped so a command cannot close the rule early. */
