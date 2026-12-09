@@ -33,6 +33,9 @@ describe("longrun demo", () => {
     expect(code).toBe(0);
     expect(c.stdout()).toContain("No model is called");
     expect(c.stdout()).toContain("replayed a recording: no model was called");
+    // Progress names the recording's model, never a default model that did not run.
+    expect(c.stdout()).toMatch(/backend replay, model scripted/);
+    expect(c.stdout()).not.toContain("claude-sonnet");
     expect(c.stdout().match(/^Result$/gm)).toHaveLength(1);
     expect(c.stdout()).toContain("After merge");
     expect(c.stdout().trimEnd().split("\n").pop()).toBe("node src/cli.ts plan --help");

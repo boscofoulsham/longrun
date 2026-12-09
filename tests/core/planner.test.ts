@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AgentBackend, AgentRequest, AgentResult } from "../../src/backends/types.ts";
 import { ContractError } from "../../src/contract/schema.ts";
 import { contractFromReply, extractYamlBlock, plan } from "../../src/core/planner.ts";
+import { BackendFailureError } from "../../src/core/session.ts";
 import { EXAMPLE_CONTRACT } from "../../src/core/prompts.ts";
 import type { SpanAttributes, SpanHandle, SpanOperation, Tracer } from "../../src/trace/types.ts";
 
@@ -174,5 +175,54 @@ describe("plan", () => {
     await plan({ repoDir: repo, goal: "g", backend: fakePlanner([yamlReply(EXAMPLE_CONTRACT)]), tracer, model: "m", parent, maxWorkers: 2 });
     expect(tracer.spans.filter((s) => s.parent === null)).toHaveLength(1);
     expect(tracer.spans[1]?.parent).toBe(parent.spanId);
+  });
+
+  function failing(error: string): AgentBackend & { requests: AgentRequest[] } {
+    const requests: AgentRequest[] = [];
+    return {
+      name: "fake",
+      provider: "fake",
+      requests,
+      async run(req): Promise<AgentResult> {
+        requests.push(req);
+        return { ok: false, error, finalText: "", model: "m", usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, numTurns: 0, durationMs: 1, toolCalls: [] };
+      },
+    };
+  }
+
+  it("does not retry a failure a second session cannot fix, and says it is the backend", async () => {
+    for (const error of ["auth", "cli_missing", "sdk_missing", "aborted", "error_max_budget_usd"]) {
+      const backend = failing(error);
+      const err = await plan({ repoDir: repo, goal: "g", backend, tracer: recordingTracer(), model: "m" }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BackendFailureError);
+      expect(err).toMatchObject({ code: error });
+      expect(backend.requests).toHaveLength(1);
+    }
+  });
+
+  it("retries other failures once, then reports a backend failure rather than a bad contract", async () => {
+    const backend = failing("timeout");
+    const err = await plan({ repoDir: repo, goal: "g", backend, tracer: recordingTracer(), model: "m" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BackendFailureError);
+    expect(err).toMatchObject({ code: "timeout" });
+    expect(backend.requests).toHaveLength(2);
+  });
+
+  it("shares one wall-clock budget between its two sessions", async () => {
+    let t = 1_000;
+    const backend = fakePlanner([yamlReply(OVERLAPPING), yamlReply(EXAMPLE_CONTRACT)]);
+    const timed: AgentBackend = {
+      ...backend,
+      run: async (req) => {
+        const r = await backend.run(req);
+        t += 40_000;
+        return r;
+      },
+    };
+    await plan({ repoDir: repo, goal: "g", backend: timed, tracer: recordingTracer(), model: "m", maxWallMs: 100_000, hooks: { now: () => t } });
+    expect(backend.requests.map((r) => r.timeoutMs)).toEqual([100_000, 60_000]);
+    t = 0;
+    const late: AgentBackend = { ...backend, run: async (req) => { t += 200_000; return backend.run(req); } };
+    await expect(plan({ repoDir: repo, goal: "g", backend: late, tracer: recordingTracer(), model: "m", maxWallMs: 100_000, hooks: { now: () => t } })).rejects.toMatchObject({ reason: "budget_wall_clock" });
   });
 });

@@ -206,3 +206,18 @@ describe("parseContract errors", () => {
     expect(issuesOf(raw).some((i) => i.startsWith("goal:"))).toBe(true);
   });
 });
+
+describe("worker_commands", () => {
+  it("defaults to none and keeps the given command prefixes", () => {
+    expect(parseContract(JSON.stringify(valid())).worker_commands).toEqual([]);
+    const c = parseContract(JSON.stringify({ ...valid(), worker_commands: ["npm install", "node scripts/gen.mjs"] }));
+    expect(c.worker_commands).toEqual(["npm install", "node scripts/gen.mjs"]);
+    expect(parseContract(stringifyContract(c)).worker_commands).toEqual(c.worker_commands);
+  });
+
+  it("is validated like check commands", () => {
+    expect(issuesOf({ ...valid(), worker_commands: [""] }).join("\n")).toMatch(/worker_commands/);
+    expect(issuesOf({ ...valid(), worker_commands: ["x".repeat(2001)] }).join("\n")).toMatch(/worker_commands/);
+    expect(issuesOf({ ...valid(), worker_commands: "npm install" }).join("\n")).toMatch(/worker_commands/);
+  });
+});

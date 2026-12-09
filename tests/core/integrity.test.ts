@@ -202,6 +202,27 @@ describe("RunGuard", () => {
   });
 });
 
+describe("RunGuard, round 3", () => {
+  it("reports any change to the objects/pack listing", async () => {
+    const guard = await RunGuard.create(repo, base);
+    expect(await guard.problems()).toEqual([]);
+    git("repack", "-q", "-a", "-d");
+    expect((await guard.problems()).join("\n")).toMatch(/objects\/pack changed .*forged pack index/);
+  });
+
+  it("expects a branch the harness has not made yet to stay absent, and deletes one that appears", async () => {
+    const guard = await RunGuard.create(repo, base);
+    guard.expectNoBranch("longrun/r/result");
+    expect(guard.expected("longrun/r/result")).toBeUndefined();
+    expect(await guard.problems()).toEqual([]);
+    git("branch", "longrun/r/result", base);
+    expect(await guard.problems()).toEqual([`refs/heads/longrun/r/result was created (at ${base}): the harness had not made it yet`]);
+    expect(await guard.restoreBranches()).toEqual(["refs/heads/longrun/r/result"]);
+    expect(() => git("rev-parse", "--verify", "--quiet", "refs/heads/longrun/r/result")).toThrow();
+    expect(await guard.problems()).toEqual([]);
+  });
+});
+
 describe("trailers", () => {
   it("writes the harness merge and worker commit trailers", () => {
     expect(harnessMergeMessage({ runId: "r1", workerId: "alpha", round: 2, contractSha256: "ab".repeat(32) })).toBe(

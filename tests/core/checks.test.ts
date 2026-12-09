@@ -165,3 +165,41 @@ describe("runCheck", () => {
     expect(existsSync(marker)).toBe(false);
   });
 });
+
+describe("round 3, L1: output is scrubbed while it streams", () => {
+  it("redacts a check_env value that the old in-flight trim cut in half", async () => {
+    const value = "s3cr3t-value-0123456789abcdefghijklmnopqrstuvwxyz";
+    process.env.LONGRUN_TEST_SPLIT_VALUE = value;
+    try {
+      // The review's repro: padding puts the value across the 16,000-character point where the old code
+      // trimmed the raw output to its last 4,000 characters before scrubbing.
+      const script = `const v=process.env.LONGRUN_TEST_SPLIT_VALUE; const pad=16010-4000-20; process.stdout.write("A".repeat(pad)+v+"B".repeat(16010-pad-v.length)); console.log(" key sk-ant-api03-"+"Z".repeat(40));`;
+      const r = await runCheck(check(`node -e '${script}'`), dir, { env: ["LONGRUN_TEST_SPLIT_VALUE"] });
+      expect(r.passed).toBe(true);
+      for (let i = 0; i + 8 <= value.length; i += 4) expect(r.outputTail).not.toContain(value.slice(i, i + 8));
+      expect(r.outputTail).toContain("key [redacted]");
+      expect(r.outputTail.length).toBeLessThanOrEqual(4000);
+    } finally {
+      delete process.env.LONGRUN_TEST_SPLIT_VALUE;
+    }
+  });
+
+  it("catches credentials split across many small writes and keeps only the tail", async () => {
+    const key = `ghp_${"q".repeat(36)}`;
+    // One character per write, so every credential arrives in pieces, then a lot more output.
+    const script = `const k=${JSON.stringify(key)}; let i=0; const t=setInterval(()=>{ if(i<k.length){process.stdout.write(k[i++]);} else { clearInterval(t); process.stdout.write("\\n" + "x".repeat(3000) + " ${key}\\n"); } }, 1);`;
+    const r = await runCheck(check(`node -e '${script}'`), dir);
+    expect(r.outputTail).not.toContain("ghp_qqqq");
+    expect(r.outputTail).toContain("[redacted]");
+  });
+
+  it("is best effort: an encoded value passes", async () => {
+    process.env.LONGRUN_TEST_B64 = "plain-value-0123456789";
+    try {
+      const r = await runCheck(check(`node -e 'console.log(Buffer.from(process.env.LONGRUN_TEST_B64).toString("base64"))'`), dir, { env: ["LONGRUN_TEST_B64"] });
+      expect(Buffer.from(r.outputTail.trim(), "base64").toString()).toBe("plain-value-0123456789");
+    } finally {
+      delete process.env.LONGRUN_TEST_B64;
+    }
+  });
+});

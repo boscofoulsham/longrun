@@ -200,4 +200,22 @@ describe("evaluate", () => {
     expect(out.summary).toMatch(/no valid reply after a retry/);
     expect(backend.requests).toHaveLength(2);
   });
+
+  it("does not retry a failure a second session cannot fix", async () => {
+    for (const error of ["auth", "cli_missing", "sdk_missing", "aborted", "error_max_budget_usd"]) {
+      const requests: AgentRequest[] = [];
+      const backend: AgentBackend = {
+        name: "fake",
+        provider: "fake",
+        async run(req): Promise<AgentResult> {
+          requests.push(req);
+          return { ok: false, error, finalText: "", model: "m", usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, numTurns: 0, durationMs: 1, toolCalls: [] };
+        },
+      };
+      const out = await evaluate(opts(backend));
+      expect(out.ok).toBe(false);
+      expect(out.summary).toMatch(/no valid reply \(not retried\)/);
+      expect(requests).toHaveLength(1);
+    }
+  });
 });
