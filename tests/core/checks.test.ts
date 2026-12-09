@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Check } from "../../src/contract/schema.ts";
-import { checkEnv, runCheck, runChecks } from "../../src/core/checks.ts";
+import { runCheck } from "../../src/core/checks.ts";
 import { isSecretEnvName } from "../../src/core/git.ts";
 
 const check = (run: string, timeout_ms = 10_000, id = "c"): Check => ({ id, description: "d", run, deliverables: ["d"], timeout_ms });
@@ -126,8 +126,18 @@ describe("runCheck", () => {
       expect(r.outputTail).toBe("key [redacted] tok [redacted] opt [redacted LONGRUN_TEST_OPT_IN]\n");
     });
 
-    it("builds the environment from an allowlist, LC_* and named extras", () => {
-      expect(checkEnv({ PATH: "/bin", A_TOKEN: "t", CI: "0", LC_ALL: "C", OTHER: "x", WANTED: "w" }, ["WANTED"])).toEqual({ PATH: "/bin", LC_ALL: "C", WANTED: "w", CI: "1" });
+    it("passes LC_* through and overrides CI", async () => {
+      const ci = process.env.CI;
+      process.env.LC_LONGRUN_TEST = "C";
+      process.env.CI = "0";
+      try {
+        const r = await runCheck(check('test "$LC_LONGRUN_TEST" = C && test "$CI" = 1'), dir);
+        expect(r.passed).toBe(true);
+      } finally {
+        delete process.env.LC_LONGRUN_TEST;
+        if (ci === undefined) delete process.env.CI;
+        else process.env.CI = ci;
+      }
     });
 
     it("classifies secret names for the harness's own git environment", () => {
@@ -164,21 +174,5 @@ describe("runCheck", () => {
     const r = await runCheck(check(`touch '${marker}'`), dir, { signal: controller.signal });
     expect(r.passed).toBe(false);
     expect(existsSync(marker)).toBe(false);
-  });
-});
-
-describe("runChecks", () => {
-  it("runs checks one after another, in contract order", async () => {
-    const log = join(dir, "log");
-    const runs = await runChecks(
-      [check(`sleep 0.2; echo a >> '${log}'`, 10_000, "a"), check(`echo b >> '${log}'; exit 1`, 10_000, "b"), check(`echo c >> '${log}'`, 10_000, "c")],
-      dir,
-    );
-    expect(runs.map((r) => [r.checkId, r.passed])).toEqual([
-      ["a", true],
-      ["b", false],
-      ["c", true],
-    ]);
-    expect(readFileSync(log, "utf8")).toBe("a\nb\nc\n");
   });
 });

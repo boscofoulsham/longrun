@@ -39,7 +39,7 @@ export const LONGRUN_NAME = "longrun";
 export const LONGRUN_EMAIL = "longrun@localhost";
 
 /** -c flags for commits and merges made by the harness: fixed identity, never signed. */
-export const IDENTITY_CONFIG = ["-c", `user.name=${LONGRUN_NAME}`, "-c", `user.email=${LONGRUN_EMAIL}`, "-c", "commit.gpgsign=false"];
+const IDENTITY_CONFIG = ["-c", `user.name=${LONGRUN_NAME}`, "-c", `user.email=${LONGRUN_EMAIL}`, "-c", "commit.gpgsign=false"];
 
 // Applied to every invocation. Hooks are shared by every worktree of the repo, so never run them.
 // fsmonitor is a configured command, so switch it off too. The global attributes file is outside the

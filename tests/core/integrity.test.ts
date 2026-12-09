@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseContract } from "../../src/contract/schema.ts";
 import { commitTree } from "../../src/core/git.ts";
-import { IntegrityError, RunGuard, harnessMergeMessage, parseTrailers, sha256, verifyRunHistory, workerCommitMessage } from "../../src/core/integrity.ts";
+import { IntegrityError, RunGuard, harnessMergeMessage, sha256, verifyRunHistory, workerCommitMessage } from "../../src/core/integrity.ts";
 import { createWorktree, mergeCommits, removeWorktree } from "../../src/core/worktree.ts";
 
 let root: string;
@@ -203,14 +203,13 @@ describe("RunGuard", () => {
 });
 
 describe("trailers", () => {
-  it("writes and parses the harness merge trailers", () => {
-    const msg = harnessMergeMessage({ runId: "r1", workerId: "alpha", round: 2, contractSha256: "ab".repeat(32) });
-    expect(msg.split("\n")[0]).toBe("longrun: merge alpha (round 2)");
-    const t = parseTrailers(msg);
-    expect(t.get("Longrun-Run")).toEqual(["r1"]);
-    expect(t.get("Longrun-Worker")).toEqual(["alpha"]);
-    expect(t.get("Longrun-Round")).toEqual(["2"]);
-    expect(t.get("Longrun-Contract-Sha256")).toEqual(["ab".repeat(32)]);
+  it("writes the harness merge and worker commit trailers", () => {
+    expect(harnessMergeMessage({ runId: "r1", workerId: "alpha", round: 2, contractSha256: "ab".repeat(32) })).toBe(
+      `longrun: merge alpha (round 2)\n\nLongrun-Run: r1\nLongrun-Worker: alpha\nLongrun-Round: 2\nLongrun-Contract-Sha256: ${"ab".repeat(32)}\n`,
+    );
+    expect(workerCommitMessage({ runId: "r1", workerId: "alpha", round: 2, session: 3, contractSha256: "ab".repeat(32) })).toBe(
+      `longrun: alpha round 2 session 3\n\nLongrun-Run: r1\nLongrun-Worker: alpha\nLongrun-Round: 2\nLongrun-Session: 3\nLongrun-Contract-Sha256: ${"ab".repeat(32)}\n`,
+    );
   });
 });
 

@@ -28,7 +28,7 @@ export function sha256(data: string | Buffer): string {
 }
 
 /** The absolute git common directory of the repository at repoDir. */
-export async function commonDirOf(repoDir: string): Promise<string> {
+async function commonDirOf(repoDir: string): Promise<string> {
   return gitOk(["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: repoDir });
 }
 
@@ -363,7 +363,7 @@ export function harnessMergeMessage(m: { runId: string; workerId: string; round:
 }
 
 /** Trailer values by key; a key that appears more than once is kept as all its values. */
-export function parseTrailers(message: string): Map<string, string[]> {
+function parseTrailers(message: string): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const line of message.split("\n")) {
     const m = /^(Longrun-[A-Za-z0-9-]+): (.*)$/.exec(line);

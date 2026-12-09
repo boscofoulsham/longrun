@@ -46,7 +46,7 @@ const MIN_REDACTED_VALUE = 8;
  * The environment of a check: the allowlist above and LC_* from `base`, the variables `extra` names
  * (the contract's check_env, passed as they are), and CI=1. Nothing else.
  */
-export function checkEnv(base: NodeJS.ProcessEnv = process.env, extra: readonly string[] = []): NodeJS.ProcessEnv {
+function checkEnv(base: NodeJS.ProcessEnv = process.env, extra: readonly string[] = []): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(base)) {
     if (value === undefined) continue;
@@ -61,7 +61,7 @@ export function checkEnv(base: NodeJS.ProcessEnv = process.env, extra: readonly 
  * (scrubSecrets), and so is the value of every variable the contract passed in with check_env, since
  * check output goes into summary.json, the evaluator's prompt and the workers' feedback.
  */
-export function scrubCheckOutput(text: string, env: NodeJS.ProcessEnv, extra: readonly string[]): string {
+function scrubCheckOutput(text: string, env: NodeJS.ProcessEnv, extra: readonly string[]): string {
   let out = text;
   for (const name of extra) {
     const value = env[name];
@@ -190,10 +190,4 @@ function startShell(command: string, cwd: string, env: NodeJS.ProcessEnv, signal
   } catch (err) {
     return new Error(`check could not start: ${(err as Error).message}`);
   }
-}
-
-export async function runChecks(checks: Check[], cwd: string, opts: RunCheckOptions = {}): Promise<CheckRun[]> {
-  const runs: CheckRun[] = [];
-  for (const check of checks) runs.push(await runCheck(check, cwd, opts));
-  return runs;
 }
