@@ -193,10 +193,14 @@ describe("checkOwnership on hand-made changes", () => {
     expect(checkOwnership(worker("w", ["**"]), [c(".gitignore"), c(".traces")], at)).toEqual([{ workerId: "w", round: 2, session: 1, paths: [".traces"], reason: "reserved" }]);
   });
 
-  it("treats CLAUDE.md, CLAUDE.local.md and .claude at any depth, in any case or normalisation, as reserved", () => {
-    const greedy = worker("w", ["src/**", "**/CLAUDE.md"]);
+  it("treats CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json and .claude at any depth, in any case or normalisation, as reserved", () => {
+    const greedy = worker("w", ["src/**", "**/CLAUDE.md", "AGENTS.md", ".mcp.json"]);
     const paths = [
       "src/CLAUDE.md",
+      "AGENTS.md",
+      "src/deep/Agents.MD",
+      ".mcp.json",
+      "src/.MCP.json",
       "src/deep/er/claude.md",
       "src/Claude.Local.MD",
       "src/.claude/settings.json",
@@ -211,6 +215,7 @@ describe("checkOwnership on hand-made changes", () => {
     // Editing or deleting one the base repo already has is refused too; similar names are not.
     expect(checkOwnership(greedy, [c("src/CLAUDE.md", "M"), c("src/CLAUDE.md", "D")], at).map((x) => x.reason)).toEqual(["reserved"]);
     expect(checkOwnership(greedy, [c("src/CLAUDE.mdx"), c("src/claude/x.ts"), c("src/my.claude"), c("src/CLAUDE.md.bak")], at)).toEqual([]);
+    expect(checkOwnership(greedy, [c("src/AGENTS.md.txt"), c("src/agents/x.md"), c("src/mcp.json"), c("src/.mcp.json5")], at)).toEqual([]);
   });
 
   it("allows deleting an owned symlink or gitlink but not changing one", () => {
@@ -346,6 +351,9 @@ describe("validateOwnershipLayout", () => {
     ["**/.longrun-handoff.json", "could match reserved path"],
     ["CLAUDE.md", "no worker may own at any depth"],
     ["docs/claude.local.md", "no worker may own at any depth"],
+    ["AGENTS.md", "no worker may own at any depth"],
+    ["src/agents.md", "no worker may own at any depth"],
+    [".mcp.json", "no worker may own at any depth"],
     ["**/CLAUDE.md", "no worker may own at any depth"],
     ["src/.Claude/**", "no worker may own at any depth"],
     ["src/.git/**", "no worker may own at any depth"],

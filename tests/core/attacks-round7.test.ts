@@ -54,6 +54,9 @@ describe("round 7, M2: Claude Code instruction and settings files are reserved",
     ["app/deep/claude.local.md"],
     ["app/.claude/settings.json"],
     ["app/Claude.md"],
+    // Round 8, L1: Claude Code loads AGENTS.md too, and .mcp.json names MCP servers.
+    ["app/AGENTS.md"],
+    ["app/.mcp.json"],
   ])("rejects a worker session that writes %s inside its owned paths, and the evaluator never sees it", async (planted) => {
     let seenByEvaluator: boolean | null = null;
     const backend = new FakeBackend({

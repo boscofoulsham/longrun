@@ -190,7 +190,7 @@ Rules the harness enforces, so the contract must respect them:
 - Ids are lowercase letters, digits and hyphens, start with a letter, at most 32 characters. Ids are unique within their list.
 - Ownership is exclusive. No two workers may own patterns that could match the same path, and no pattern may be a directory prefix of another worker's pattern. A worker's commit that touches any path it does not own is rejected and thrown away. Patterns are relative to the repository root, use forward slashes, and support * (any characters except /), ** (any number of directories) and ? (one character). No absolute paths and no "..".
 - No worker may own .git, .longrun, .traces, ${HANDOFF_FILE} or ${PROGRESS_FILE}. The check is case-insensitive and exact, so a top-level pattern such as *.md or *.json is refused because it could match ${PROGRESS_FILE} or ${HANDOFF_FILE}.
-- No worker may create, edit or delete CLAUDE.md, CLAUDE.local.md or anything in a .claude directory, at any depth, so never name them in a pattern. If the goal asks for one of these files, leave it out of the deliverables: the user writes it.
+- No worker may create, edit or delete CLAUDE.md, CLAUDE.local.md, AGENTS.md, .mcp.json or anything in a .claude directory, at any depth, so never name them in a pattern. If the goal asks for one of these files, leave it out of the deliverables: the user writes it.
 - Prefer explicit file paths (src/csv.ts) and directory globs (src/parser/**, tests/parser/**). Never use ** on its own or a top-level * pattern: they overlap everything. For a top-level file, name it exactly (README.md, package.json).
 - Shared files are the usual source of trouble: if two workers would both need to edit the same file (an index, a router, package.json), give that file to one worker and tell the other in its brief what it can rely on, or add a dependency so one goes first.
 - depends_on must not form a cycle. Only add a dependency when a worker really needs another's merged code.
@@ -258,7 +258,7 @@ You are working in your own git worktree. Other workers are changing other files
 Files you own. You may create, edit and delete only paths that match these patterns (relative to the worktree root; * matches within one directory, ** across directories):
 ${bullets(input.worker.owns.map(code))}
 
-When you stop, the harness commits everything in the worktree and checks the commit. If it touches any path you do not own, adds a symlink or a submodule, or touches .git, .longrun, .traces, a CLAUDE.md or CLAUDE.local.md file or a .claude directory (at any depth), the whole commit is rejected and thrown away, including your good changes. So never edit files outside your patterns, even to fix something small; say what is needed in your handoff instead.
+When you stop, the harness commits everything in the worktree and checks the commit. If it touches any path you do not own, adds a symlink or a submodule, or touches .git, .longrun, .traces, a CLAUDE.md, CLAUDE.local.md, AGENTS.md or .mcp.json file or a .claude directory (at any depth), the whole commit is rejected and thrown away, including your good changes. So never edit files outside your patterns, even to fix something small; say what is needed in your handoff instead.
 
 Commands you may run (the acceptance checks for your deliverables):
 ${commands}

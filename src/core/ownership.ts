@@ -10,11 +10,12 @@ const SYMLINK_MODE = "120000";
 
 /**
  * Names refused as a path segment at any depth, compared after foldSegment. ".git" would let a worker
- * plant git metadata. Claude Code reads ".claude" (settings, hooks, rules) and CLAUDE.md / CLAUDE.local.md
- * (instructions it injects unfenced): sessions load only user settings, but a worker must still not be
- * able to leave such files for later sessions, the evaluator or the user's own Claude Code to pick up.
+ * plant git metadata. Claude Code reads ".claude" (settings, hooks, rules), CLAUDE.md, CLAUDE.local.md
+ * and AGENTS.md (instructions it injects unfenced) and ".mcp.json" (MCP servers, which run code): sessions
+ * load only user settings and no MCP config, but a worker must still not be able to leave such files for
+ * later sessions, the evaluator or the user's own Claude Code to pick up.
  */
-const RESERVED_SEGMENTS: readonly string[] = [".git", ".claude", "claude.md", "claude.local.md"];
+const RESERVED_SEGMENTS: readonly string[] = [".git", ".claude", "claude.md", "claude.local.md", "agents.md", ".mcp.json"];
 const GITLINK_MODE = "160000";
 
 /**
