@@ -1,0 +1,80 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. The work is correct and the check passes, but the scripted
+  evaluator answers in prose with no JSON, both on its first try and on the one retry. Proves nothing ships
+  without an independent verdict: after the retry the run stops with status failed and stop reason error."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  tests/greet.test.mjs: |
+    import test from "node:test";
+    import assert from "node:assert/strict";
+    import { greet } from "../src/greet.mjs";
+
+    test("greets by name", () => {
+      assert.equal(greet("Ada"), "Hello, Ada!");
+    });
+contract:
+  version: 1
+  goal: Add greet(name).
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: greet
+      description: src/greet.mjs exports greet(name).
+      owner: writer
+  checks:
+    - id: tests
+      description: The unit tests in tests/greet.test.mjs pass.
+      run: node --test tests/greet.test.mjs
+      deliverables:
+        - greet
+      timeout_ms: 30000
+  workers:
+    - id: writer
+      role: The greet() implementation
+      owns:
+        - src/**
+      brief: Create src/greet.mjs exporting greet(name). tests/greet.test.mjs already exists.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:writer:r1:s1:
+    ok: true
+    finalText: Added greet().
+    writes:
+      src/greet.mjs: |
+        export const greet = (name) => `Hello, ${name}!`;
+      .longrun-handoff.json: '{"status":"done","summary":"Added greet().","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: I looked at the diff and ran the tests. Everything seems fine to me, so I think this is good to go.
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 2
+    durationMs: 9000
+  evaluator:r1:s2:
+    ok: true
+    finalText: As I said, it all looks good. I have no JSON to give you, but I am happy with it.
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 2
+    durationMs: 9000

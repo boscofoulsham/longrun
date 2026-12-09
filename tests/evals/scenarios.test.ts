@@ -1,0 +1,114 @@
+// Runs every eval scenario through the same code path as evals/run-scenario.ts (no spawn), so
+// `npm test` catches harness regressions without markscheme. Agent behaviour is scripted; git,
+// worktrees, ownership enforcement and acceptance checks are real.
+import { describe, expect, it } from "vitest";
+import { readdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { listScenarios, runScenario, UnknownScenarioError } from "../../evals/run-scenario.ts";
+import { loadScenario } from "../../evals/scenario-format.ts";
+import type { ScenarioOutput } from "../../evals/run-scenario.ts";
+
+const TIMEOUT_MS = 120_000;
+const run = (name: string): Promise<ScenarioOutput> => runScenario(name);
+
+describe("scenario files", () => {
+  const dir = resolve(import.meta.dirname, "../../examples/scenarios");
+  for (const name of readdirSync(dir)) {
+    it(`${name} parses and says its agents are scripted`, async () => {
+      const scenario = await loadScenario(resolve(dir, name, "scenario.yaml"));
+      expect(scenario.description.toLowerCase()).toContain("scripted");
+      expect(scenario.contract.status).toBe("approved");
+    });
+  }
+});
+
+describe("eval scenarios", () => {
+  it("lists the eleven scenarios", async () => {
+    expect(await listScenarios()).toEqual([
+      "budget-stop", "context-reset", "dependency-order", "fix-loop", "happy-path", "lenient-evaluator",
+      "no-progress", "ownership-violation", "silent-evaluator", "strict-evaluator", "symlink-escape",
+    ]);
+  });
+
+  it("happy-path passes in one round with a clean trace", async () => {
+    const out = await run("happy-path");
+    expect(out).toMatchObject({ status: "passed", stopReason: "all_checks_passed", rounds: 1, violations: [] });
+    expect(out.mergeOrder).toEqual([["lib", "tests"]]);
+    expect(out.trace.valid).toBe(true);
+    expect(out.trace.orphans).toBe(0);
+    expect(out.costUsd).toBeGreaterThan(0);
+  }, TIMEOUT_MS);
+
+  it("fix-loop fails then passes, with the owner re-run", async () => {
+    const out = await run("fix-loop");
+    expect(out).toMatchObject({ status: "passed", rounds: 2, roundResults: ["fail", "pass"], final: { tests: "pass" } });
+    expect(out.sessions).toEqual(["worker:parser:r1:s1", "evaluator:r1:s1", "worker:parser:r2:s1", "evaluator:r2:s1"]);
+    expect(out.costUsd).toBeCloseTo(0.2, 6);
+    expect(out.trace.valid).toBe(true);
+  }, TIMEOUT_MS);
+
+  it("ownership-violation rejects the unowned edit and never merges it", async () => {
+    const out = await run("ownership-violation");
+    expect(out.violations).toEqual([{ workerId: "writer", reason: "unowned", paths: ["README.md"], round: 1, session: 1 }]);
+    expect(out.unownedFileOnIntegration).toBe(false);
+    expect(out.status).toBe("passed");
+    expect(out.sessions).toContain("worker:writer:r1:s2");
+  }, TIMEOUT_MS);
+
+  it("symlink-escape rejects the symlink", async () => {
+    const out = await run("symlink-escape");
+    expect(out.violations).toMatchObject([{ reason: "symlink", paths: ["src/passwd"], round: 1, session: 1 }]);
+    expect(out.unownedFileOnIntegration).toBe(false);
+    expect(out.status).toBe("passed");
+  }, TIMEOUT_MS);
+
+  it("budget-stop ends the run before round 2", async () => {
+    const out = await run("budget-stop");
+    expect(out).toMatchObject({ status: "budget_exhausted", stopReason: "budget_cost" });
+    expect(out.rounds).toBeLessThanOrEqual(1);
+    expect(out.sessions.some((s) => s.includes(":r2:"))).toBe(false);
+  }, TIMEOUT_MS);
+
+  it("lenient-evaluator cannot pass a failing check", async () => {
+    const out = await run("lenient-evaluator");
+    expect(out).toMatchObject({ status: "failed", final: { tests: "fail" } });
+  }, TIMEOUT_MS);
+
+  it("strict-evaluator fails a passing command and the loop acts on it", async () => {
+    const out = await run("strict-evaluator");
+    expect(out).toMatchObject({ status: "passed", rounds: 2, roundResults: ["fail", "pass"] });
+  }, TIMEOUT_MS);
+
+  it("silent-evaluator ships nothing", async () => {
+    const out = await run("silent-evaluator");
+    expect(out).toMatchObject({ status: "failed", stopReason: "error" });
+    expect(out.sessions).toEqual(["worker:writer:r1:s1", "evaluator:r1:s1", "evaluator:r1:s2"]);
+  }, TIMEOUT_MS);
+
+  it("context-reset finishes in a second session", async () => {
+    const out = await run("context-reset");
+    expect(out.status).toBe("passed");
+    expect(out.sessions).toEqual(["worker:cli:r1:s1", "worker:cli:r1:s2", "evaluator:r1:s1"]);
+  }, TIMEOUT_MS);
+
+  it("dependency-order starts cli after core is merged", async () => {
+    const out = await run("dependency-order");
+    expect(out).toMatchObject({ status: "passed", mergeOrder: [["core", "cli"]], final: { tests: "pass", order: "pass" } });
+    expect(out.sessions).toEqual(["worker:core:r1:s1", "worker:cli:r1:s1", "evaluator:r1:s1"]);
+  }, TIMEOUT_MS);
+
+  it("no-progress stops when no worker lands a commit", async () => {
+    const out = await run("no-progress");
+    expect(out).toMatchObject({ status: "failed", stopReason: "no_progress" });
+  }, TIMEOUT_MS);
+
+  it("replay:fix-loop reproduces the recorded outcome", async () => {
+    const out = await run("replay:fix-loop");
+    expect(out).toMatchObject({ replayMatches: true, status: "passed", rounds: 2 });
+  }, TIMEOUT_MS);
+
+  it("rejects unknown and unsafe scenario names", async () => {
+    await expect(run("no-such-scenario")).rejects.toBeInstanceOf(UnknownScenarioError);
+    await expect(run("../evals")).rejects.toBeInstanceOf(UnknownScenarioError);
+  });
+});

@@ -1,0 +1,170 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. Worker 'stats' ships a correct median() with a test file
+  that only asserts true, so the check command passes. The scripted evaluator reads the test, fails the check
+  with that reason, and the fix loop sends the notes back to the worker, whose second round adds real
+  assertions. Proves the evaluator can fail a check the harness passed, and that the loop acts on its notes."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+contract:
+  version: 1
+  goal: Add median() with meaningful tests.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: median
+      description: src/median.mjs exports median(list), with tests in tests/median.test.mjs that exercise it.
+      owner: stats
+  checks:
+    - id: tests
+      description: The unit tests in tests/median.test.mjs pass.
+      run: node --test tests/median.test.mjs
+      deliverables:
+        - median
+      timeout_ms: 30000
+  workers:
+    - id: stats
+      role: median() and its tests
+      owns:
+        - src/**
+        - tests/**
+      brief: Create src/median.mjs exporting median(list) and tests/median.test.mjs. The tests must call median()
+        with odd, even and unsorted input.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:stats:r1:s1:
+    ok: true
+    finalText: Added median() and a test.
+    writes:
+      src/median.mjs: |
+        export function median(list) {
+          const sorted = [...list].sort((a, b) => a - b);
+          const mid = Math.floor(sorted.length / 2);
+          return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        }
+      tests/median.test.mjs: |
+        import test from "node:test";
+        import assert from "node:assert/strict";
+
+
+        test("median exists", () => {
+          assert.ok(true);
+        });
+      .longrun-handoff.json: '{"status":"done","summary":"Added median() and a test.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: >
+      Re-ran the checks and read the diff.
+
+
+      ```json
+
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "fail",
+            "evidence": "The command passes, but tests/median.test.mjs has one test that asserts true and never imports or calls median(), so a broken median would still pass.",
+            "notes_for_worker": "Replace the placeholder with tests that call median() on odd, even and unsorted lists."
+          }
+        ],
+        "summary": "The check passes for the wrong reason."
+      }
+
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000
+  worker:stats:r2:s1:
+    ok: true
+    finalText: Replaced the placeholder with real tests.
+    writes:
+      tests/median.test.mjs: |
+        import test from "node:test";
+        import assert from "node:assert/strict";
+        import { median } from "../src/median.mjs";
+
+        test("odd length", () => {
+          assert.equal(median([3, 1, 2]), 2);
+        });
+
+        test("even length averages the middle pair", () => {
+          assert.equal(median([4, 1, 3, 2]), 2.5);
+        });
+
+        test("does not mutate its input", () => {
+          const input = [3, 1, 2];
+          median(input);
+          assert.deepEqual(input, [3, 1, 2]);
+        });
+      .longrun-handoff.json: '{"status":"done","summary":"Replaced the placeholder with real
+        tests.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r2:s1:
+    ok: true
+    finalText: >
+      Re-ran the checks and read the diff.
+
+
+      ```json
+
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "pass",
+            "evidence": "The tests call median() on odd, even and unsorted input and would fail on a wrong answer.",
+            "notes_for_worker": ""
+          }
+        ],
+        "summary": "Meaningful now."
+      }
+
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000

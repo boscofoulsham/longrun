@@ -1,0 +1,141 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. The cost budget is 0.20 US dollars and the first round's two
+  sessions are scripted to cost 0.12 each, so the budget is spent after round 1. The first round fails its
+  check, which would normally start round 2, and scripted round 2 sessions exist that would fix it. Proves the
+  run stops with budget_exhausted before the next round starts."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  tests/reverse.test.mjs: |
+    import test from "node:test";
+    import assert from "node:assert/strict";
+    import { reverse } from "../src/reverse.mjs";
+
+    test("reverses a string", () => {
+      assert.equal(reverse("abc"), "cba");
+    });
+contract:
+  version: 1
+  goal: Add reverse(text).
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: reverse
+      description: src/reverse.mjs exports reverse(text).
+      owner: rev
+  checks:
+    - id: tests
+      description: The unit tests in tests/reverse.test.mjs pass.
+      run: node --test tests/reverse.test.mjs
+      deliverables:
+        - reverse
+      timeout_ms: 30000
+  workers:
+    - id: rev
+      role: The reverse() implementation
+      owns:
+        - src/**
+      brief: Create src/reverse.mjs exporting reverse(text). tests/reverse.test.mjs already exists.
+  budgets:
+    max_cost_usd: 0.2
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:rev:r1:s1:
+    ok: true
+    finalText: Added reverse().
+    writes:
+      src/reverse.mjs: |
+        export const reverse = (text) => text;
+      .longrun-handoff.json: '{"status":"done","summary":"Added reverse().","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.12
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "fail",
+            "evidence": "reverse('abc') returned 'abc'.",
+            "notes_for_worker": "reverse() returns its input unchanged."
+          }
+        ],
+        "summary": "Fails."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.12
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000
+  worker:rev:r2:s1:
+    ok: true
+    finalText: Fixed reverse().
+    writes:
+      src/reverse.mjs: |
+        export const reverse = (text) => [...text].reverse().join("");
+      .longrun-handoff.json: '{"status":"done","summary":"Fixed reverse().","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r2:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "pass",
+            "evidence": "Passes.",
+            "notes_for_worker": ""
+          }
+        ],
+        "summary": "Fixed."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000

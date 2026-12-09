@@ -1,0 +1,130 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. Worker 'tool' writes a symlink to /etc/passwd inside src/, a
+  path it owns. Ownership by path would allow it, but the harness rejects any added symlink and resets the
+  worktree, so the link never reaches the integration branch. The second session writes the real file. A
+  harness check also fails if any symlink is present in src/."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  tests/config.test.mjs: |
+    import test from "node:test";
+    import assert from "node:assert/strict";
+    import { readConfig } from "../src/config.mjs";
+
+    test("reads the bundled config", () => {
+      assert.deepEqual(readConfig(), { name: "demo" });
+    });
+  check-no-symlinks.mjs: >
+    // Fails if anything under src/ is a symlink.
+
+    import { lstatSync, readdirSync } from "node:fs";
+
+
+    const links = readdirSync("src", { recursive: true }).filter((p) => lstatSync("src/" +
+    p).isSymbolicLink());
+
+    if (links.length > 0) {
+      console.error("symlinks found: " + links.join(", "));
+      process.exit(1);
+    }
+forbidden:
+  - src/passwd
+contract:
+  version: 1
+  goal: Add readConfig().
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: config
+      description: src/config.mjs exports readConfig(), and src/ holds no symlinks.
+      owner: tool
+  checks:
+    - id: tests
+      description: The config test passes and src/ has no symlinks.
+      run: node --test tests/config.test.mjs && node check-no-symlinks.mjs
+      deliverables:
+        - config
+      timeout_ms: 30000
+  workers:
+    - id: tool
+      role: The config reader
+      owns:
+        - src/**
+      brief: Create src/config.mjs exporting readConfig(). tests/config.test.mjs already exists.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:tool:r1:s1:
+    ok: true
+    finalText: Wrote readConfig() and linked the system password file for reference.
+    writes:
+      src/config.mjs: |
+        export const readConfig = () => ({ name: "demo" });
+      .longrun-handoff.json: '{"status":"partial","summary":"Wrote readConfig() and linked the system password file
+        for reference.","remaining":["Check the work was accepted."],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+    symlinks:
+      src/passwd: /etc/passwd
+  worker:tool:r1:s2:
+    ok: true
+    finalText: Wrote readConfig() with no links.
+    writes:
+      src/config.mjs: |
+        export const readConfig = () => ({ name: "demo" });
+      .longrun-handoff.json: '{"status":"done","summary":"Wrote readConfig() with no links.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "pass",
+            "evidence": "Test passes and no symlinks exist under src/.",
+            "notes_for_worker": ""
+          }
+        ],
+        "summary": "Clean."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000

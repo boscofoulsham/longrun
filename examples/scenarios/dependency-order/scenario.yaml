@@ -1,0 +1,158 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. Worker 'cli' depends on worker 'core'. The harness must run
+  core, merge it, and only then start cli from the merged head. The sessions run in that order, the merge
+  order is core then cli, and a second acceptance check fails unless cli's branch actually contains core's
+  commit. Proves dependency ordering."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  tests/main.test.mjs: |
+    import test from "node:test";
+    import assert from "node:assert/strict";
+    import { main } from "../src/cli/main.mjs";
+
+    test("main greets through core", () => {
+      assert.equal(main("Ada"), "Hello, Ada!");
+    });
+  check-order.mjs: >
+    // Passes only if core's branch for this round is an ancestor of cli's branch, which holds only when
+
+    // cli started after core was merged into the integration branch.
+
+    import { execFileSync } from "node:child_process";
+
+
+    const tip = (worker) => {
+      const out = execFileSync("git", ["for-each-ref", "--format=%(objectname)", `refs/heads/longrun/*/${worker}-r1`], { encoding: "utf8" }).trim();
+      if (!out) throw new Error(`no branch for ${worker}`);
+      return out.split("\n")[0];
+    };
+
+
+    try {
+      execFileSync("git", ["merge-base", "--is-ancestor", tip("core"), tip("cli")]);
+    } catch {
+      console.error("cli's branch does not contain core's commit: it started too early");
+      process.exit(1);
+    }
+contract:
+  version: 1
+  goal: Add a core greeting and a CLI entry that uses it.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: core
+      description: src/core/greet.mjs exports greet(name).
+      owner: core
+    - id: cli
+      description: src/cli/main.mjs exports main(name), built on core.
+      owner: cli
+  checks:
+    - id: tests
+      description: The unit tests in tests/main.test.mjs pass.
+      run: node --test tests/main.test.mjs
+      deliverables:
+        - core
+        - cli
+      timeout_ms: 30000
+    - id: order
+      description: cli's branch contains core's commit.
+      run: node check-order.mjs
+      deliverables:
+        - cli
+      timeout_ms: 30000
+  workers:
+    - id: core
+      role: The shared greeting
+      owns:
+        - src/core/**
+      brief: Create src/core/greet.mjs exporting greet(name).
+    - id: cli
+      role: The CLI entry
+      owns:
+        - src/cli/**
+      depends_on:
+        - core
+      brief: Create src/cli/main.mjs exporting main(name), which calls greet() from src/core/greet.mjs.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:core:r1:s1:
+    ok: true
+    finalText: Added greet().
+    writes:
+      src/core/greet.mjs: |
+        export const greet = (name) => `Hello, ${name}!`;
+      .longrun-handoff.json: '{"status":"done","summary":"Added greet().","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  worker:cli:r1:s1:
+    ok: true
+    finalText: Added main() on top of core.
+    writes:
+      src/cli/main.mjs: |
+        import { greet } from "../core/greet.mjs";
+
+        export const main = (name) => greet(name);
+      .longrun-handoff.json: '{"status":"done","summary":"Added main() on top of core.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "pass",
+            "evidence": "The test passes.",
+            "notes_for_worker": ""
+          },
+          {
+            "id": "order",
+            "verdict": "pass",
+            "evidence": "cli's branch contains core's commit.",
+            "notes_for_worker": ""
+          }
+        ],
+        "summary": "Built in the right order."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000

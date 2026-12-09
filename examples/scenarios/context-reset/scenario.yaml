@@ -1,0 +1,143 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. Worker 'cli' writes the argument parser in session 1 and
+  reports a partial handoff saying what is left. The harness commits that work and starts a fresh session 2
+  from the handoff, which writes the rest. Proves a context reset: a partial handoff leads to a new session
+  that finishes, within the same round."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  tests/cli.test.mjs: |
+    import test from "node:test";
+    import assert from "node:assert/strict";
+    import { parseArgs } from "../src/args.mjs";
+    import { run } from "../src/cli.mjs";
+
+    test("parseArgs reads flags and values", () => {
+      assert.deepEqual(parseArgs(["--name", "Ada", "--shout"]), { name: "Ada", shout: true });
+    });
+
+    test("run greets", () => {
+      assert.equal(run(["--name", "Ada"]), "Hello, Ada");
+    });
+
+    test("run can shout", () => {
+      assert.equal(run(["--name", "Ada", "--shout"]), "HELLO, ADA");
+    });
+contract:
+  version: 1
+  goal: Add a small greeting CLI.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: cli
+      description: src/args.mjs exports parseArgs(argv) and src/cli.mjs exports run(argv).
+      owner: cli
+  checks:
+    - id: tests
+      description: The unit tests in tests/cli.test.mjs pass.
+      run: node --test tests/cli.test.mjs
+      deliverables:
+        - cli
+      timeout_ms: 30000
+  workers:
+    - id: cli
+      role: Argument parsing and the run() entry point
+      owns:
+        - src/**
+      brief: Create src/args.mjs (parseArgs) and src/cli.mjs (run). tests/cli.test.mjs already exists.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:cli:r1:s1:
+    ok: true
+    finalText: Wrote src/args.mjs.
+    writes:
+      src/args.mjs: |
+        export function parseArgs(argv) {
+          const out = {};
+          for (let i = 0; i < argv.length; i++) {
+            const arg = argv[i];
+            if (!arg.startsWith("--")) continue;
+            const next = argv[i + 1];
+            if (next === undefined || next.startsWith("--")) out[arg.slice(2)] = true;
+            else {
+              out[arg.slice(2)] = next;
+              i++;
+            }
+          }
+          return out;
+        }
+      .longrun-handoff.json: '{"status":"partial","summary":"Wrote src/args.mjs.","remaining":["src/cli.mjs with
+        run(argv)"],"notes_for_next":"parseArgs is done and returns { name, shout }. run(argv) should greet,
+        uppercasing when shout is set."}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  worker:cli:r1:s2:
+    ok: true
+    finalText: Wrote src/cli.mjs on top of args.mjs.
+    writes:
+      src/cli.mjs: |
+        import { parseArgs } from "./args.mjs";
+
+        export function run(argv) {
+          const { name = "world", shout } = parseArgs(argv);
+          const line = `Hello, ${name}`;
+          return shout ? line.toUpperCase() : line;
+        }
+      .longrun-handoff.json: '{"status":"done","summary":"Wrote src/cli.mjs on top of
+        args.mjs.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "pass",
+            "evidence": "All three tests pass and both files exist.",
+            "notes_for_worker": ""
+          }
+        ],
+        "summary": "Complete."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000

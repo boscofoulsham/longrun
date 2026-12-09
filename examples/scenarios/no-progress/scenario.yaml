@@ -1,0 +1,140 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. Worker 'fmt' ships pad() with a bug, so the check fails in
+  round 1. In round 2 the scripted worker reports itself blocked and writes nothing. Proves a round where no
+  worker lands a commit stops the run with no_progress instead of burning the remaining rounds."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  tests/pad.test.mjs: |
+    import test from "node:test";
+    import assert from "node:assert/strict";
+    import { pad } from "../src/pad.mjs";
+
+    test("pads on the left", () => {
+      assert.equal(pad("7", 3), "007");
+    });
+contract:
+  version: 1
+  goal: Add pad(text, width).
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: pad
+      description: src/pad.mjs exports pad(text, width).
+      owner: fmt
+  checks:
+    - id: tests
+      description: The unit tests in tests/pad.test.mjs pass.
+      run: node --test tests/pad.test.mjs
+      deliverables:
+        - pad
+      timeout_ms: 30000
+  workers:
+    - id: fmt
+      role: The pad() implementation
+      owns:
+        - src/**
+      brief: Create src/pad.mjs exporting pad(text, width), which left-pads with zeros. tests/pad.test.mjs already
+        exists.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:fmt:r1:s1:
+    ok: true
+    finalText: Added pad().
+    writes:
+      src/pad.mjs: |
+        export const pad = (text, width) => text.padEnd(width, "0");
+      .longrun-handoff.json: '{"status":"done","summary":"Added pad().","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "fail",
+            "evidence": "pad('7', 3) returned '700'.",
+            "notes_for_worker": "Pad on the left, not the right."
+          }
+        ],
+        "summary": "Fails."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000
+  worker:fmt:r2:s1:
+    ok: true
+    finalText: I could not work out what to change.
+    writes:
+      .longrun-handoff.json: '{"status":"blocked","summary":"I could not work out what to
+        change.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r2:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "fail",
+            "evidence": "Unchanged: still fails.",
+            "notes_for_worker": "Pad on the left."
+          }
+        ],
+        "summary": "No change."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000

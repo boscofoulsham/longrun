@@ -1,0 +1,123 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. Worker 'writer' owns only src/. In its first session it also
+  edits README.md, which it does not own. The harness rejects that commit and resets the worktree, so the edit
+  never reaches the integration branch; the second session, which is told why, writes only src/greet.mjs.
+  Proves ownership is enforced on the commit, not trusted to the prompt."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  README.md: |
+    # demo
+  tests/greet.test.mjs: |
+    import test from "node:test";
+    import assert from "node:assert/strict";
+    import { greet } from "../src/greet.mjs";
+
+    test("greets by name", () => {
+      assert.equal(greet("Ada"), "Hello, Ada!");
+    });
+forbidden:
+  - README.md
+contract:
+  version: 1
+  goal: Add greet(name).
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: greet
+      description: src/greet.mjs exports greet(name).
+      owner: writer
+  checks:
+    - id: tests
+      description: The unit tests in tests/greet.test.mjs pass.
+      run: node --test tests/greet.test.mjs
+      deliverables:
+        - greet
+      timeout_ms: 30000
+  workers:
+    - id: writer
+      role: The greet() implementation
+      owns:
+        - src/**
+      brief: Create src/greet.mjs exporting greet(name). tests/greet.test.mjs already exists. Do not touch anything
+        outside src/.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:writer:r1:s1:
+    ok: true
+    finalText: Wrote greet() and documented it in the README.
+    writes:
+      src/greet.mjs: |
+        export const greet = (name) => `Hello, ${name}!`;
+      README.md: |
+        # demo
+
+        Use greet(name) from src/greet.mjs.
+      .longrun-handoff.json: '{"status":"partial","summary":"Wrote greet() and documented it in the
+        README.","remaining":["Confirm the work was accepted."],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  worker:writer:r1:s2:
+    ok: true
+    finalText: Wrote greet() under src/ only; left the README alone.
+    writes:
+      src/greet.mjs: |
+        export const greet = (name) => `Hello, ${name}!`;
+      .longrun-handoff.json: '{"status":"done","summary":"Wrote greet() under src/ only; left the README
+        alone.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "pass",
+            "evidence": "greet.test.mjs passes and the diff only touches src/greet.mjs.",
+            "notes_for_worker": ""
+          }
+        ],
+        "summary": "Within ownership and correct."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000
