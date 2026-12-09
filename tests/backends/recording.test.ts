@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -164,6 +164,8 @@ describe("recorder and replay", () => {
     const d = readFileSync(file);
     Buffer.from(cleanTree, "hex").copy(d, d.indexOf(Buffer.from(realTree, "hex")));
     createHash("sha1").update(d.subarray(0, d.length - 20)).digest().copy(d, d.length - 20);
+    // git writes the graph read-only (0444); replace the file rather than writing into it.
+    rmSync(file, { force: true });
     writeFileSync(file, d);
     const backend = fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "new.txt"), "work\n"));
     const recorder = withRecorder(backend, rec, meta);

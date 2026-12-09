@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { hardenedGitEnv, runGit, runGitChecked } from "../../src/backends/git.ts";
@@ -112,6 +112,8 @@ describe("hardened git", () => {
     expect(at).toBeGreaterThan(0);
     Buffer.from(cleanTree, "hex").copy(d, at);
     createHash("sha1").update(d.subarray(0, d.length - 20)).digest().copy(d, d.length - 20);
+    // git writes the graph read-only (0444); replace the file rather than writing into it.
+    rmSync(file, { force: true });
     writeFileSync(file, d);
     // Commits are named by id, as the harness does. The control: plain git trusts the forged graph.
     const [from, to] = [git(repo, "rev-parse", "HEAD~1").trim(), git(repo, "rev-parse", "HEAD").trim()];
