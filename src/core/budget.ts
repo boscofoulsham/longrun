@@ -6,7 +6,7 @@ import type { RoleCost, StopReason } from "./types.ts";
 
 export type BudgetStop = Extract<StopReason, "budget_cost" | "budget_tokens" | "budget_wall_clock">;
 
-const emptyCost = (): RoleCost => ({ costUsd: 0, inputTokens: 0, outputTokens: 0, sessions: 0, durationMs: 0 });
+export const emptyCost = (): RoleCost => ({ costUsd: 0, inputTokens: 0, outputTokens: 0, cacheTokens: 0, sessions: 0, durationMs: 0 });
 
 export class BudgetTracker {
   readonly #budgets: Budgets;
@@ -20,13 +20,25 @@ export class BudgetTracker {
     this.#startedAtMs = startedAtMs;
   }
 
-  record(role: AgentRole, r: { costUsd: number; inputTokens: number; outputTokens: number; durationMs: number }): void {
+  record(role: AgentRole, r: { costUsd: number; inputTokens: number; outputTokens: number; cacheTokens?: number; durationMs: number }): void {
     const c = this.#roles[role];
     c.costUsd += r.costUsd;
     c.inputTokens += r.inputTokens;
     c.outputTokens += r.outputTokens;
+    c.cacheTokens = (c.cacheTokens ?? 0) + (r.cacheTokens ?? 0);
     c.durationMs += r.durationMs;
     c.sessions += 1;
+  }
+
+  /** Adds work that was done outside this run's sessions, such as the planner's, with its own session count. */
+  addRole(role: AgentRole, r: RoleCost): void {
+    const c = this.#roles[role];
+    c.costUsd += r.costUsd;
+    c.inputTokens += r.inputTokens;
+    c.outputTokens += r.outputTokens;
+    c.cacheTokens = (c.cacheTokens ?? 0) + (r.cacheTokens ?? 0);
+    c.durationMs += r.durationMs;
+    c.sessions += r.sessions;
   }
 
   /**
@@ -36,7 +48,9 @@ export class BudgetTracker {
   exceeded(): BudgetStop | null {
     const t = this.totals();
     if (t.costUsd >= this.#budgets.max_cost_usd) return "budget_cost";
-    if (t.inputTokens + t.outputTokens >= this.#budgets.max_tokens) return "budget_tokens";
+    // Every token the model processed counts, cached input included: with Claude Code most input is
+    // cache reads, and a limit on fresh input alone would almost never trip.
+    if (t.inputTokens + t.outputTokens + (t.cacheTokens ?? 0) >= this.#budgets.max_tokens) return "budget_tokens";
     if (this.#now() - this.#startedAtMs >= this.#budgets.max_wall_minutes * 60_000) return "budget_wall_clock";
     return null;
   }
@@ -51,6 +65,7 @@ export class BudgetTracker {
       t.costUsd += c.costUsd;
       t.inputTokens += c.inputTokens;
       t.outputTokens += c.outputTokens;
+      t.cacheTokens = (t.cacheTokens ?? 0) + (c.cacheTokens ?? 0);
       t.durationMs += c.durationMs;
       t.sessions += c.sessions;
     }

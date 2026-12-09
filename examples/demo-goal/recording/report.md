@@ -1,12 +1,14 @@
-# longrun report: 20261209-121819-721d
+# longrun report: 20261209-125258-ed54
 
 - Goal: Build a command-line tool that turns a CSV of daily product metrics into a weekly summary in Markdown, with tests.
 - Status: merged
 - Stop reason: all_checks_passed
-- Duration: 1s
+- Duration: 2s
 - Total cost: $0.0000 (est.)
 - Backend: scripted
-- Integration branch: longrun/20261209-121819-721d/integration (base 807ce0a)
+- Integration branch: longrun/20261209-125258-ed54/integration (base b685746)
+
+**Scripted agents: no model was called in this run.**
 
 ## Rounds
 
@@ -22,7 +24,9 @@
 | sunday-weeks | pass | pass | pass |
 | missing-file-exit | pass | pass | pass |
 
-Evaluator: All seven checks pass in my own run as well as the harness's. The diff touches only owned files and the three modules keep to the row shape in the briefs.
+_Harness: the harness ran the check itself. Evaluator: a separate agent's verdict. Final: pass only if both passed._
+
+Evaluator: [scripted] All seven checks passed when the harness ran them; this summary is hand-written for the demo.
 
 Merge order: parser, summary, cli
 
@@ -30,21 +34,21 @@ Merge order: parser, summary, cli
 
 | Role | Sessions | Tokens in | Tokens out | Cost | Time |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| planner | 0 | 0 | 0 | $0.0000 (est.) | 0ms |
+| planner | 1 | 0 | 0 | $0.0000 (est.) | 0ms |
 | worker | 3 | 0 | 0 | $0.0000 (est.) | 0ms |
 | evaluator | 1 | 0 | 0 | $0.0000 (est.) | 0ms |
-| total | 4 | 0 | 0 | $0.0000 (est.) | 0ms |
+| total | 5 | 0 | 0 | $0.0000 (est.) | 0ms |
 
 ## Timeline
 
-- +82ms: worker:parser (worker), 21ms
-- +104ms: worker:summary (worker), 29ms
-- +237ms: worker:cli (worker), 14ms
-- +1s: evaluator (evaluator), 11ms
+- +125ms: worker:parser (worker), 50ms
+- +149ms: worker:summary (worker), 57ms
+- +364ms: worker:cli (worker), 29ms
+- +1s: evaluator (evaluator), 22ms
 
 ## Merge
 
-Merged into longrun/20261209-121819-721d/result at c3696b3: final checks passed.
+Merged into longrun/20261209-125258-ed54/result at ee4059b: final checks passed.
 
 | Check | Harness | Evaluator | Final |
 | --- | --- | --- | --- |
@@ -55,3 +59,4 @@ Merged into longrun/20261209-121819-721d/result at c3696b3: final checks passed.
 | sample-markdown | pass | n/a | pass |
 | sunday-weeks | pass | n/a | pass |
 | missing-file-exit | pass | n/a | pass |
+_n/a in the evaluator column: the evaluator does not run at merge; the harness re-runs every check._

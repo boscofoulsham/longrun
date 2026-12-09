@@ -116,6 +116,7 @@ describe("plan", () => {
     const out = await plan({ repoDir: repo, goal: "Add CSV export", backend, tracer, model: "planner-model" });
     expect(out.attempts).toBe(1);
     expect(out.costUsd).toBe(0.25);
+    expect(out).toMatchObject({ inputTokens: 10, outputTokens: 10, durationMs: 5, sessions: 1 });
     expect(out.contract.status).toBe("draft");
     expect(out.contract.workers).toHaveLength(2);
     const [req] = backend.requests;
@@ -124,6 +125,10 @@ describe("plan", () => {
     expect(req?.prompt).toContain("README.md");
     expect(req?.prompt).toContain("(6 more files not listed)");
     expect(req?.prompt).not.toContain("many/f404.txt");
+    // The system prompt and the prompt name the same per-prompt fence tag.
+    const tag = /untrusted-data-([0-9a-f]+)/.exec(req?.prompt ?? "")?.[1];
+    expect(tag).toBeTruthy();
+    expect(req?.systemPrompt).toContain(`untrusted-data-${tag}`);
     // Without a parent, the plan gets its own root span, and every span is ended.
     expect(tracer.spans[0]).toMatchObject({ name: "invoke_agent", parent: null, attributes: { "gen_ai.agent.name": "longrun", "longrun.phase": "plan" } });
     expect(tracer.spans[1]).toMatchObject({ name: "invoke_agent", parent: tracer.spans[0]?.id, attributes: { "gen_ai.agent.name": "planner" } });
@@ -135,6 +140,8 @@ describe("plan", () => {
     const out = await plan({ repoDir: repo, goal: "g", backend, tracer: recordingTracer(), model: "m" });
     expect(out.attempts).toBe(2);
     expect(out.costUsd).toBe(0.5);
+    // Spend is summed over both attempts, not just the last one.
+    expect(out).toMatchObject({ inputTokens: 20, outputTokens: 20, durationMs: 10, sessions: 2 });
     expect(backend.requests.map((r) => r.sessionKey)).toEqual(["planner:s1", "planner:s2"]);
     expect(backend.requests[1]?.prompt).toContain("Your previous contract was rejected");
     expect(backend.requests[1]?.prompt).toMatch(/overlap/);

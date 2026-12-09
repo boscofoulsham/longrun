@@ -4,7 +4,7 @@
 # implementation of goal.md; the harness's own checks and the held-out acceptance tests judge them.
 planner:s1:
   finalText: |
-    I read the goal and the repo (README, package.json, samples/metrics.csv). There is no implementation yet, so the work splits cleanly into three modules with a pure core: a parser, the weekly statistics and rendering, and a thin command line on top that needs both. The parser and the summary share only a row shape, which both briefs state, so they can be built in parallel. The command line depends on both.
+    [scripted] This reply is hand-written for the demo, not model output. It proposes three workers (parser, summary, cli); the cli worker depends on the other two.
 
     ```yaml
     version: 1
@@ -42,8 +42,8 @@ planner:s1:
         deliverables:
           - cli-tool
       - id: full-suite
-        description: npm test passes across the whole repo.
-        run: npm test
+        description: npm test passes across the whole repo, and all three test files exist (an empty suite passes npm test on its own).
+        run: npm test && test -f tests/parse.test.mjs && test -f tests/summary.test.mjs && test -f tests/weekly.test.mjs
         deliverables:
           - csv-parser
           - weekly-summary
@@ -287,11 +287,11 @@ worker:parser:r1:s1:
     .longrun-handoff.json: |
       {
         "status": "done",
-        "summary": "Wrote src/parse.mjs and tests/parse.test.mjs. node --test tests/parse.test.mjs passes (7 tests).",
+        "summary": "[scripted] Wrote src/parse.mjs and tests/parse.test.mjs. node --test tests/parse.test.mjs passes (7 tests).",
         "remaining": [],
         "notes_for_next": ""
       }
-  finalText: Parser and its tests are written and passing. Handoff written.
+  finalText: "[scripted] Writes the parser files and the handoff file; this reply is hand-written for the demo."
   numTurns: 6
   durationMs: 0
   toolCalls:
@@ -470,11 +470,11 @@ worker:summary:r1:s1:
     .longrun-handoff.json: |
       {
         "status": "done",
-        "summary": "Wrote src/summary.mjs and tests/summary.test.mjs. node --test tests/summary.test.mjs passes (10 tests).",
+        "summary": "[scripted] Wrote src/summary.mjs and tests/summary.test.mjs. node --test tests/summary.test.mjs passes (10 tests).",
         "remaining": [],
         "notes_for_next": ""
       }
-  finalText: Summary module and its tests are written and passing. Handoff written.
+  finalText: "[scripted] Writes the summary files and the handoff file; this reply is hand-written for the demo."
   numTurns: 6
   durationMs: 0
   toolCalls:
@@ -618,11 +618,11 @@ worker:cli:r1:s1:
     .longrun-handoff.json: |
       {
         "status": "done",
-        "summary": "Wrote src/weekly.mjs and tests/weekly.test.mjs on top of the merged parser and summary modules. node --test tests/weekly.test.mjs passes (7 tests) and npm test passes (24 tests).",
+        "summary": "[scripted] Wrote src/weekly.mjs and tests/weekly.test.mjs on top of the merged parser and summary modules. node --test tests/weekly.test.mjs passes (7 tests) and npm test passes (24 tests).",
         "remaining": [],
         "notes_for_next": ""
       }
-  finalText: Command line and its tests are written; the full suite passes. Handoff written.
+  finalText: "[scripted] Writes the command line files and the handoff file; this reply is hand-written for the demo."
   numTurns: 7
   durationMs: 0
   toolCalls:
@@ -643,7 +643,7 @@ worker:cli:r1:s1:
       ok: true
 evaluator:r1:s1:
   finalText: |
-    I re-ran each check in a fresh checkout and read the diff for anything the checks would not catch.
+    [scripted] Each check passed when the harness ran it; this reply is hand-written for the demo.
 
     ```json
     {
@@ -651,47 +651,47 @@ evaluator:r1:s1:
         {
           "id": "parser-tests",
           "verdict": "pass",
-          "evidence": "node --test tests/parse.test.mjs: 7 tests, 0 failures. The tests cover the header, impossible dates, bad numbers, wrong field counts and line numbering across blank lines.",
+          "evidence": "[scripted] The harness ran this check and it passed; this verdict is hand-written for the demo.",
           "notes_for_worker": ""
         },
         {
           "id": "summary-tests",
           "verdict": "pass",
-          "evidence": "node --test tests/summary.test.mjs: 10 tests, 0 failures. Month and year boundaries, gaps, zero revenue and Sunday weeks are all tested.",
+          "evidence": "[scripted] The harness ran this check and it passed; this verdict is hand-written for the demo.",
           "notes_for_worker": ""
         },
         {
           "id": "cli-tests",
           "verdict": "pass",
-          "evidence": "node --test tests/weekly.test.mjs: 7 tests, 0 failures, including two that spawn the real command.",
+          "evidence": "[scripted] The harness ran this check and it passed; this verdict is hand-written for the demo.",
           "notes_for_worker": ""
         },
         {
           "id": "full-suite",
           "verdict": "pass",
-          "evidence": "npm test: 24 tests, 0 failures.",
+          "evidence": "[scripted] The harness ran this check and it passed; this verdict is hand-written for the demo.",
           "notes_for_worker": ""
         },
         {
           "id": "sample-markdown",
           "verdict": "pass",
-          "evidence": "The sample file prints five '## Week starting' sections, from 2026-01-05 to 2026-02-02.",
+          "evidence": "[scripted] The harness ran this check and it passed; this verdict is hand-written for the demo.",
           "notes_for_worker": ""
         },
         {
           "id": "sunday-weeks",
           "verdict": "pass",
-          "evidence": "With --week-start sunday the first heading is 'Week starting 2026-01-04'.",
+          "evidence": "[scripted] The harness ran this check and it passed; this verdict is hand-written for the demo.",
           "notes_for_worker": ""
         },
         {
           "id": "missing-file-exit",
           "verdict": "pass",
-          "evidence": "A missing file prints 'error: cannot read samples/does-not-exist.csv: ENOENT' to stderr, nothing to stdout, and exits 2.",
+          "evidence": "[scripted] The harness ran this check and it passed; this verdict is hand-written for the demo.",
           "notes_for_worker": ""
         }
       ],
-      "summary": "All seven checks pass in my own run as well as the harness's. The diff touches only owned files and the three modules keep to the row shape in the briefs."
+      "summary": "[scripted] All seven checks passed when the harness ran them; this summary is hand-written for the demo."
     }
     ```
   numTurns: 9

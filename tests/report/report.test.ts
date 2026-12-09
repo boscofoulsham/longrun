@@ -93,11 +93,11 @@ describe("renderMarkdown", () => {
     expect(md).not.toContain("(est.)");
   });
 
-  it("strips em dashes from agent text and copes with no spans or merge", async () => {
+  it("leaves agent text as written and copes with no spans or merge", async () => {
     const { summary } = await loaded();
     const s: RunSummary = { ...summary, goal: "a \u2014 b", merge: undefined };
     const md = renderMarkdown(s, []);
-    expect(md).toContain("Goal: a - b");
+    expect(md).toContain("Goal: a \u2014 b");
     expect(md).toContain("No trace spans were found");
     expect(md).not.toContain("## Merge");
   });
@@ -140,5 +140,31 @@ describe("renderHtml", () => {
     expect(html).not.toContain("<img");
     expect((html.match(/<\/style>/g) ?? []).length).toBe(1);
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;&lt;/style&gt;");
+  });
+});
+
+describe("provenance and legends", () => {
+  it("says when a run was replayed or scripted, and not for a live backend", async () => {
+    const { summary, spans } = await loaded();
+    const replay = renderMarkdown({ ...summary, backend: "replay" }, spans);
+    expect(replay).toContain("Replayed from a recording: no model was called in this run.");
+    expect(renderHtml({ ...summary, backend: "replay" }, spans)).toContain("Replayed from a recording: no model was called in this run.");
+    const scripted = renderMarkdown({ ...summary, backend: "scripted" }, spans);
+    expect(scripted).toContain("Scripted agents: no model was called in this run.");
+    expect(renderHtml({ ...summary, backend: "scripted" }, spans)).toContain("Scripted agents: no model was called in this run.");
+    const live = renderMarkdown({ ...summary, backend: "cli" }, spans);
+    expect(live).not.toContain("no model was called");
+  });
+
+  it("explains the verdict columns once and the n/a at merge", async () => {
+    const { summary, spans } = await loaded();
+    const md = renderMarkdown(summary, spans);
+    const legend = "Harness: the harness ran the check itself. Evaluator: a separate agent's verdict. Final: pass only if both passed.";
+    expect(md.split(legend)).toHaveLength(2);
+    expect(md.indexOf(legend)).toBeLessThan(md.indexOf("## Cost by role"));
+    expect(md).toContain("the evaluator does not run at merge; the harness re-runs every check");
+    const html = renderHtml(summary, spans);
+    expect(html).toContain(legend.replace("'", "&#39;"));
+    expect(html).toContain("the evaluator does not run at merge; the harness re-runs every check");
   });
 });

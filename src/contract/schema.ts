@@ -59,7 +59,7 @@ export const WorkerSchema = z.strictObject({
 export const BudgetsSchema = z.strictObject({
   /** Total estimated spend across every agent session in the run, in US dollars. */
   max_cost_usd: z.number().positive().max(1000).default(5),
-  /** Total input + output tokens across every session. */
+  /** Total tokens across every session: input, output, and cache reads and writes. */
   max_tokens: z.number().int().positive().default(5_000_000),
   /** Wall-clock limit for the whole run. */
   max_wall_minutes: z.number().positive().max(24 * 60).default(60),

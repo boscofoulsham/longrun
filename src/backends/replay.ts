@@ -1,8 +1,8 @@
 // Replay backend: serves recorded sessions by key and re-applies their patches.
-import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
+import { runGit } from "./git.ts";
 import { BackendError } from "./types.ts";
 import type { Manifest, RecordedSession } from "../recording/format.ts";
 import { MANIFEST_FILE, ManifestSchema, RecordedSessionSchema, SESSIONS_FILE } from "../recording/format.ts";
@@ -42,20 +42,12 @@ export async function loadRecording(dir: string): Promise<{ manifest: Manifest; 
   return { manifest, sessions };
 }
 
-/** Runs `git apply` with the patch on stdin. Resolves to an error message, or undefined on success. */
-function applyPatch(patch: string, cwd: string): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    const child = spawn("git", ["apply", "--binary", "--whitespace=nowarn", "-"], { cwd, stdio: ["pipe", "ignore", "pipe"] });
-    let stderr = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (c: string) => {
-      stderr += c;
-    });
-    child.stdin.on("error", () => undefined);
-    child.on("error", (err) => resolve(err.message));
-    child.on("close", (code) => resolve(code === 0 ? undefined : stderr.trim().slice(0, 2000) || `git apply exited with ${code}`));
-    child.stdin.end(patch);
-  });
+/** Runs `git apply` with the patch on stdin, hardened like the core's git. Resolves to an error message, or undefined on success. */
+async function applyPatch(patch: string, cwd: string, gitDir?: string): Promise<string | undefined> {
+  // With the harness's recorded admin dir, a `.git` file the replayed work might replace is never read.
+  const repo = gitDir ? [`--git-dir=${gitDir}`, `--work-tree=${cwd}`] : [];
+  const r = await runGit(cwd, [...repo, "apply", "--binary", "--whitespace=nowarn", "-"], patch);
+  return r.code === 0 ? undefined : r.stderr.trim().slice(0, 2000) || `git apply exited with ${r.code}`;
 }
 
 function failure(error: string, finalText: string): AgentResult {
@@ -75,7 +67,7 @@ export function createReplayBackend(dir: string): AgentBackend {
         return failure("replay_missing", `The recording in ${dir} has no session with key "${req.sessionKey}". The run has diverged from the recorded one.`);
       }
       if (session.patch !== "") {
-        const err = await applyPatch(session.patch, req.cwd);
+        const err = await applyPatch(session.patch, req.cwd, req.gitDir);
         if (err !== undefined) {
           return failure("replay_patch_failed", `The patch for session "${req.sessionKey}" did not apply in ${req.cwd}: ${err}`);
         }

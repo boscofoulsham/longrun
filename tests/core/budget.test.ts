@@ -43,7 +43,7 @@ describe("BudgetTracker", () => {
     b.record("worker", { costUsd: 0.1, inputTokens: 10, outputTokens: 5, durationMs: 100 });
     b.record("worker", { costUsd: 0.2, inputTokens: 20, outputTokens: 5, durationMs: 50 });
     b.record("evaluator", { costUsd: 0.05, inputTokens: 1, outputTokens: 1, durationMs: 10 });
-    expect(b.byRole().worker).toEqual({ costUsd: expect.closeTo(0.3, 9), inputTokens: 30, outputTokens: 10, sessions: 2, durationMs: 150 });
+    expect(b.byRole().worker).toEqual({ costUsd: expect.closeTo(0.3, 9), inputTokens: 30, outputTokens: 10, cacheTokens: 0, sessions: 2, durationMs: 150 });
     expect(b.byRole().planner.sessions).toBe(0);
     expect(b.totals()).toMatchObject({ inputTokens: 31, outputTokens: 11, sessions: 3, durationMs: 160 });
     expect(b.totals().costUsd).toBeCloseTo(0.35, 9);
@@ -234,5 +234,17 @@ describe("runAgentSession", () => {
       afterSession: (o) => seen.push(`${o.req.sessionKey} ${o.costUsd} ${o.costEstimated}`),
     });
     expect(seen).toEqual(["worker:parser:r2:s1 0.5 false"]);
+  });
+});
+
+describe("token budget and cache tokens", () => {
+  it("counts cache reads and writes, which is where most Claude Code input goes", () => {
+    const budgets = { max_cost_usd: 100, max_tokens: 10_000, max_wall_minutes: 60, max_rounds: 3, max_turns_per_session: 40, max_sessions_per_worker: 2 };
+    const t = new BudgetTracker(budgets, () => 0, 0);
+    t.record("worker", { costUsd: 0, inputTokens: 100, outputTokens: 100, cacheTokens: 5_000, durationMs: 1 });
+    expect(t.exceeded()).toBeNull();
+    t.record("worker", { costUsd: 0, inputTokens: 100, outputTokens: 100, cacheTokens: 5_000, durationMs: 1 });
+    expect(t.exceeded()).toBe("budget_tokens");
+    expect(t.totals().cacheTokens).toBe(10_000);
   });
 });

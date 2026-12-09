@@ -105,7 +105,7 @@ async function main(): Promise<void> {
         log: (line) => process.stderr.write(`  [${i}] ${line}\n`),
       });
       await writeRunFiles(dir, res, { source: "live", backend, model: values.model, run: i });
-      const byRole = costByRoleOf(res.summary, res.plannerCostUsd, res.plannerDurationMs);
+      const byRole = costByRoleOf(res.summary);
       records.push({
         run: i,
         status: res.summary.status,

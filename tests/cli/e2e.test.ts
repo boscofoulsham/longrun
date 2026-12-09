@@ -51,6 +51,10 @@ describe("plan then build with the scripted backend", () => {
     expect(await main(["merge", "--run", runId], merge.io)).toBe(0);
     expect(merge.stdout()).toContain(`longrun/${runId}/result`);
     expect(merge.stdout()).toContain("never pushes");
+    const after = readFileSync(join(repo, ".traces", `${runId}.jsonl`), "utf8").trim().split("\n");
+    const mergeSpans = after.slice(trace.length).map((l) => JSON.parse(l) as { attributes: Record<string, unknown> });
+    expect(mergeSpans.length).toBeGreaterThan(0);
+    expect(mergeSpans.some((sp) => sp.attributes["longrun.phase"] === "merge")).toBe(true);
     const file = execFileSync("git", ["-C", repo, "show", `longrun/${runId}/result:hello.txt`], { encoding: "utf8" });
     expect(file).toContain("hello");
 
@@ -58,6 +62,67 @@ describe("plan then build with the scripted backend", () => {
     const html = join(tempDir(), "out.html");
     expect(await main(["report", "--run", runId, "--html", html], report.io)).toBe(0);
     expect(readFileSync(html, "utf8")).toContain("<html");
+  });
+
+  it("plan writes a sidecar with its spend; build counts it and shows tokens and cost on progress lines", async () => {
+    const repo = tempRepo();
+    const plan = makeIo({ cwd: repo });
+    expect(await main(["plan", "--goal", "Create hello.txt", "--yes", "--backend", "scripted", "--script", SCRIPT], plan.io)).toBe(0);
+    const sidecar = JSON.parse(readFileSync(join(repo, "contract.yaml.plan.json"), "utf8"));
+    expect(sidecar).toMatchObject({
+      format: "longrun.plan/v1",
+      goal: "Create hello.txt containing a greeting",
+      costUsd: 0.01,
+      inputTokens: 1200,
+      outputTokens: 300,
+      sessions: 1,
+    });
+    expect(typeof sidecar.model).toBe("string");
+    expect(Number.isNaN(Date.parse(sidecar.createdAt))).toBe(false);
+
+    const build = makeIo({ cwd: repo });
+    expect(await main(["build", "--backend", "scripted", "--script", SCRIPT], build.io)).toBe(0);
+    expect(build.stdout()).toMatch(/worker:writer:r1:s1 accepted.* \(2\.0k in, 400 out, \$0\.02\)/);
+    expect(build.stdout()).toMatch(/evaluator:r1:s1 \(1\.0k in, 200 out, \$0\.01\)/);
+    const summary = JSON.parse(readFileSync(join(repo, ".longrun", "runs", runIdOf(repo), "summary.json"), "utf8"));
+    expect(summary.costByRole.planner).toMatchObject({ costUsd: 0.01, inputTokens: 1200, outputTokens: 300, sessions: 1 });
+    expect(summary.totals.costUsd).toBeCloseTo(0.04, 9);
+    expect(summary.totals.inputTokens).toBe(1200 + 2000 + 1000);
+  });
+
+  it("build ignores a sidecar written for a different goal, or one that is damaged", async () => {
+    for (const sidecar of [
+      JSON.stringify({ format: "longrun.plan/v1", goal: "something else", costUsd: 1, inputTokens: 1, outputTokens: 1, durationMs: 1, sessions: 1 }),
+      "{not json",
+      JSON.stringify({ format: "longrun.plan/v1", goal: "Create hello.txt containing a greeting", costUsd: "free" }),
+    ]) {
+      const repo = tempRepo();
+      const plan = makeIo({ cwd: repo });
+      expect(await main(["plan", "--goal", "g", "--yes", "--backend", "scripted", "--script", SCRIPT], plan.io)).toBe(0);
+      writeFileSync(join(repo, "contract.yaml.plan.json"), sidecar);
+      const build = makeIo({ cwd: repo });
+      expect(await main(["build", "--backend", "scripted", "--script", SCRIPT], build.io)).toBe(0);
+      const summary = JSON.parse(readFileSync(join(repo, ".longrun", "runs", runIdOf(repo), "summary.json"), "utf8"));
+      expect(summary.costByRole.planner.sessions).toBe(0);
+    }
+  });
+
+  it("approve leaves the sidecar alone", async () => {
+    const repo = tempRepo();
+    const plan = makeIo({ cwd: repo });
+    expect(await main(["plan", "--goal", "g", "--backend", "scripted", "--script", SCRIPT], plan.io)).toBe(0);
+    const before = readFileSync(join(repo, "contract.yaml.plan.json"), "utf8");
+    const approve = makeIo({ cwd: repo });
+    expect(await main(["approve", "contract.yaml"], approve.io)).toBe(0);
+    expect(readFileSync(join(repo, "contract.yaml.plan.json"), "utf8")).toBe(before);
+  });
+
+  it("plan and build document the sidecar in their help", async () => {
+    for (const cmd of ["plan", "build"]) {
+      const c = makeIo();
+      expect(await main([cmd, "--help"], c.io)).toBe(0);
+      expect(c.stdout()).toContain(".plan.json");
+    }
   });
 
   it("plan without --yes and without a terminal leaves a draft and says how to approve it", async () => {

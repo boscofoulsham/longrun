@@ -2,7 +2,7 @@
 
 ## Setup
 
-You need Node 22.18 or newer and git. There is no build step: Node runs the TypeScript directly.
+You need Node 22.18 or newer and git. There is no build step: Node runs the TypeScript directly. The package is private and is run from a clone, not installed from npm.
 
 ```sh
 npm ci
@@ -13,7 +13,7 @@ Run `npm run check` before you open a pull request. CI runs the same command.
 
 ## Evals
 
-`npm run eval` runs the harness's own suite (`evals/markscheme.yml`) with [markscheme](https://github.com/boscofoulsham/markscheme). The first run clones markscheme's `v1` tag into `.tools/markscheme`, because Node will not run TypeScript from `node_modules`. CI runs the same suite on every pull request through the `boscofoulsham/markscheme` action (`.github/workflows/self-eval.yml`). The scenarios use the scripted backend, so no API key is needed.
+`npm run eval` runs the harness's own suite (`evals/markscheme.yml`) with [markscheme](https://github.com/boscofoulsham/markscheme). The first run needs network access: it clones markscheme's `v1` tag into `.tools/markscheme`, because Node will not run TypeScript from `node_modules`. Git prints "detached HEAD" advice during that clone, which you can ignore. The suite has 22 cases, and the summary counts individual assertions across them. CI runs the same suite on every pull request through the `boscofoulsham/markscheme` action (`.github/workflows/self-eval.yml`). Every agent in the scenarios is scripted, so no API key is needed and the suite tests the harness, not a model.
 
 ## Conventions
 

@@ -2,119 +2,17 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { AgentBackend, AgentRequest, AgentResult } from "../../src/backends/types.ts";
 import { ContractError, parseContract } from "../../src/contract/schema.ts";
 import type { Contract, Worker } from "../../src/contract/schema.ts";
 import { HANDOFF_FILE, PROGRESS_FILE } from "../../src/core/handoff.ts";
 import { dependencyLevels, evaluateRun, mergeRun, newRunId, runBuild, runDirFor, runPool } from "../../src/core/orchestrator.ts";
-import type { BuildOptions } from "../../src/core/orchestrator.ts";
-import type { Handoff, RunSummary } from "../../src/core/types.ts";
-import type { SpanAttributes, SpanHandle, SpanOperation, Tracer } from "../../src/trace/types.ts";
-
-// ---------------------------------------------------------------------------------------------
-// Test doubles: a scripted backend that writes files in req.cwd, and a tracer that records spans.
-
-interface Step {
-  /** Repo-relative path -> content, or null to delete. */
-  writes?: Record<string, string | null>;
-  /** The handoff to write; null writes none. Defaults to done. */
-  handoff?: Handoff | null;
-  progress?: string;
-  finalText?: string;
-  costUsd?: number;
-  tokens?: number;
-  ok?: boolean;
-  error?: string;
-  delayMs?: number;
-  /** Runs first, in the session's cwd: assertions about what the session sees, clock changes, git misuse. */
-  before?: (req: AgentRequest) => void | Promise<void>;
-}
-
-class FakeBackend implements AgentBackend {
-  readonly name = "fake";
-  readonly provider = "fake-provider";
-  readonly requests: AgentRequest[] = [];
-  readonly script: Record<string, Step>;
-  constructor(script: Record<string, Step>) {
-    this.script = script;
-  }
-  async run(req: AgentRequest): Promise<AgentResult> {
-    this.requests.push(req);
-    const step = this.script[req.sessionKey];
-    if (!step) throw new Error(`no scripted session for ${req.sessionKey}`);
-    await step.before?.(req);
-    if (step.delayMs) await new Promise((r) => setTimeout(r, step.delayMs));
-    for (const [path, content] of Object.entries(step.writes ?? {})) {
-      const abs = join(req.cwd, path);
-      if (content === null) await rm(abs, { force: true });
-      else {
-        await mkdir(dirname(abs), { recursive: true });
-        await writeFile(abs, content);
-      }
-    }
-    if (req.role === "worker") {
-      const handoff = step.handoff === undefined ? { status: "done", summary: `${req.sessionKey} finished`, remaining: [], notes_for_next: "" } : step.handoff;
-      if (handoff) await writeFile(join(req.cwd, HANDOFF_FILE), JSON.stringify(handoff));
-      if (step.progress) await writeFile(join(req.cwd, PROGRESS_FILE), step.progress);
-    }
-    const tokens = step.tokens ?? 100;
-    return {
-      ok: step.ok ?? true,
-      finalText: step.finalText ?? `${req.sessionKey} done`,
-      model: req.model,
-      usage: { inputTokens: tokens, outputTokens: tokens, cacheReadTokens: 0, cacheWriteTokens: 0 },
-      costUsd: step.costUsd ?? 0.01,
-      numTurns: 3,
-      durationMs: 1000,
-      toolCalls: [{ name: "Write", args: "{}", ok: true, startOffsetMs: 10, endOffsetMs: 20 }],
-      ...(step.error ? { error: step.error } : {}),
-    };
-  }
-  keys(): string[] {
-    return this.requests.map((r) => r.sessionKey);
-  }
-  request(key: string): AgentRequest {
-    const r = this.requests.find((x) => x.sessionKey === key);
-    if (!r) throw new Error(`no request ${key}`);
-    return r;
-  }
-}
-
-interface Span {
-  name: SpanOperation;
-  id: string;
-  parent: string | null;
-  attributes: Record<string, unknown>;
-  ended: boolean;
-}
-
-function recordingTracer(): Tracer & { spans: Span[] } {
-  const spans: Span[] = [];
-  return {
-    spans,
-    start(name, attributes, parent) {
-      const id = (spans.length + 1).toString(16).padStart(16, "0");
-      spans.push({ name, id, parent: parent?.spanId ?? null, attributes: { ...attributes, "gen_ai.operation.name": name }, ended: false });
-      return { traceId: "b".repeat(32), spanId: id };
-    },
-    end(span: SpanHandle, attributes?: Partial<SpanAttributes>) {
-      const s = spans.find((x) => x.id === span.spanId);
-      if (!s) throw new Error(`end of unknown span ${span.spanId}`);
-      if (s.ended) throw new Error(`span ${span.spanId} ended twice`);
-      Object.assign(s.attributes, attributes);
-      s.ended = true;
-    },
-    flush: async () => {},
-  };
-}
-
-/** The evaluator's reply as a ```json block: one item per given check id. */
-function verdicts(items: Record<string, "pass" | "fail">, notes = "fix it"): Step {
-  const list = Object.entries(items).map(([id, verdict]) => ({ id, verdict, evidence: `ran ${id}`, notes_for_worker: verdict === "fail" ? notes : "" }));
-  return { finalText: `I ran everything.\n\`\`\`json\n${JSON.stringify({ items: list, summary: "evaluated" })}\n\`\`\`` };
-}
+import type { BuildOptions, SessionEvent } from "../../src/core/orchestrator.ts";
+import type { RunSummary } from "../../src/core/types.ts";
+import type { Tracer } from "../../src/trace/types.ts";
+import { FakeBackend, recordingTracer, verdicts } from "./helpers.ts";
+import type { Span, Step } from "./helpers.ts";
 
 // ---------------------------------------------------------------------------------------------
 // A throwaway repo per test.
@@ -275,7 +173,11 @@ describe("runBuild", () => {
       allowedCommands: ["grep -q ok src/parser.txt", "grep -q ok src/cli.txt"],
       model: "default-model",
     });
-    expect(backend.request("evaluator:r1:s1").cwd).toBe(join(runDir(), "worktrees", "_eval-r1"));
+    // Worktrees live in a per-run directory under the temp dir, outside the repository, gone at the end.
+    expect(summary.workDir?.startsWith(join(tmpdir(), "longrun-run1-"))).toBe(true);
+    expect(backend.request("evaluator:r1:s1").cwd).toBe(join(summary.workDir ?? "", "eval-r1"));
+    expect(backend.request("worker:parser:r1:s1").cwd).toBe(join(summary.workDir ?? "", "worktrees", "parser"));
+    expect(existsSync(summary.workDir ?? "")).toBe(false);
     // The evaluator never sees worker transcripts or handoffs.
     expect(backend.request("evaluator:r1:s1").prompt).not.toContain("worker:parser:r1:s1 finished");
 
@@ -351,9 +253,9 @@ describe("runBuild", () => {
     expect(summary.rounds[1]?.mergeOrder).toEqual(["parser"]);
     const prompt = backend.request("worker:parser:r2:s1").prompt;
     expect(prompt).toContain("src/parser.txt must contain ok");
-    expect(prompt).toContain('<untrusted-data source="check-output:parser-ok">');
-    expect(prompt).toContain('<untrusted-data source="evaluator-notes:parser-ok">');
-    expect(prompt).toContain('<untrusted-data source="previous-handoff">');
+    expect(prompt).toMatch(/<untrusted-data-[0-9a-f]+ source="check-output:parser-ok">/);
+    expect(prompt).toMatch(/<untrusted-data-[0-9a-f]+ source="evaluator-notes:parser-ok">/);
+    expect(prompt).toMatch(/<untrusted-data-[0-9a-f]+ source="previous-handoff">/);
     expect(prompt).toContain("worker:parser:r1:s1 finished");
     expect(showFile(summary.integrationBranch, "src/parser.txt")).toBe("ok");
     expect(existsSync(join(runDir(), "checks/r2.json"))).toBe(true);
@@ -504,6 +406,57 @@ describe("runBuild", () => {
     expect(tracer.spans[0]?.attributes["error.type"]).toBe("budget_cost");
   });
 
+  it("records the planner's spend as role planner and counts it in the totals", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": ok("src/parser.txt"),
+      "worker:cli:r1:s1": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    const planner = { costUsd: 0.4, inputTokens: 5000, outputTokens: 700, durationMs: 9000, sessions: 2 };
+    const { summary } = await build(backend, makeContract(), { planner });
+    expect(summary.costByRole.planner).toEqual({ ...planner, cacheTokens: 0 });
+    expect(summary.costByRole.worker.sessions).toBe(2);
+    expect(summary.totals.costUsd).toBeCloseTo(0.43, 9);
+    expect(summary.totals.inputTokens).toBe(5000 + 3 * 100);
+    expect(summary.totals.sessions).toBe(5);
+    expect(JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8")).costByRole.planner).toEqual({ ...planner, cacheTokens: 0 });
+  });
+
+  it("planning spend counts against max_cost_usd before the first worker session", async () => {
+    const backend = new FakeBackend({});
+    const planner = { costUsd: 1.5, inputTokens: 10, outputTokens: 10, durationMs: 1, sessions: 1 };
+    const { summary } = await build(backend, makeContract({ budgets: "budgets: { max_cost_usd: 1 }" }), { planner });
+    expect(summary).toMatchObject({ status: "budget_exhausted", stopReason: "budget_cost" });
+    expect(backend.keys()).toEqual([]);
+    expect(summary.totals.costUsd).toBe(1.5);
+  });
+
+  it("planning tokens count against max_tokens", async () => {
+    const backend = new FakeBackend({});
+    const planner = { costUsd: 0, inputTokens: 600, outputTokens: 500, durationMs: 1, sessions: 1 };
+    const { summary } = await build(backend, makeContract({ budgets: "budgets: { max_tokens: 1000 }" }), { planner });
+    expect(summary).toMatchObject({ status: "budget_exhausted", stopReason: "budget_tokens" });
+    expect(backend.keys()).toEqual([]);
+  });
+
+  it("onEvent reports every session with its tokens, cost and whether a worker's work was accepted", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": { ...ok("src/parser.txt"), costUsd: 0.05, tokens: 300 },
+      "worker:cli:r1:s1": { writes: { "src/other.txt": "x\n" } },
+      "worker:cli:r1:s2": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    const events: SessionEvent[] = [];
+    await build(backend, makeContract(), { onEvent: (e) => events.push(e), parallel: 1 });
+    expect(events.map((e) => [e.key, e.role, e.accepted])).toEqual([
+      ["worker:parser:r1:s1", "worker", true],
+      ["worker:cli:r1:s1", "worker", false],
+      ["worker:cli:r1:s2", "worker", true],
+      ["evaluator:r1:s1", "evaluator", undefined],
+    ]);
+    expect(events[0]).toEqual({ kind: "session", key: "worker:parser:r1:s1", role: "worker", accepted: true, costUsd: 0.05, inputTokens: 300, outputTokens: 300, durationMs: 1000 });
+  });
+
   it("stops on the wall clock before a context-reset session starts", async () => {
     let now = 1_000_000;
     const backend = new FakeBackend({
@@ -543,7 +496,7 @@ describe("runBuild", () => {
     expect(summary.status).toBe("passed");
     const s2 = backend.request("worker:cli:r1:s2").prompt;
     expect(s2).toContain("append k to src/cli.txt");
-    expect(s2).toContain('<untrusted-data source="previous-progress">\n- step 1 done');
+    expect(s2).toMatch(/<untrusted-data-[0-9a-f]+ source="previous-progress">\n- step 1 done/);
     expect(summary.rounds[0]?.workers.filter((w) => w.workerId === "cli").map((w) => w.accepted)).toEqual([true, true]);
     // The handoff files were never committed.
     expect(showFile(summary.integrationBranch, HANDOFF_FILE)).toBeNull();
@@ -639,9 +592,26 @@ describe("runBuild", () => {
     });
     await build(backend, makeContract(), { memoryContext: "The user prefers British English." });
     for (const key of ["worker:parser:r1:s1", "worker:cli:r1:s1"]) {
-      expect(backend.request(key).prompt).toContain('<untrusted-data source="memory">\nThe user prefers British English.');
+      expect(backend.request(key).prompt).toMatch(/<untrusted-data-[0-9a-f]+ source="memory">\nThe user prefers British English\./);
     }
     expect(backend.request("evaluator:r1:s1").prompt).not.toContain("British English");
+  });
+
+  it("gives each worker prompt its own fence nonce, shared with its system prompt", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": ok("src/parser.txt"),
+      "worker:cli:r1:s1": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    await build(backend, makeContract());
+    const nonces = ["worker:parser:r1:s1", "worker:cli:r1:s1"].map((key) => {
+      const req = backend.request(key);
+      const nonce = /Fences in this prompt use the tag <untrusted-data-([0-9a-f]+)>/.exec(req.prompt)?.[1];
+      expect(nonce, key).toBeDefined();
+      expect(req.systemPrompt).toContain(`<untrusted-data-${nonce}>`);
+      return nonce;
+    });
+    expect(nonces[0]).not.toBe(nonces[1]);
   });
 
   it("refuses to reuse an existing run id", async () => {

@@ -1,9 +1,10 @@
 // Helpers several commands share: repo and path resolution, backend construction, contract summary.
-import { stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import type { AgentBackend } from "../backends/types.ts";
 import type { Contract } from "../contract/schema.ts";
 import { ContractError, loadContract } from "../contract/schema.ts";
+import type { BuildOptions, SessionEvent } from "../core/orchestrator.ts";
 import type { RunSummary } from "../core/types.ts";
 import { VERSION } from "../version.ts";
 import { CliError, str, type BackendChoice, type Values } from "./args.ts";
@@ -98,9 +99,9 @@ export function summariseContract(contract: Contract, out: Output): void {
 }
 
 /** The short block printed after build, merge and demo. */
-export function summariseRun(summary: RunSummary, out: Output): void {
+export function summariseRun(summary: RunSummary, out: Output, title = "Result"): void {
   const ok = summary.status === "passed" || summary.status === "merged";
-  out.line(out.style("bold", "Result"));
+  out.line(out.style("bold", title));
   out.line(`  run:      ${summary.runId}`);
   out.line(`  status:   ${ok ? out.pass(summary.status) : out.fail(summary.status)} (${summary.stopReason})`);
   out.line(`  rounds:   ${summary.rounds.length}`);
@@ -140,4 +141,87 @@ function hintFor(code: unknown): string {
   if (code === "auth") return "Set ANTHROPIC_API_KEY, or log in with the claude CLI and use --backend cli.";
   if (code === "replay_missing") return "The recording does not cover this run. Re-record it or use a different recording.";
   return "Set LONGRUN_DEBUG=1 for a stack trace.";
+}
+
+/** What the planner spent, as build takes it. */
+export type PlannerSpend = NonNullable<BuildOptions["planner"]>;
+
+export const PLAN_SIDECAR_FORMAT = "longrun.plan/v1";
+
+export function planSidecarPath(contractPath: string): string {
+  return `${contractPath}.plan.json`;
+}
+
+/** Records what planning cost next to the contract, so a later "longrun build" can count it. */
+export async function writePlanSidecar(
+  contractPath: string,
+  info: { goal: string; model: string; createdAt: string } & PlannerSpend,
+): Promise<void> {
+  const body = {
+    format: PLAN_SIDECAR_FORMAT,
+    goal: info.goal,
+    model: info.model,
+    costUsd: info.costUsd,
+    inputTokens: info.inputTokens,
+    outputTokens: info.outputTokens,
+    durationMs: info.durationMs,
+    sessions: info.sessions,
+    createdAt: info.createdAt,
+  };
+  await writeFile(planSidecarPath(contractPath), `${JSON.stringify(body, null, 2)}\n`, "utf8");
+}
+
+/** The planner spend from the sidecar, or undefined when it is missing, unreadable or was written for a different goal. */
+export async function readPlanSidecar(contractPath: string, goal: string): Promise<PlannerSpend | undefined> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(planSidecarPath(contractPath), "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const o = raw as Record<string, unknown>;
+  if (o["format"] !== PLAN_SIDECAR_FORMAT || o["goal"] !== goal) return undefined;
+  const num = (k: string): number | undefined => {
+    const v = o[k];
+    return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
+  };
+  const costUsd = num("costUsd");
+  const inputTokens = num("inputTokens");
+  const outputTokens = num("outputTokens");
+  const durationMs = num("durationMs");
+  const sessions = num("sessions");
+  if (costUsd === undefined || inputTokens === undefined || outputTokens === undefined || durationMs === undefined || sessions === undefined) {
+    return undefined;
+  }
+  return { costUsd, inputTokens, outputTokens, durationMs, sessions };
+}
+
+function sessionDetail(e: SessionEvent): string {
+  const cost = e.costUsd > 0 ? `, ${formatCost(e.costUsd)}` : "";
+  return `(${formatTokens(e.inputTokens)} in, ${formatTokens(e.outputTokens)} out${cost})`;
+}
+
+/**
+ * Progress callbacks for runBuild. Worker lines come from the orchestrator's log, so their tokens and cost
+ * are appended to the line that names the session; evaluator sessions have no log line and get their own.
+ */
+export function progressReporter(out: Output): Pick<BuildOptions, "log" | "onEvent"> {
+  const pending = new Map<string, string>();
+  return {
+    onEvent: (e) => {
+      if (e.role === "worker") pending.set(e.key, sessionDetail(e));
+      else out.progress(`${e.key} ${sessionDetail(e)}`);
+    },
+    log: (line) => {
+      for (const [key, detail] of pending) {
+        if (line.includes(` ${key} `)) {
+          pending.delete(key);
+          out.progress(`${line} ${detail}`);
+          return;
+        }
+      }
+      out.progress(line);
+    },
+  };
 }

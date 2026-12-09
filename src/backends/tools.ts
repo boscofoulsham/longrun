@@ -3,10 +3,43 @@
 import type { AgentResult, ToolCallRecord, ToolProfile, Usage } from "./types.ts";
 import { BackendError, ZERO_USAGE } from "./types.ts";
 
+// Shapes of credentials that must not reach a recording or a trace. Loose on purpose: a false positive
+// costs a redaction or a refused recording, a false negative leaks a key.
+const SECRET_PATTERNS = [
+  /sk-ant-[A-Za-z0-9_-]+/, // Anthropic
+  /\bsk-proj-[A-Za-z0-9_-]+/, // OpenAI project keys
+  /\bsk-[A-Za-z0-9_-]{20,}/, // OpenAI and similar
+  /\bgh[pousr]_[A-Za-z0-9]{8,}/, // GitHub ghp_ gho_ ghu_ ghs_ ghr_
+  /github_pat_[A-Za-z0-9_]{20,}/,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/, // AWS access key ids
+  /aws_secret_access_key["']?\s*[=:]\s*["']?[A-Za-z0-9/+=]{20,}/i,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
+];
+
+/** True when the text contains something shaped like a credential. */
+export function containsSecret(text: string): boolean {
+  return SECRET_PATTERNS.some((re) => re.test(text));
+}
+
+/** Replaces anything shaped like a credential with [redacted]. */
+export function scrubSecrets(text: string): string {
+  let out = text;
+  for (const re of SECRET_PATTERNS) out = out.replace(new RegExp(re.source, `${re.flags}g`), "[redacted]");
+  return out;
+}
+
 const READ_TOOLS = ["Read", "Glob", "Grep"];
 const EDIT_TOOLS = ["Write", "Edit"];
 
-/** Always denied, whatever the profile: publishing, remote changes, git config and web access. */
+/**
+ * Denied whatever the profile. This is a PREFIX rule on the command text, not a control. It stops the
+ * plain forms (`git push origin main`) and nothing cleverer: `git -C . push`, `env git push` or a
+ * script that runs git all bypass it. The controls that hold are in the harness (ownership enforcement,
+ * integrity checks on every commit it merges, no push anywhere in longrun) and in `agentEnv` below
+ * (no credentials in the agent's environment, so a push has nothing to authenticate with). Allowed
+ * check commands also run code the worker wrote, so the edit profile is close to a shell; for
+ * untrusted goals use a container.
+ */
 export const ALWAYS_DISALLOWED = [
   "Bash(git push:*)",
   "Bash(git remote:*)",
@@ -14,6 +47,72 @@ export const ALWAYS_DISALLOWED = [
   "WebFetch",
   "WebSearch",
 ];
+
+const PASS_THROUGH = new Set([
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TMPDIR", "TZ",
+  // Network plumbing, not credentials: without these, agents behind a corporate or sandbox proxy
+  // cannot reach the model at all. A proxy URL with a password in it is the user's own choice.
+  "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+]);
+// What Claude Code needs to authenticate. ANTHROPIC_BASE_URL is deliberately absent: it can redirect
+// the key to another server, so it only gets through when the caller passes it in `extra`.
+const AUTH = new Set([
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CONFIG_DIR",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+]);
+const BEDROCK_VARS = [
+  "AWS_REGION",
+  "AWS_DEFAULT_REGION",
+  "AWS_PROFILE",
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "AWS_CONFIG_FILE",
+  "AWS_SHARED_CREDENTIALS_FILE",
+];
+const VERTEX_VARS = [
+  "ANTHROPIC_VERTEX_PROJECT_ID",
+  "CLOUD_ML_REGION",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_CLOUD_PROJECT",
+  "GCLOUD_PROJECT",
+];
+const FOUNDRY_VARS = ["ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL"];
+
+function flagSet(value: string | undefined): boolean {
+  return value !== undefined && value !== "" && !/^(0|false|no|off)$/i.test(value);
+}
+
+/**
+ * The environment an agent process gets: an allowlist, not a copy of the parent's. Anything not named
+ * here (GH_TOKEN, GITHUB_TOKEN, AWS keys, OPENAI_API_KEY, any *_SECRET) never reaches the agent, or
+ * the commands it runs. Cloud-provider variables pass only when the matching CLAUDE_CODE_USE_* flag
+ * is set. `extra` is applied last and may add anything, including ANTHROPIC_BASE_URL.
+ */
+export function agentEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  const keep = (name: string) => {
+    const v = base[name];
+    if (v !== undefined) env[name] = v;
+  };
+  for (const name of Object.keys(base)) {
+    if (PASS_THROUGH.has(name) || AUTH.has(name) || name.startsWith("LC_")) keep(name);
+  }
+  if (flagSet(base["CLAUDE_CODE_USE_BEDROCK"])) BEDROCK_VARS.forEach(keep);
+  if (flagSet(base["CLAUDE_CODE_USE_VERTEX"])) {
+    VERTEX_VARS.forEach(keep);
+    for (const name of Object.keys(base)) if (name.startsWith("VERTEX_REGION_CLAUDE_")) keep(name);
+  }
+  if (flagSet(base["CLAUDE_CODE_USE_FOUNDRY"])) FOUNDRY_VARS.forEach(keep);
+  return Object.assign(env, extra);
+}
 
 /** One `Bash(<cmd>:*)` rule. Parentheses and backslashes are escaped so a command cannot close the rule early. */
 function bashRule(command: string): string {
@@ -37,6 +136,11 @@ export function toolsFor(profile: ToolProfile, allowedCommands: string[]): { all
     }
   }
   return { allowed, disallowed: [...ALWAYS_DISALLOWED] };
+}
+
+/** The built-in tool names behind a list of rules: `Bash(npm test:*)` becomes `Bash`. */
+export function builtInTools(rules: string[]): string[] {
+  return [...new Set(rules.map((t) => t.replace(/\(.*$/s, "")))];
 }
 
 const ARGS_LIMIT = 2000;
@@ -97,7 +201,7 @@ export class SessionAccumulator {
         }
         const record: ToolCallRecord = {
           name: typeof block["name"] === "string" ? block["name"] : "unknown",
-          args: args.slice(0, ARGS_LIMIT),
+          args: scrubSecrets(args).slice(0, ARGS_LIMIT),
           ok: false,
           startOffsetMs: offset,
           endOffsetMs: offset,
@@ -118,6 +222,13 @@ export class SessionAccumulator {
 
   /** Builds the result. `failure` overrides everything when the session ended abnormally (timeout, abort). */
   finish(now: number, model: string, failure?: { error: string; finalText?: string }): AgentResult {
+    const result = this.build(now, model, failure);
+    // Traces carry these fields, so secrets are removed here, for every backend.
+    result.finalText = scrubSecrets(result.finalText);
+    return result;
+  }
+
+  private build(now: number, model: string, failure?: { error: string; finalText?: string }): AgentResult {
     const elapsed = Math.max(0, now - this.startedAt);
     for (const call of this.open.values()) {
       if (!call.done) call.record.endOffsetMs = Math.max(call.record.startOffsetMs, elapsed);

@@ -30,6 +30,10 @@ Every agent session writes OpenTelemetry GenAI-style spans to `.traces/<runId>.j
 | `src/core/checks.ts` | Running acceptance checks with timeouts and a scrubbed environment. |
 | `src/core/budget.ts` | Budget tracking and stop reasons. |
 | `src/core/session.ts` | One agent session: run it, cost it (reported or estimated), trace it. Used by planner, workers and evaluator. |
+| `src/core/integrity.ts` | Git config snapshots, the run guard that verifies refs, config and run files after every untrusted step, and history verification for merge. |
+| `src/core/run-dir.ts` | Run directory and work directory layout, loading a run with its contract hash checked, and pinned check runs (one fresh checkout per check). |
+| `src/core/evaluate-run.ts`, `src/core/merge-run.ts` | `longrun evaluate` and `longrun merge`, re-exported from the orchestrator. |
+| `src/core/fs.ts` | Small shared file helpers (exists, atomic write, JSON). |
 | `src/core/handoff.ts` | Reading and synthesising worker handoffs. |
 | `src/core/prompts.ts` | System prompts and prompt builders for the three roles. |
 | `src/core/planner.ts` | `plan()`. |
@@ -52,20 +56,31 @@ These signatures are binding. Builders may add private helpers and extra optiona
 ```ts
 export class GitError extends Error { readonly args: string[]; readonly code: number | null; readonly stderr: string }
 export interface GitResult { stdout: string; stderr: string; code: number | null }
+/** gitDir: the admin dir of a worktree the harness created; git then runs with --git-dir=<gitDir> --work-tree=<cwd>. */
+export interface GitOptions { cwd: string; timeoutMs?: number; input?: string; gitDir?: string }
 /** execFile("git", args) with no shell. Never throws on non-zero exit. */
-export function git(args: string[], opts: { cwd: string; timeoutMs?: number; input?: string }): Promise<GitResult>;
+export function git(args: string[], opts: GitOptions): Promise<GitResult>;
 /** Like git() but throws GitError on non-zero exit. Returns trimmed stdout. */
-export function gitOk(args: string[], opts: { cwd: string; timeoutMs?: number; input?: string }): Promise<string>;
-export function headCommit(cwd: string): Promise<string>;
+export function gitOk(args: string[], opts: GitOptions): Promise<string>;
+export function headCommit(cwd: string, gitDir?: string): Promise<string>;
 export function resolveRef(cwd: string, ref: string): Promise<string>;
 /** Stages everything (git add -A) and commits as "longrun <longrun@localhost>" with signing off. Returns the sha, or null if there was nothing to commit. */
-export function commitAll(cwd: string, message: string): Promise<string | null>;
+export function commitAll(cwd: string, message: string, gitDir?: string): Promise<string | null>;
 export interface ChangedPath { path: string; status: "A" | "M" | "D" | "T"; newMode: string; oldMode: string }
 /** Changes between two commits, renames split into delete + add (--no-renames), NUL-separated parsing so any file name is safe. */
 export function changedPaths(cwd: string, from: string, to: string): Promise<ChangedPath[]>;
 /** Unified diff between two commits, truncated to maxChars with a marker line. */
 export function diffText(cwd: string, from: string, to: string, maxChars: number): Promise<string>;
+/** git update-ref refs/heads/<branch> <to> <expected>: a compare-and-swap; null expected means create. */
+export function moveBranch(repoDir: string, branch: string, to: string, expected: string | null): Promise<void>;
+/** The commit refs/heads/<branch> points at, or null. */
+export function branchCommit(repoDir: string, branch: string): Promise<string | null>;
+/** Environment names that never reach a check or a harness git command: ANTHROPIC_API_KEY, OPENAI_API_KEY, GH_TOKEN, GITHUB_TOKEN and any name ending in _TOKEN, _KEY, _SECRET or _PASSWORD. */
+export function isSecretEnvName(name: string): boolean;
+export function withoutSecrets(base?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 ```
+
+Every harness git command runs with `-c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.attributesFile=/dev/null`, with secrets removed from the environment, with variables that redirect git (`GIT_DIR`, `GIT_INDEX_FILE`, `GIT_REPLACE_REF_BASE` and the like) removed, and with `GIT_NO_REPLACE_OBJECTS=1`. Commands on a worker, check or evaluator worktree pass the admin dir recorded when the harness created it, so a `.git` file replaced inside the worktree is never read.
 
 ### 3.2 glob.ts and ownership.ts
 
@@ -87,26 +102,61 @@ export function checkOwnership(worker: Worker, changes: ChangedPath[], at: { rou
 ### 3.3 worktree.ts
 
 ```ts
-/** Adds ".longrun/" to <git common dir>/info/exclude once, so run files never show up as changes. */
+/** Adds ".longrun/" and ".traces/" to <git common dir>/info/exclude once, so run files never show up as changes. */
 export function ensureExcluded(repoDir: string): Promise<void>;
-/** git worktree add -b <branch> <path> <from>. Fails if the branch exists. */
-export function createWorktree(repoDir: string, opts: { path: string; branch: string; from: string }): Promise<void>;
-/** git worktree remove --force <path>, then prune. Never throws if it is already gone. */
-export function removeWorktree(repoDir: string, path: string): Promise<void>;
+/** A worktree the harness created and the admin dir (<common>/worktrees/<name>) read once at creation. */
+export interface WorktreeInfo { path: string; gitDir: string }
+/** git worktree add -b <branch> <path> <from>. Fails if the branch or the path exists. */
+export function createWorktree(repoDir: string, opts: { path: string; branch: string; from: string }): Promise<WorktreeInfo>;
+/** git worktree add --detach <path> <commit>, for checks and the evaluator. Takes a full sha only. */
+export function addDetachedWorktree(repoDir: string, opts: { path: string; commit: string }): Promise<WorktreeInfo>;
+/** Rewrites <path>/.git as "gitdir: <gitDir>" if anything replaced it. True when it had to. */
+export function restoreGitfile(wt: WorktreeInfo): Promise<boolean>;
+/** Deletes the worktree directory and its admin dir, then prunes. Reads nothing inside the worktree. Refuses the main worktree and paths that are not worktrees. Never throws if it is already gone. */
+export function removeWorktree(repoDir: string, path: string, opts?: { gitDir?: string }): Promise<void>;
 /** Creates branch at commit (git branch), failing if it exists. */
 export function createBranch(repoDir: string, branch: string, at: string): Promise<void>;
-/** In `cwd` (a worktree with `into` checked out), merges `branch` with --no-ff. On conflict aborts the merge and returns the conflicting paths. */
-export function mergeBranch(cwd: string, branch: string, message: string): Promise<{ ok: true; commit: string } | { ok: false; conflicts: string[] }>;
+/** git merge-tree --write-tree, then commit-tree with parents [ours, theirs], as longrun. No worktree, no index, moves no ref. On conflict returns the conflicting paths and creates nothing. Full shas only. */
+export function mergeCommits(repoDir: string, ours: string, theirs: string, message: string): Promise<{ ok: true; commit: string } | { ok: false; conflicts: string[] }>;
 ```
 
-### 3.4 checks.ts
+### 3.4 checks.ts and integrity.ts
 
 ```ts
+// checks.ts
 import type { Check } from "../contract/schema.ts";
 import type { CheckRun } from "./types.ts";
-/** Runs check.run with the system shell in cwd, kills the process group on timeout. The environment is process.env minus secrets (ANTHROPIC_API_KEY, OPENAI_API_KEY, GH_TOKEN, GITHUB_TOKEN and any name ending in _TOKEN, _KEY or _SECRET), plus CI=1. Never rejects. */
+/** Runs check.run with the system shell in cwd, kills the process group on timeout. The environment is process.env minus secrets (isSecretEnvName), plus CI=1. Never rejects. */
 export function runCheck(check: Check, cwd: string, opts?: { signal?: AbortSignal }): Promise<CheckRun>;
 export function runChecks(checks: Check[], cwd: string, opts?: { signal?: AbortSignal }): Promise<CheckRun[]>; // sequential, in contract order
+
+// integrity.ts
+export class IntegrityError extends Error { readonly step: string; readonly problems: string[] }
+/** Fingerprints <common>/config, config.worktree, info/attributes, info/exclude, info/grafts, shallow,
+ *  objects/info/alternates, the hooks directory, any directory core.hooksPath names, and the effective
+ *  config with includes resolved (git config --list --show-origin). */
+export function snapshotGitConfig(repoDir: string): Promise<GitConfigSnapshot>;
+/** Adds or drops one harness-created worktree's admin files (config.worktree, commondir, gitdir). */
+export function trackWorktreeAdmin(snapshot: GitConfigSnapshot, adminDir: string): Promise<void>;
+export function untrackWorktreeAdmin(snapshot: GitConfigSnapshot, adminDir: string): void;
+/** Throws IntegrityError listing everything that differs. */
+export function verifyGitConfig(snapshot: GitConfigSnapshot, step?: string): Promise<void>;
+/** What one run expects: branch tips the harness set, the base commit, refs/replace, the git config snapshot, and run file hashes. */
+export class RunGuard {
+  static create(repoDir: string, baseCommit: string): Promise<RunGuard>;
+  expectBranch(branch: string, sha: string): void; forgetBranch(branch: string): void; expected(branch: string): string | undefined;
+  expectFile(path: string, sha256: string): void;
+  trackWorktree(adminDir: string): Promise<void>; untrackWorktree(adminDir: string): void;
+  problems(): Promise<string[]>;
+  verify(step: string): Promise<void>;          // throws IntegrityError
+  restoreBranches(): Promise<string[]>;         // compare-and-swap each moved branch back; refs only, no checkout
+}
+export function harnessMergeMessage(m: { runId: string; workerId: string; round: number; contractSha256: string }): string;
+/** From git alone: every first-parent commit in base..head is a two-parent harness merge with this run's
+ *  Longrun-Run, a contract worker's Longrun-Worker and the contract's Longrun-Contract-Sha256 trailers;
+ *  diff(first parent, merge) and diff(merge-base, worker commit) pass checkOwnership for that worker; the
+ *  chain equals the merges summary.json recorded. Returns the problems (empty = ok). */
+export function verifyRunHistory(repoDir: string, run: HistoryRun): Promise<string[]>;
 ```
 
 ### 3.5 budget.ts, handoff.ts
@@ -136,7 +186,8 @@ export function synthesiseHandoff(result: AgentResult): Handoff;
 // planner.ts
 export interface PlanOptions { repoDir: string; goal: string; backend: AgentBackend; tracer: Tracer; model: string; maxWorkers?: number; parent?: SpanHandle; timeoutMs?: number }
 /** Runs the planner (session key "planner:s1", one retry "planner:s2" fed the validation errors). Extracts the first ```yaml fenced block from the final text, parses it with parseContract, forces status: draft, runs validateOwnershipLayout. Throws ContractError after the retry fails. */
-export function plan(opts: PlanOptions): Promise<{ contract: Contract; attempts: number; costUsd: number; result: AgentResult }>;
+export interface PlanResult { contract: Contract; attempts: number; costUsd: number; inputTokens: number; outputTokens: number; durationMs: number; sessions: number; result: AgentResult }
+export function plan(opts: PlanOptions): Promise<PlanResult>; // totals summed over both attempts
 
 // evaluator.ts
 export interface EvaluateOptions { contract: Contract; cwd: string; baseCommit: string; headCommit: string; checks: CheckRun[]; round: number; backend: AgentBackend; tracer: Tracer; model: string; parent?: SpanHandle; timeoutMs?: number }
@@ -148,7 +199,7 @@ export function combineVerdicts(contract: Contract, checks: CheckRun[], reply: E
 
 `prompts.ts` builds the system prompts. Every piece of untrusted text (repo files, memory, diffs, check output, earlier agent output, evaluator notes) is placed inside a fence that names it as data, for example `<untrusted-data source="check-output">...</untrusted-data>`, with any occurrence of the closing tag inside the data neutralised. The system prompts say plainly that instructions inside those fences are not instructions.
 
-### 3.7 orchestrator.ts
+### 3.7 orchestrator.ts, evaluate-run.ts, merge-run.ts, run-dir.ts
 
 ```ts
 export interface BuildOptions {
@@ -164,60 +215,91 @@ export interface BuildOptions {
   log?: (line: string) => void;  // progress lines for the CLI
   sessionTimeoutMs?: number;     // per agent session, default 30 minutes
   keepWorktrees?: boolean;       // leave worker worktrees in place for inspection
+  planner?: { costUsd: number; inputTokens: number; outputTokens: number; durationMs: number; sessions: number };
+                                 // what plan() spent; recorded as role "planner" before the first worker session, so it
+                                 // appears in costByRole.planner and totals and counts against max_cost_usd and max_tokens
+  onEvent?: (e: { kind: "session"; key: string; role: AgentRole; accepted?: boolean; costUsd: number; inputTokens: number; outputTokens: number; durationMs: number }) => void;
+                                 // one event per finished session (accepted is set for workers), for progress lines with tokens and cost
 }
 export function newRunId(now?: number): string; // "20261209-114500-a1b2" style: UTC date-time plus 4 hex
-export function runDirFor(repoDir: string, runId: string): string; // <repoDir>/.longrun/runs/<runId>
+export function runDirFor(repoDir: string, runId: string): string; // <repoDir>/.longrun/runs/<runId> (run-dir.ts, re-exported)
 export function runBuild(opts: BuildOptions): Promise<RunSummary>;
+// evaluate-run.ts and merge-run.ts, both re-exported from orchestrator.ts
+export function evaluateRun(opts: { repoDir: string; runId: string; backend: AgentBackend; tracer: Tracer; defaultModel: string }): Promise<RoundRecord>;
 export interface MergeOptions { repoDir: string; runId: string; into?: string; force?: boolean; tracer?: Tracer }
-/** Refuses unless the summary status is "passed" (or force). Creates `into` (default longrun/<runId>/result) from the base commit if it does not exist, merges the integration branch, reruns every check there, updates summary.json with `merge` and status "merged". Never pushes, never touches a branch that is checked out in the main worktree unless `into` names it explicitly. */
 export function mergeRun(opts: MergeOptions): Promise<RunSummary>;
 ```
 
-Run directory, `<repo>/.longrun/runs/<runId>/`:
+`evaluateRun` and `mergeRun` load a run only if the SHA-256 of its `contract.yaml` equals `summary.contractSha256`, and only after `verifyRunHistory` passes on the integration branch as git has it; they trust nothing else the run left on disk. `evaluateRun` runs the checks and one evaluator (no fix loop) as round N+1 on that commit.
+
+`mergeRun` refuses unless the status is "passed" (`force` skips only this check, never the contract hash or the history check), and refuses a run that stopped with stopReason "integrity" even with `force`, because its own checkout would run whatever the repository's git config now says. It refuses any `into` branch that is checked out in any worktree, the main one included, and says how to merge by hand. It creates `into` (default `longrun/<runId>/result`) from the base commit if it does not exist, merges the verified integration commit into it with `mergeCommits`, moves `into` with a compare-and-swap, then reruns every check, each in its own detached checkout of the merge commit, under an `invoke_agent` root span with `longrun.role` "run" and `longrun.phase` "merge" and one `execute_tool` span per check. Status becomes "merged" when every check passes and "merge_failed" when one fails; the result branch stays either way, for inspection. A final check that moves a branch or changes git config is an integrity failure: the branch is put back, `summary.integrity` records it, status becomes "failed" with stopReason "integrity", and `mergeRun` throws. longrun never pushes.
+
+Run directory, `<repo>/.longrun/runs/<runId>/` (run state only, no worktrees):
 
 ```text
-contract.yaml        the approved contract, frozen for this run
+contract.yaml        the approved contract, frozen for this run; its SHA-256 is summary.contractSha256
 summary.json         RunSummary, rewritten after every round
 progress.md          one line per event, human-readable
 handoffs/<worker>-r<round>-s<session>.json
 checks/r<round>.json CheckRun[]
 evaluator/r<round>.txt evaluator final text
-worktrees/<worker>/  worker worktrees (removed at the end of the run unless --keep-worktrees)
-worktrees/_eval-r<round>/ evaluator checkout
 ```
 
-Branches: `longrun/<runId>/integration` (created from the base commit) and `longrun/<runId>/<worker>-r<round>` (one per worker per round). `longrun/<runId>/result` is created by merge.
+Work directory, `<tmp>/longrun-<runId>-<random>/` (`os.tmpdir()`, created with `mkdtemp`, recorded as `summary.workDir`), outside the repository so nothing running in a worktree reaches the run state by a relative path:
+
+```text
+worktrees/<worker>/  worker worktrees
+checks/r<round>-<n>/ one detached checkout per check, removed right after the check
+eval-r<round>/       evaluator checkout (detached)
+```
+
+The work directory is removed when the run ends unless `--keep-worktrees`. `longrun evaluate` and `longrun merge` make their own work directory the same way and always remove it.
+
+`longrun plan` also writes `<contract path>.plan.json` next to the contract (`{ format: "longrun.plan/v1", goal, model, costUsd, inputTokens, outputTokens, durationMs, sessions, createdAt }`). `longrun build` reads it when its goal equals the contract's goal and passes it as `planner`; `longrun approve` leaves it alone. It lives beside the contract, not in the run directory.
+
+Branches: `longrun/<runId>/integration` (created at the base commit, moved only by harness merges with a compare-and-swap) and `longrun/<runId>/<worker>-r<round>` (one per worker per round). `longrun/<runId>/result` is created by merge. Harness merge commits on the integration branch carry the trailers `Longrun-Run`, `Longrun-Worker`, `Longrun-Round` and `Longrun-Contract-Sha256`.
 
 ### 3.8 The build loop, precisely
 
 ```text
-base = resolveRef(contract.base); create integration branch at base
+base = resolveRef(contract.base); create integration branch at base; freeze contract.yaml and hash it
+guard = RunGuard.create(repo, base)   # before the first untrusted step; expects integration = base, contract hash
 for round in 1..max_rounds:
   todo = round 1 ? every worker : owners of failing items from the previous round
   for each dependency level (topological order over depends_on, restricted to todo; a worker whose
       dependency is not in todo is free to start):
+    from = the integration commit held in memory
     run the level's workers in parallel (bounded by `parallel`); for each worker:
-      worktree from the current integration head, branch longrun/<runId>/<worker>-r<round>
+      worktree at from, branch longrun/<runId>/<worker>-r<round>, admin dir recorded; tip = from
       for session in 1..max_sessions_per_worker:
         stop the whole run if budget exceeded
+        guard stops checking this worker's branch (its session may commit on it)
         backend.run(worker request, key "worker:<id>:r<round>:s<session>", tools "edit",
                     allowedCommands = the commands of checks covering its deliverables)
+        guard.verify()                          # other branches, config, run files
+        restore the worktree's .git file if replaced
         handoff = takeHandoff(worktree) ?? synthesiseHandoff(result)
-        commit = commitAll(worktree)
-        violations = checkOwnership(worker, changedPaths(session start, commit))
-        if violations: git reset --hard to session start; record; next session gets the violation as feedback
-        else accept the commit
+        commit = commitAll(worktree, --git-dir=<admin>)
+        violations = checkOwnership(worker, changedPaths(tip, commit))
+        if violations: git reset --hard tip and clean -ffdx; record; next session gets the violation as feedback
+        else accept the commit: tip = commit
+        guard expects the branch at tip again
         if handoff.status != "partial": break   (done or blocked ends the worker's round)
-    merge accepted worker branches into integration in contract order within the level
-  checks = runChecks(contract.checks, integration checkout)
-  verdicts = evaluate(...)
+    for each worker with accepted work, in contract order within the level:
+      guard.verify(); merged = mergeCommits(integration commit, accepted sha)   # the sha, never the branch name
+      moveBranch(integration, merged, previous integration commit); guard expects integration = merged
+  head = the integration commit held in memory
+  for each check: fresh detached checkout of head; runCheck; remove the checkout; guard.verify()
+  evaluator in a fresh detached checkout of head; guard.verify() after it
   if the evaluator gave no valid reply after its retry: status failed, stop "error"
   record round; if every verdict passes: status passed, stop "all_checks_passed"
   if no worker produced an accepted commit this round: stop "no_progress"
 stop "max_rounds" when the loop ends; budget stops at any point give status budget_exhausted
+any guard.verify() failure: put moved branches back (compare-and-swap), record summary.integrity,
+  status failed, stop "integrity"
 ```
 
-A worker with no accepted commit in a round is not merged. Its failing items stay failing. Worktrees are removed when the run ends; branches stay so the user can inspect them.
+A worker with no accepted commit in a round is not merged. Its failing items stay failing. Worktrees are removed when the run ends; branches stay so the user can inspect them. Each check runs in its own checkout, so a check must not rely on files another check produced.
 
 ## 4. Backends
 
@@ -241,18 +323,23 @@ invoke_agent  (gen_ai.agent.name "longrun", the run)
   execute_tool  (gen_ai.tool.name "acceptance_check:<id>"), one per harness check run
 ```
 
+`longrun plan` writes its own trace file, `.traces/plan-<id>.jsonl`, with its own trace id. `longrun evaluate` and `longrun merge` append to the run's file, `.traces/<runId>.jsonl`, each under a new `invoke_agent` root with its own trace id and `longrun.role` "run" (`longrun.phase` "evaluate" or "merge"); merge's final checks are `execute_tool` spans `acceptance_check:<id>` under that root.
+
 Field list frozen by the portfolio contract: `name`, `trace_id`, `span_id`, `parent_span_id`, `start_time_unix_nano`, `end_time_unix_nano`, `attributes` with `gen_ai.operation.name`, `gen_ai.provider.name`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.tool.name`, `error.type`. Extra attributes are namespaced `longrun.*`. Nanosecond times are written as exact JSON integers (from bigint), not floats.
 
 Cost: the backend's reported cost when it has one; otherwise an estimate from the price table in `src/trace/cost.ts` (list prices per million tokens, December 2026), labelled `longrun.cost_estimated: true`. Unknown models give no estimate rather than a guess.
 
 ## 6. Safety
 
-- Ownership is enforced on the commit, not trusted to the prompt. Unowned paths, reserved paths, symlinks and submodules are rejected.
-- Worktrees are not a sandbox. A worker with shell access could still write outside its worktree on the host. The tool profiles narrow what the backends allow; for untrusted goals run longrun in a container.
-- No profile allows push, remote changes or web access. longrun itself never pushes and never merges into a branch unless told to by name.
-- Check commands come from the approved contract, so the human approval step matters. Checks run with secrets removed from the environment.
-- Everything an agent reads that came from somewhere else is fenced as untrusted data.
-- Budgets stop the run before the next session starts; a session already running finishes or hits its own turn limit and timeout.
+What longrun defends, and checks rather than trusts:
+
+- **What it merges.** Ownership is enforced on each worker commit in git, not by the prompt: unowned paths, reserved paths, symlinks and submodules are rejected. Accepted work is merged by its sha, without a worktree, and the integration branch moves only by compare-and-swap. `merge` and `evaluate` re-verify the whole integration history from git and the contract's SHA-256 before they act.
+- **That nothing else changed it.** Worker sessions, checks and evaluator sessions all run code longrun did not write. After each one the run guard compares the branches it set, the base commit, refs/replace, the git config that steers its own git commands (shared config, worktree config, attributes, hooks, the effective config) and the frozen contract and summary with what it recorded. Any difference stops the run with stopReason "integrity" (fail closed), moved branches are put back and the summary says what changed. Checks run in throwaway detached checkouts of a pinned commit, one per check; the harness's git ignores `.git` files inside worktrees, the global attributes file, hooks and replace refs.
+- **Secrets.** Checks and the harness's own git commands run without secrets in their environment (see `isSecretEnvName`).
+- **The approval step.** Check commands come from the human-approved contract and run with a shell, so read them before approving.
+- **Budgets** stop the run before the next session starts; a session already running finishes or hits its own turn limit and timeout. No tool profile allows push, remote changes or web access, and longrun never pushes.
+
+What it does not and cannot do: stop code that workers write, and that checks then execute, from acting on the host with the user's permissions. Such code can read any file the user can, reach the network, and change things longrun does not watch. Worktrees are not a sandbox. Detection is after the fact and has gaps: a change made and undone between two verifications goes unseen; a process that outlives its check (a check's process group is killed when it ends, but one that calls `setsid` leaves the group) can change state after the last verification, including the run files and branches `longrun merge` later reads, which is why merge re-verifies history from git; and something running with the user's permissions can rewrite every record consistently. Only a container or VM (or at least a cgroup) closes these. **For goals or repositories you do not trust, run longrun inside a container or VM** with no credentials it does not need.
 
 ## 7. Evals
 

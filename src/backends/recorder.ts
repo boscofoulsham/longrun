@@ -1,15 +1,13 @@
 // Recorder: wraps a backend and writes each session, with the patch it produced, to a recording directory.
-import { execFile } from "node:child_process";
-import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
+import { runGit, runGitChecked } from "./git.ts";
+import { containsSecret, scrubSecrets } from "./tools.ts";
 import { BackendError } from "./types.ts";
 import type { Manifest, RecordedSession } from "../recording/format.ts";
 import { MANIFEST_FILE, RECORDING_FORMAT, RecordedSessionSchema, SESSIONS_FILE } from "../recording/format.ts";
-
-const execFileAsync = promisify(execFile);
 
 export interface RecorderMeta {
   name: string;
@@ -20,11 +18,9 @@ export interface RecorderMeta {
   longrunVersion: string;
 }
 
-const SECRET_PATTERNS = [/sk-ant-[A-Za-z0-9_-]+/g, /github_pat_[A-Za-z0-9_]+/g, /\bgh[po]_[A-Za-z0-9]+/g];
-
 function scrub(text: string, cwd: string): string {
   let out = text;
-  for (const re of SECRET_PATTERNS) out = out.replace(re, "[redacted]");
+  out = scrubSecrets(out);
   // The working directory first: it is usually under the home directory and is the more specific match.
   if (cwd.length > 1) out = out.split(cwd).join(".");
   const home = os.homedir();
@@ -32,18 +28,39 @@ function scrub(text: string, cwd: string): string {
   return out;
 }
 
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync("git", args, { cwd, maxBuffer: 256 * 1024 * 1024, encoding: "utf8" });
-  return stdout;
+const git = runGitChecked;
+
+/** Points git at the admin dir the harness recorded, so a replaced `.git` file in cwd is never read. */
+function repoArgs(cwd: string, gitDir?: string): string[] {
+  return gitDir ? [`--git-dir=${gitDir}`, `--work-tree=${cwd}`] : [];
 }
 
-/** Stages everything, reads the diff against HEAD, and restores the index. */
-async function capturePatch(cwd: string): Promise<string> {
-  await git(cwd, ["add", "-A"]);
+/** Status of the working tree, as a list of records, without the harness's own folders. */
+async function statusRecords(cwd: string, gitDir?: string): Promise<string[]> {
+  const out = await git(cwd, [...repoArgs(cwd, gitDir), "status", "--porcelain=v2", "-z"]);
+  return out.split("\0").filter((r) => r !== "" && !/(^|\s)\.(longrun|traces)(\/|$)/.test(r));
+}
+
+/**
+ * Reads the patch a session produced without touching the real index: the files are staged into a
+ * temporary index seeded from HEAD, and the diff is taken against that. The user's staged files,
+ * their own index and their untracked files (which `git add -A` would otherwise pull in) are left alone.
+ */
+async function capturePatch(cwd: string, gitDir?: string): Promise<string> {
+  const r = repoArgs(cwd, gitDir);
+  const dir = await mkdtemp(path.join(os.tmpdir(), "longrun-rec-"));
+  const env = { GIT_INDEX_FILE: path.join(dir, "index") };
   try {
-    return await git(cwd, ["diff", "--binary", "--cached", "HEAD"]);
+    const hasHead = (await runGit(cwd, [...r, "rev-parse", "--verify", "-q", "HEAD"], undefined, env)).code === 0;
+    const base = hasHead ? "HEAD" : "4b825dc642cb6eb9a060e54bf8d69288fbee4904"; // the empty tree
+    await git(cwd, [...r, ...(hasHead ? ["read-tree", "HEAD"] : ["read-tree", "--empty"])], env);
+    await git(cwd, [...r, "add", "-A"], env);
+    // Belt and braces with ensureExcluded: run state and traces are never part of a recorded session.
+    // (An exclude pathspec cannot be used here: git rejects it when the folder is also git-ignored.)
+    await git(cwd, [...r, "reset", "-q", "--", ".longrun", ".traces"], env);
+    return await git(cwd, [...r, "diff", "--binary", "--no-textconv", "--no-ext-diff", "--cached", base], env);
   } finally {
-    await git(cwd, ["reset", "-q"]);
+    await rm(dir, { recursive: true, force: true });
   }
 }
 
@@ -89,10 +106,17 @@ export function withRecorder(inner: AgentBackend, dir: string, meta: RecorderMet
       }
       seen.add(req.sessionKey);
       await begin();
+      // Read-only sessions (planner, evaluator) run in the user's own checkout. They get no patch at all,
+      // and if one changed anything the recording fails rather than carry the user's files.
+      const readOnly = req.tools !== "edit";
+      const before = readOnly ? await statusRecords(req.cwd, req.gitDir) : [];
       const result = await inner.run(req);
-      const patch = await capturePatch(req.cwd);
-      if (/sk-ant-/.test(patch)) {
-        throw new BackendError("record_secret", `Refusing to record session "${req.sessionKey}": its patch contains what looks like an Anthropic key`);
+      if (readOnly && JSON.stringify(await statusRecords(req.cwd, req.gitDir)) !== JSON.stringify(before)) {
+        throw new BackendError("record_readonly_changed", `Refusing to record session "${req.sessionKey}": a read-only session changed files in ${req.cwd}`);
+      }
+      const patch = readOnly ? "" : await capturePatch(req.cwd, req.gitDir);
+      if (containsSecret(patch)) {
+        throw new BackendError("record_secret", `Refusing to record session "${req.sessionKey}": its patch contains what looks like a credential`);
       }
       const session: RecordedSession = RecordedSessionSchema.parse({
         key: req.sessionKey,

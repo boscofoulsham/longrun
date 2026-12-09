@@ -18,11 +18,14 @@ import {
 import {
   createBackendFor,
   defaultContractPath,
+  progressReporter,
   readContract,
+  readPlanSidecar,
   reportError,
   resolveFrom,
   resolveRepo,
   summariseRun,
+  type PlannerSpend,
 } from "./common.ts";
 import { Output, type Io } from "./output.ts";
 import { writeReports, type ReportPaths } from "./report.ts";
@@ -35,6 +38,8 @@ export const spec: CommandSpec = {
     "Runs every worker in its own git worktree, checks the merged result, has an independent evaluator judge it and\n" +
     "loops until every check passes or a budget runs out. Refuses a contract that is still a draft.\n" +
     "Writes the trace to <repo>/.traces/<runId>.jsonl and the reports into <repo>/.longrun/runs/<runId>/.\n" +
+    "Reads <contract>.plan.json, written by \"longrun plan\", when its goal matches the contract's: the planner's cost\n" +
+    "and tokens then appear in the report and count against the contract's cost and token budgets.\n" +
     "Exit code 0 when every check passed, 1 otherwise.",
   options: {
     parallel: { type: "string", value: "<n>", description: "Most workers to run at once (default: all of a level)" },
@@ -57,6 +62,8 @@ export interface BuildRun {
   parallel?: number;
   memoryDir?: string;
   keepWorktrees: boolean;
+  /** What planning cost, from plan() or the plan sidecar. */
+  planner?: PlannerSpend;
 }
 
 export interface BuildOutcome {
@@ -95,8 +102,9 @@ export async function executeBuild(opts: BuildRun, io: Io, out: Output): Promise
       tracer,
       defaultModel: opts.backend.model,
       runId,
-      log: (line) => out.progress(line),
+      ...progressReporter(out),
     };
+    if (opts.planner) buildOpts.planner = opts.planner;
     if (opts.parallel !== undefined) buildOpts.parallel = opts.parallel;
     if (memoryContext) buildOpts.memoryContext = memoryContext;
     if (opts.keepWorktrees) buildOpts.keepWorktrees = true;
@@ -139,6 +147,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const parallel = intOption(v, "parallel", 1, 64);
     if (parallel !== undefined) buildRun.parallel = parallel;
     if (memoryDir) buildRun.memoryDir = resolveFrom(io, memoryDir);
+    const planner = await readPlanSidecar(contractPath, contract.goal);
+    if (planner) buildRun.planner = planner;
     const { summary } = await executeBuild(buildRun, io, out);
     if (summary.status === "passed") {
       out.line(`Next: longrun merge --run ${summary.runId}`);
