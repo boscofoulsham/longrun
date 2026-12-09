@@ -109,6 +109,12 @@ describe("sessionCost", () => {
     expect(sessionCost(baseResult, "m", () => undefined)).toEqual({ costUsd: 0, estimated: false, known: false });
   });
 
+  it("treats a session with no reported tokens and no cost as unknown, not an estimated $0 (the relay)", () => {
+    const zero = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    expect(sessionCost({ ...baseResult, usage: zero }, "claude-sonnet-5-5", () => 0)).toEqual({ costUsd: 0, estimated: false, known: false });
+    expect(sessionCost({ ...baseResult, usage: zero, costUsd: 0.3 }, "m", () => 0)).toEqual({ costUsd: 0.3, estimated: false, known: true });
+  });
+
   it("uses the real price table by default", () => {
     const c = sessionCost({ ...baseResult, model: "claude-opus-5-5" }, "claude-opus-5-5");
     expect(c.estimated).toBe(true);

@@ -268,6 +268,17 @@ describe("review round 3 additions", () => {
     expect(renderMarkdown({ ...summary, backend: "replay" }, spans)).toContain("Total cost: $0.5180");
   });
 
+  it("shows cost as unreported on relay runs, never $0, in the markdown and HTML reports", async () => {
+    const { summary, spans } = await loaded();
+    const zero = { costUsd: 0, inputTokens: 0, outputTokens: 0, cacheTokens: 0, sessions: 1, durationMs: 0 };
+    const relay: RunSummary = { ...summary, backend: "relay", costByRole: { planner: zero, worker: zero, evaluator: zero }, totals: zero };
+    const md = renderMarkdown(relay, spans);
+    expect(md).toContain("Total cost: unreported (relay)");
+    expect(md).not.toContain("$0.0000");
+    expect(renderHtml(relay, spans)).toContain("unreported (relay)");
+    expect(renderHtml(relay, spans)).not.toContain("$0.0000");
+  });
+
   it("takes the cost table time from the trace, formatted like the timeline", async () => {
     const { summary, spans } = await loaded();
     const lying: RunSummary = { ...summary, costByRole: { ...summary.costByRole, planner: { ...summary.costByRole.planner, durationMs: 999_000 } } };

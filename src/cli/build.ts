@@ -94,6 +94,10 @@ export async function executeBuild(opts: BuildRun, io: Io, out: Output): Promise
   }
 
   out.progress(`run ${runId}: ${opts.contract.workers.length} worker(s), backend ${opts.backend.name}, model ${opts.backend.model}`);
+  if (opts.backend.name === "relay") {
+    const { RELAY_LIMITS_WARNING } = await import("../backends/relay.ts");
+    out.warn(RELAY_LIMITS_WARNING);
+  }
   let summary: RunSummary;
   const controller = new AbortController();
   const removeHandlers = interruptOnSignals(controller, out);

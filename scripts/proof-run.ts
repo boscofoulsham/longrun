@@ -51,7 +51,12 @@ async function main(): Promise<void> {
     },
   });
   if (values.help) {
-    process.stdout.write("usage: node scripts/proof-run.ts [--runs 3] [--backend cli|sdk] [--model <id>] [--out proof/] [--max-cost-usd 3]\n");
+    process.stdout.write(
+      "usage: node scripts/proof-run.ts [--runs 3] [--backend cli|sdk|relay] [--model <id>] [--out proof/] [--max-cost-usd 3]\n" +
+        "         [--relay-dir <dir>] [--relay-label <who answers>]\n" +
+        "  --backend relay writes each session as a request under <relay-dir>/harness-<i>/ for another agent to answer;\n" +
+        "  cost is unreported and --max-cost-usd is not enforced under it.\n",
+    );
     return;
   }
   const runs = Number(values.runs);
@@ -84,7 +89,8 @@ async function main(): Promise<void> {
       kind: "harness",
       startedAt,
       backend,
-      model: values.model,
+      // Under the relay the requested model is not what answered: record who did.
+      model: backend === "relay" ? values["relay-label"] : values.model,
       preflight,
       maxCostUsdPerRun: maxCostUsd,
       runsRequested: runs,
@@ -117,7 +123,7 @@ async function main(): Promise<void> {
         ...(backend === "relay" ? { relayDir: resolve(values["relay-dir"] ?? "", `harness-${i}`), relayLabel: values["relay-label"] } : {}),
         log: (line) => process.stderr.write(`  [${i}] ${line}\n`),
       });
-      await writeRunFiles(dir, res, { source: "live", backend, model: values.model, run: i });
+      await writeRunFiles(dir, res, { source: "live", backend, model: backend === "relay" ? values["relay-label"] : values.model, run: i });
       const byRole = costByRoleOf(res.summary);
       records.push({
         run: i,
@@ -125,8 +131,9 @@ async function main(): Promise<void> {
         stopReason: res.summary.stopReason,
         rounds: res.summary.rounds.length,
         verdicts: verdictsOf(res.summary),
-        costUsd: totalCostUsd(byRole),
-        costByRole: { planner: byRole.planner.costUsd, worker: byRole.worker.costUsd, evaluator: byRole.evaluator.costUsd },
+        // The relay reports no usage, so its cost is unknown (null), never $0.
+        costUsd: backend === "relay" ? null : totalCostUsd(byRole),
+        costByRole: backend === "relay" ? null : { planner: byRole.planner.costUsd, worker: byRole.worker.costUsd, evaluator: byRole.evaluator.costUsd },
         durationMs: res.durationMs,
         acceptance: res.acceptance,
         acceptanceOn: res.acceptanceOn,

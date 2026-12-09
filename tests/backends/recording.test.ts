@@ -131,6 +131,23 @@ describe("recorder and replay", () => {
     expect(sessions.get("worker:a:r1:s1")?.result.toolCalls[0]?.args).toContain("cat ./a ~/b [redacted]");
   });
 
+  it("scrubs the model and error fields too (a relay answerer writes them)", async () => {
+    const backend = fixedBackend({
+      ok: false,
+      model: "answerer ghp_abcDEF1234567890abcdef",
+      error: `failed: sk-ant-api03-AbC_123-xyz in ${repo}/x`,
+    });
+    await withRecorder(backend, rec, meta).run(req(repo));
+    const line = readFileSync(path.join(rec, "sessions.jsonl"), "utf8");
+    expect(line).not.toMatch(/sk-ant-|ghp_/);
+    expect(line).not.toContain(repo);
+    const { sessions } = await loadRecording(rec);
+    const result = sessions.get("worker:a:r1:s1")?.result;
+    expect(result?.model).toContain("[redacted]");
+    expect(result?.error).toContain("[redacted]");
+    expect(result?.error).toContain("./x");
+  });
+
   it("reads the worktree through the recorded admin dir, ignoring a .git file the agent replaced", async () => {
     const wt = path.join(path.dirname(rec), "wt");
     git(repo, "worktree", "add", "-q", "-b", "w1", wt);

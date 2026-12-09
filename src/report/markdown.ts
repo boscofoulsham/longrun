@@ -84,7 +84,13 @@ export function costNotApplicable(summary: RunSummary): boolean {
   return roles.every((c) => c.costUsd === 0) && sessions.every((w) => w.costUsd === 0);
 }
 
+/** The relay reports no tokens or cost at all (another agent answers each session), so its cost is unreported, not $0. */
+export function costUnreported(summary: RunSummary): boolean {
+  return summary.backend === "relay";
+}
+
 export function costText(summary: RunSummary, usd: number, estimated: boolean): string {
+  if (costUnreported(summary)) return `unreported (${summary.backend})`;
   return costNotApplicable(summary) ? `n/a (${summary.backend})` : formatCost(usd, estimated);
 }
 

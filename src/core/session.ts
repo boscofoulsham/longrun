@@ -84,6 +84,9 @@ export function sessionCost(
   if (typeof result.costUsd === "number" && Number.isFinite(result.costUsd)) {
     return { costUsd: result.costUsd, estimated: false, known: true };
   }
+  // No tokens at all means the backend reported no usage (the relay, for one): an estimate would be a made-up $0.
+  const u = result.usage;
+  if (u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens === 0) return { costUsd: 0, estimated: false, known: false };
   const est = estimate(result.model || requestModel, result.usage) ?? estimate(requestModel, result.usage);
   if (est === undefined) return { costUsd: 0, estimated: false, known: false };
   return { costUsd: est, estimated: true, known: true };

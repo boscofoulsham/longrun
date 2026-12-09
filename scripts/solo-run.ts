@@ -71,7 +71,12 @@ async function main(): Promise<void> {
     },
   });
   if (values.help) {
-    process.stdout.write("usage: node scripts/solo-run.ts [--runs 3] [--backend cli|sdk] [--model <id>] [--out proof/] [--max-budget-usd 1.5]\n");
+    process.stdout.write(
+      "usage: node scripts/solo-run.ts [--runs 3] [--backend cli|sdk|relay] [--model <id>] [--out proof/] [--max-budget-usd 1.5]\n" +
+        "         [--relay-dir <dir>] [--relay-label <who answers>]\n" +
+        "  --backend relay writes the session as a request under <relay-dir>/ for another agent to answer;\n" +
+        "  cost is unreported and --max-budget-usd is not enforced under it.\n",
+    );
     return;
   }
   const runs = Number(values.runs);
@@ -88,6 +93,9 @@ async function main(): Promise<void> {
     // One cheap session first: a bad key fails here once, before any run is started.
     preflight = await authPreflight(backendName, values.model);
     process.stderr.write(`auth preflight ok (cost ${preflight.costUsd === null ? "unreported" : `$${preflight.costUsd}`})\n`);
+  } else {
+    const { RELAY_LIMITS_WARNING } = await import("../src/backends/relay.ts");
+    process.stderr.write(`warning: ${RELAY_LIMITS_WARNING}\n`);
   }
 
   const out = resolve(values.out);
@@ -114,7 +122,8 @@ async function main(): Promise<void> {
       kind: "solo",
       startedAt,
       backend: backendName,
-      model: values.model,
+      // Under the relay the requested model is not what answered: record who did.
+      model: backendName === "relay" ? values["relay-label"] : values.model,
       preflight,
       maxBudgetUsdPerRun: backendName === "cli" ? maxBudget : null,
       systemPrompt: SOLO_SYSTEM_PROMPT,
@@ -165,7 +174,8 @@ async function main(): Promise<void> {
       await writeFile(join(dir, "changes.patch"), await git(repoDir, ["diff", "--binary", "--cached", "HEAD"]));
       const testsInRepo = Number(/^# tests (\d+)/m.exec(await repoTestOutput(repoDir))?.[1] ?? NaN);
       const reported = result?.costUsd;
-      const estimated = result && reported === undefined ? estimateCostUsd(result.model, result.usage) : undefined;
+      // The relay reports no usage: its cost is unknown (null), never an estimated $0.
+      const estimated = result && reported === undefined && backendName !== "relay" ? estimateCostUsd(result.model, result.usage) : undefined;
       const record: SoloRunRecord = {
         run: i,
         ok: result?.ok ?? false,

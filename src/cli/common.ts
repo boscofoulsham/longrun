@@ -59,7 +59,8 @@ export async function createBackendFor(choice: BackendChoice, io: Io, goal: stri
     spec.recordMeta = {
       name: basename(dir),
       source: choice.name === "scripted" ? "scripted" : "live",
-      model: choice.model,
+      // Under the relay the requested model is not what answers; the recording says so.
+      model: choice.name === "relay" ? "relay" : choice.model,
       goal,
       longrunVersion: VERSION,
     };

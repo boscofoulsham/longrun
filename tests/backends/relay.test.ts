@@ -51,7 +51,7 @@ async function nextRequest(dir: string, area: "work" | "review", seen = new Set<
     if (name !== undefined) {
       seen.add(name);
       const path = join(areaDir, name);
-      return { path, ...(JSON.parse(readFileSync(path, "utf8")) as Omit<WrittenRequest, "path">) };
+      return { ...(JSON.parse(readFileSync(path, "utf8")) as WrittenRequest), path };
     }
     await new Promise((r) => setTimeout(r, 10));
   }

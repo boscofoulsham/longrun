@@ -34,7 +34,7 @@ export async function listRuns(repo: string): Promise<RunRow[]> {
         runId: name,
         status: oneLine(String(s.status), 20),
         rounds: String(Array.isArray(s.rounds) ? s.rounds.length : 0),
-        cost: formatCost(Number(s.totals?.costUsd ?? 0)),
+        cost: s.backend === "relay" ? "unreported" : formatCost(Number(s.totals?.costUsd ?? 0)),
         goal: oneLine(String(s.goal ?? ""), 60),
       });
     } catch {

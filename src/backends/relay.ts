@@ -27,6 +27,10 @@ export const RELAY_REQUEST_FORMAT = "longrun.relay-request/v2";
 /** A result file larger than this is refused, not read. */
 export const RELAY_MAX_RESULT_BYTES = 256 * 1024;
 
+/** Printed when a build starts on the relay backend: what the harness can and cannot enforce there. */
+export const RELAY_LIMITS_WARNING =
+  "relay backend: token and cost budgets and per-session spend caps are not enforced and cost is unreported (the answering agents report no usage); wall-clock and round limits still apply.";
+
 const ResultSchema = z.object({
   /** The request's nonce, echoed back: binds the result to this one request. */
   nonce: z.string().max(100),

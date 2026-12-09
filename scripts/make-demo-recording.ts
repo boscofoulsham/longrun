@@ -238,6 +238,10 @@ export async function runDemoGoal(opts: DemoRunOptions): Promise<DemoRunResult> 
     let summary: RunSummary;
     let contract: Contract;
     try {
+      if (opts.backend === "relay") {
+        const { RELAY_LIMITS_WARNING } = await import("../src/backends/relay.ts");
+        log(`warning: ${RELAY_LIMITS_WARNING}`);
+      }
       log(`planning with the ${opts.backend} backend`);
       const planned = await plan({ repoDir, goal: goal.trim(), backend, tracer: planTracer, model: opts.model });
       contract = {
@@ -321,7 +325,9 @@ export async function writeRunFiles(
     cost:
       extra.source === "scripted"
         ? { totalUsd: null, note: "Scripted sessions call no model and report no cost." }
-        : { totalUsd: totalCostUsd(byRole), byRole },
+        : res.summary.backend === "relay"
+          ? { totalUsd: null, note: "Unreported: the relay backend gets no token counts or cost from the agents that answer it." }
+          : { totalUsd: totalCostUsd(byRole), byRole },
     verdicts: verdictsOf(res.summary),
     acceptance: res.acceptance,
     acceptanceOn: res.acceptanceOn,
