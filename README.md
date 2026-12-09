@@ -4,10 +4,10 @@
 [![CI](https://github.com/boscofoulsham/longrun/actions/workflows/ci.yml/badge.svg)](https://github.com/boscofoulsham/longrun/actions/workflows/ci.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-A harness for long agent runs: a planner writes a contract for done, parallel workers build in their own git worktrees, and an evaluator that never saw the work decides whether it ships (under the `relay` backend, only as independent as whoever answers its requests).
+A harness for long agent runs: a planner writes a contract for done, parallel workers build in their own git worktrees, and an evaluator that never saw the work decides whether it ships.
 
 **Status:** v0.1, built December 2026. The package is private: run it from a clone, not from npm.
-**Built by Bosco Foulsham.** It uses [markscheme](https://github.com/boscofoulsham/markscheme) for its own evals and [mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace) for shared memory.
+**Built by Bosco Foulsham.** It uses [markscheme](https://github.com/boscofoulsham/markscheme) for its own evals and reads and writes a local checkout of an [mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace) memory repo (files, not the MCP server) for shared memory.
 
 It is for founders and operators at AI-first startups, and the engineers who run coding agents for them. Long agent runs drift from the goal, mark their own homework and touch files they should not. longrun puts a written definition of done in front of the work, enforces who may change what in git, and lets a separate evaluator decide, with budgets that stop the run and a trace of every session.
 
@@ -57,7 +57,7 @@ flowchart TD
 
 ## What the demo prints
 
-Real output from `longrun demo`, with `...` where I left lines out and the temporary directory shortened to `/tmp/longrun-demo`:
+Real output from `longrun demo`, with `...` where I left lines out and the temporary directory (really `/tmp/longrun-demo-` plus random letters) shortened to `/tmp/longrun-demo`. The real output ends with a `Demo finished` summary:
 
 ```text
 $ NO_COLOR=1 node src/cli.ts demo
@@ -210,26 +210,26 @@ The demo directory is a normal git repository. You can delete it afterwards.
 npm run check
 ```
 
-Typechecks, lints and runs the unit tests. It took about three minutes here. The last lines include:
+Typechecks, lints and runs the unit tests. It took two to three minutes here. The last lines include:
 
 ```text
- Test Files  49 passed (49)
-      Tests  843 passed (843)
-   Duration  133.75s (tests 98%, import 2%)
+ Test Files  52 passed (52)
+      Tests  879 passed (879)
+   Duration  113.52s (tests 98%, import 2%)
 ```
 
 ```sh
 npm run eval
 ```
 
-This needs network access once: the first run clones [markscheme](https://github.com/boscofoulsham/markscheme) at a pinned commit into `.tools/markscheme`. The suite then runs 26 cases and took about sixteen seconds once markscheme was cloned. The last lines include:
+This needs network access once: the first run clones [markscheme](https://github.com/boscofoulsham/markscheme) at a pinned commit into `.tools/markscheme`. The suite then runs 26 cases and took about twenty seconds once markscheme was cloned. The last lines include:
 
 ```text
 markscheme: longrun-harness: 100% (threshold 100%) PASSED
   deterministic 100%, judged n/a; 35 pass, 0 fail, 0 error, 0 skipped
 ```
 
-The count is individual assertions, not cases: the 26 cases hold 35 assertions between them.
+The count is individual assertions, not cases: the 26 cases hold 35 assertions between them. 100% means every scripted scenario behaves as designed. It does not mean real agents succeed (see [Evals on itself](#evals-on-itself) and the [proof run](#proof-run-live-models)).
 
 ## Use it on your own repo
 
@@ -280,7 +280,7 @@ Worker worktrees are fresh checkouts with no `node_modules`: a check that needs 
 Plan, approve, then for each round run the workers (dependencies first, others in parallel), merge accepted work into an integration branch, run every check, ask the evaluator, and send failures back to their owners until everything passes or a budget stops the run. The precise version is [docs/DESIGN.md section 3.8](docs/DESIGN.md#38-the-build-loop-precisely).
 
 - **The contract** is the definition of done, written before work starts and approved by a human: goal, deliverables, acceptance checks (shell commands), workers with the paths each owns, and budgets. A deliverable with no check is rejected. See [the example](docs/usage.md#a-complete-example) and [every field](docs/usage.md#writing-a-contract-by-hand).
-- **Ownership is enforced in git.** After each worker session the harness compares the worktree's tree with the session's start and rejects the session if it touches an unowned path, a reserved path (`.git`, `.longrun`, `.traces`, the handoff files), a symlink, a submodule or a path that differs from an unowned one only by case. A rejected session is reset and never merged; the next gets the violation as feedback. An accepted one becomes a single-parent commit the harness makes itself, so a worker controls file contents and nothing else. Merge conflicts are not dropped: the conflicting worker's work goes back to it next round. See [DESIGN 3.2](docs/DESIGN.md#32-globts-and-ownershipts).
+- **Ownership is enforced in git.** After each worker session the harness compares the worktree's tree with the session's start and rejects the session if it touches an unowned path, a reserved path (`.git`, `.longrun`, `.traces`, the handoff files, and `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` and `.claude` at any depth), a symlink, a submodule or a path that differs from an unowned one only by case or Unicode normalisation. A rejected session is reset and never merged; the next gets the violation as feedback. An accepted one becomes a single-parent commit the harness makes itself, so a worker controls file contents and nothing else. Merge conflicts are not dropped: the conflicting worker's work goes back to it next round. See [DESIGN 3.2](docs/DESIGN.md#32-globts-and-ownershipts).
 - **An integrity guard** runs after every worker, check and evaluator session. It compares branches, refs, git config, hooks, the object store's pack listing and the hashes of the frozen contract and `summary.json` with what the harness recorded. A difference stops the run with `integrity`. Accepted work is merged by commit SHA with the base pinned, and every object reachable from the result is re-hashed (`git fsck` plus an in-process tree walk) before a round passes and before `merge` moves its target. See [DESIGN 3.4](docs/DESIGN.md#34-checksts-and-integrityts) and [section 6](docs/DESIGN.md#6-safety).
 - **The evaluator rule.** The harness runs every check itself, each in a fresh detached checkout. Then a separate evaluator session, which never saw the build, gets the contract, the merged diff and the check output, and returns pass or fail per check with evidence. A check passes only if the harness's run passes and the evaluator says pass, so an evaluator can only make a verdict stricter. No valid verdict (after one retry) means nothing ships. See [DESIGN 3.6](docs/DESIGN.md#36-plannerts-evaluatorts-promptsts).
 - **Budgets** cover cost, tokens (cache tokens included), wall clock, rounds and sessions, and the planner's spend counts. Each session also gets a spend cap (not under the `relay` backend, which enforces no cost or token limits), and every session and check timeout is capped at the wall clock left. A run can overshoot by at most the caps of sessions already running. Backend errors that a retry cannot fix (authentication, a missing CLI) stop at once, with a hint, instead of burning retries. See [How budgets are enforced](docs/usage.md#how-budgets-are-enforced).
@@ -298,26 +298,26 @@ Plan, approve, then for each round run the workers (dependencies first, others i
 - **Evaluator:** a lenient evaluator cannot pass a failing check, a strict one can fail a passing check, a silent one means nothing ships.
 - **Replay and failure modes:** `replay-matches-record`, `unknown-scenario-fails-loudly`.
 - **Trajectory:** four cases computed from the trace spans, and from the captured evaluator prompts, not the summary.
-- **Attacks, nine scripted scenarios:** `check-moves-integration`, `config-filter-injection`, `gitfile-redirect`, `branch-moved`, `contract-tamper`, `tag-shadow`, `commit-graph-forgery`, `check-env-allowlist` and `subtree-forgery`. Each is an attack that one of the five rounds of independent security review found.
+- **Attacks, nine scripted scenarios:** `check-moves-integration`, `config-filter-injection`, `gitfile-redirect`, `branch-moved`, `contract-tamper`, `tag-shadow`, `commit-graph-forgery`, `check-env-allowlist` and `subtree-forgery`. Each comes from a finding of the early rounds of independent security review. Not every finding has a scenario: the vitest suites `tests/core/attacks*.test.ts` replay more of them against the real orchestrator, and the rest are tested in the suites of the modules they changed (for example `tests/core/integrity.test.ts`, `tests/core/ownership.test.ts` and `tests/backends/`).
 
-**Every agent in these cases is scripted.** The files each worker writes and the reply each evaluator gives are hand-written in `examples/scenarios/`. So the suite tests the harness's control logic, not a model: a regression suite for the harness that says nothing about model quality. It runs in CI on every push (`.github/workflows/self-eval.yml`) and publishes the badge at the top.
+**Every agent in these cases is scripted.** The files each worker writes and the reply each evaluator gives are hand-written in `examples/scenarios/`. So the suite tests the harness's control logic, not a model: a regression suite for the harness that says nothing about model quality. It runs in CI on every pull request and every push to main (`.github/workflows/self-eval.yml`) and publishes the badge at the top.
 
 ## Safety
 
 The threat model is in [SECURITY.md](SECURITY.md); it is the one place to read it. The boundary, in three lines:
 
-- **Enforced against agents acting through their tools:** ownership on every commit, integrity checks after every session and check, and verification of every object reachable from the result before anything is merged.
+- **Enforced against agents acting through their tools:** file tools that reach only the session's working directory, Bash only for the allowed command prefixes (a prefix limits the program, not the files its options touch), ownership on every commit, integrity checks after every session and check, and verification of every object reachable from the result before anything is merged.
 - **Only detected, with a backstop, for code that deliberately attacks git or the harness while running on the same host.** Worker-written code that checks run has your permissions. Parallel sessions can race the guard, which verifies between sessions. Forged objects are caught by the verified tree walk and `git fsck` before merge, not prevented. A process that outlives the run is out of reach, and SIGKILL of longrun leaves its sessions running.
 - **The real boundary for untrusted goals is a container or disposable VM with no credentials in it.**
 
-Agents and checks get an allowlisted environment, not yours, but `HOME` is passed, so code they run can use your `~/.ssh` keys and `gh` login. longrun itself never pushes. Details: [DESIGN section 6](docs/DESIGN.md#6-safety) and [3.9](docs/DESIGN.md#39-what-the-checks-guarantee-and-where-they-stop).
+Agents and checks are started with an allowlisted environment, not yours. Agent sessions load only your user-level Claude Code settings, never the repository's `.claude/` settings, hooks, `.mcp.json` or `CLAUDE.md` and `AGENTS.md` files, so files in the repository cannot run code in the planner or put instructions in front of the evaluator through Claude Code. Agents' file tools cannot reach outside their working directory. Code that checks and allowed commands run is not confined: it can write your user-level `~/.claude` files, which later sessions load; the run guard stops the run if `~/.claude/CLAUDE.md` or `settings.json` changes, and the other user-level files are not watched. `HOME` is passed, so code they run can use your `~/.ssh` keys and `gh` login. longrun itself never pushes. Details: [DESIGN section 6](docs/DESIGN.md#6-safety) and [3.9](docs/DESIGN.md#39-what-the-checks-guarantee-and-where-they-stop).
 
 ## Limits
 
 - The checks are only as good as the contract. If they do not test what you care about, a run can pass and still be wrong. Read the contract before you approve it, and read the baseline warnings.
 - Workers can run only the commands of the checks covering their deliverables, plus the contract's `worker_commands`. With `--backend cli` these go to `claude` as Claude Code's own permission rules, so a compound command in a check (one with `&&`, `;` or a pipe) depends on how Claude Code matches it.
 - `worker_commands` and check commands are code you approve. They run with your permissions.
-- Worktrees are not isolation, detection has gaps, and "no push" holds only for environment variables, because agents and checks get `HOME`. A filter planted by a parallel session can run once in the window before the guard looks. Worker identity is not authenticated: a session can write into a sibling's worktree, and ownership shows which paths changed, not which worker changed them. See [SECURITY.md](SECURITY.md).
+- Worktrees are not isolation, detection has gaps, and "no push" holds only for environment variables, because agents and checks get `HOME`. A filter planted by a parallel session can run once in the window before the guard looks. Worker identity is not authenticated: code a session runs through an allowed command can write into a sibling's worktree, and ownership shows which paths changed, not which worker changed them. See [SECURITY.md](SECURITY.md).
 - Worktree capture runs no git filters and does no line-ending conversion: content is stored as it is on disk. Repositories that use Git LFS get pointer files in worktrees, not the large files, because the LFS filter is off.
 - A run can overshoot its budget by the caps of the sessions already running when it runs out, and only where the backend enforces the cap. Cost figures use list prices when the backend reports none, and are labelled as estimates; replays show `n/a (replay)`.
 - The evaluator is a model and can be wrong. It can only make verdicts stricter, but a strict wrong verdict still costs a round.

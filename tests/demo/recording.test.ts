@@ -90,6 +90,9 @@ describe("make-demo-recording", () => {
     });
     expect(res.summary.status).toBe("merged");
     expect(res.acceptance.failed).toBe(0);
-    expect(await readFile(join(dir, SESSIONS_FILE), "utf8")).toBe(await readFile(join(recordingDir, SESSIONS_FILE), "utf8"));
+    // Parallel workers finish in either order and the recorder appends each session as it ends, so the
+    // line order can differ between runs. Replay looks sessions up by key, so compare the lines as a set.
+    const lines = async (d: string): Promise<string[]> => (await readFile(join(d, SESSIONS_FILE), "utf8")).trim().split("\n").sort();
+    expect(await lines(dir)).toEqual(await lines(recordingDir));
   }, 180_000);
 });

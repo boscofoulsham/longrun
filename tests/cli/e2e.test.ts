@@ -83,6 +83,7 @@ describe("plan then build with the scripted backend", () => {
     });
     expect(typeof sidecar.model).toBe("string");
     expect(Number.isNaN(Date.parse(sidecar.createdAt))).toBe(false);
+    expect(plan.stdout() + plan.stderr()).toMatch(/planner done in 1 attempt, cost \$0\.01/);
 
     const build = makeIo({ cwd: repo });
     expect(await main(["build", "--backend", "scripted", "--script", SCRIPT], build.io)).toBe(0);

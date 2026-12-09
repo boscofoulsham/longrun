@@ -4,8 +4,9 @@
 // The harness cannot stop that without a container, but it can notice: it keeps what it expects in
 // memory, compares after every untrusted step, and stops the run (fail closed) on any difference.
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, readlink } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Contract, Worker } from "../contract/schema.ts";
 import { GitError, LONGRUN_EMAIL, LONGRUN_NAME, ObjectIntegrityError, assertNotOption, assertSha, changedTreePaths, git, gitOk, readCommit, treePaths, verifiedTree } from "./git.ts";
 import { exists, json, writeAtomic } from "./fs.ts";
@@ -210,7 +211,115 @@ async function allRefs(repoDir: string): Promise<Map<string, string>> {
 /** What #branches holds for a branch that must not exist. */
 const ABSENT = "absent";
 
+/**
+ * The user-level Claude Code files that every later session of the run loads: instructions (CLAUDE.md
+ * and the files it imports) and settings, whose hooks run commands. Check code runs with the user's
+ * HOME and can write them; an evaluator started after that check would then load them. Watched so that
+ * such a change stops the run before the next session starts. Other user-level files (rules, skills,
+ * agents, commands, auto memory, plugins) are not watched; SECURITY.md says so.
+ */
+const USER_SETTINGS = "settings.json";
+const USER_INSTRUCTIONS = "CLAUDE.md";
+
+/**
+ * Like fingerprint, but a symlink also carries its real path and the fingerprint of what it points at.
+ * Dotfile managers often make ~/.claude/settings.json or CLAUDE.md a link, and Claude Code reads through
+ * it, so a change to the target must show up as well as a change to the link.
+ */
+async function fingerprintThroughLinks(path: string): Promise<string> {
+  let link;
+  try {
+    if (!(await lstat(path)).isSymbolicLink()) return fingerprint(path);
+    link = await readlink(path);
+  } catch {
+    return fingerprint(path);
+  }
+  try {
+    const real = await realpath(path);
+    return `symlink:${link}:${real}:${await fingerprint(real)}`;
+  } catch (err) {
+    return `symlink:${link}:${(err as NodeJS.ErrnoException).code === "ENOENT" ? "dangling" : "unreadable"}`;
+  }
+}
+
+/**
+ * How many import hops from ~/.claude/CLAUDE.md are followed. Claude Code 2.1.340 loads files up to four
+ * hops away (checked with scripts in a throwaway HOME); one more is followed here in case a release
+ * allows five, as its documentation says.
+ */
+const MAX_IMPORT_HOPS = 5;
+/** Claude Code's import syntax: @path after the start of a line or whitespace, with `\ ` for a space. */
+const IMPORT = /(?:^|\s)@((?:[^\s\\]|\\ )+)/g;
+/** Claude Code drops trailing punctuation from an import ("see @notes.md." imports notes.md). */
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
+
+/**
+ * The paths a CLAUDE.md-style file imports, resolved as Claude Code resolves them: `~/` from the home
+ * directory, absolute as is, anything else from the directory of the importing file's real path. This
+ * errs towards watching more: it does not skip imports inside code spans, code blocks or HTML comments,
+ * which Claude Code ignores, and it keeps both the path as written and the path with trailing
+ * punctuation dropped.
+ */
+export function importedPaths(text: string, importerRealPath: string, home: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(IMPORT)) {
+    const raw = (m[1] as string).replace(/\\ /g, " ");
+    for (const p of new Set([raw, raw.replace(TRAILING_PUNCTUATION, "")])) {
+      if (p === "" || p === "~") continue;
+      out.add(p.startsWith("~/") ? join(home, p.slice(2)) : resolve(dirname(importerRealPath), p));
+    }
+  }
+  return [...out];
+}
+
+/**
+ * At most this much of an instruction file is searched for imports, so a huge file cannot stall the guard.
+ * An import past the first megabyte of a file is not watched (the file itself still is).
+ */
+const MAX_INSTRUCTION_BYTES = 1024 * 1024;
+
+/**
+ * Fingerprints the user's settings.json and CLAUDE.md, through symlinks, and every file CLAUDE.md
+ * imports, transitively up to MAX_IMPORT_HOPS hops. A missing import is recorded as absent, so creating
+ * it later shows up too.
+ */
+async function userClaudeFiles(claudeDir: string, home: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const settings = join(claudeDir, USER_SETTINGS);
+  out.set(settings, await fingerprintThroughLinks(settings));
+  let frontier = [join(claudeDir, USER_INSTRUCTIONS)];
+  for (let hop = 0; hop <= MAX_IMPORT_HOPS && frontier.length > 0; hop++) {
+    const next: string[] = [];
+    for (const path of frontier) {
+      if (out.has(path)) continue;
+      out.set(path, await fingerprintThroughLinks(path));
+      if (hop === MAX_IMPORT_HOPS) continue;
+      try {
+        const real = await realpath(path);
+        const st = await stat(real);
+        if (!st.isFile()) continue;
+        const text = (await readFile(real)).subarray(0, MAX_INSTRUCTION_BYTES).toString("utf8");
+        next.push(...importedPaths(text, real, home));
+      } catch {
+        // Missing or unreadable: its fingerprint above already says so.
+      }
+    }
+    frontier = next;
+  }
+  return out;
+}
+
+/** Claude Code's user config dir, as it resolves it: CLAUDE_CONFIG_DIR, else ~/.claude. */
+export function userClaudeDir(env: NodeJS.ProcessEnv = process.env): string {
+  const dir = env["CLAUDE_CONFIG_DIR"];
+  return dir !== undefined && dir !== "" ? resolve(dir) : join(homedir(), ".claude");
+}
+
 export interface RunGuardOptions {
+  /** Where the user's Claude Code files live; defaults to userClaudeDir(). */
+  claudeDir?: string;
+  /** The home directory that `@~/` imports in CLAUDE.md resolve from; defaults to os.homedir(). */
+  homeDir?: string;
   /**
    * The run's id. With it the guard also fails on any new or moved ref outside refs/heads/ whose name
    * contains longrun/<runId> (a tag, remote-tracking ref or refs/longrun/... ref that git would pick
@@ -236,8 +345,11 @@ export class RunGuard {
   readonly #looseRunRefs: string;
   readonly #branches = new Map<string, string>();
   readonly #files = new Map<string, string>();
+  readonly #claudeFiles: Map<string, string>;
+  readonly #claudeDir: string;
+  readonly #homeDir: string;
 
-  private constructor(repoDir: string, config: GitConfigSnapshot, baseCommit: string, baseTree: string, refs: Map<string, string>, looseRunRefs: string, runId: string | undefined) {
+  private constructor(repoDir: string, config: GitConfigSnapshot, baseCommit: string, baseTree: string, refs: Map<string, string>, looseRunRefs: string, runId: string | undefined, claude: { dir: string; home: string; files: Map<string, string> }) {
     this.repoDir = repoDir;
     this.config = config;
     this.baseCommit = baseCommit;
@@ -245,6 +357,9 @@ export class RunGuard {
     this.#baseTree = baseTree;
     this.#refs = refs;
     this.#looseRunRefs = looseRunRefs;
+    this.#claudeDir = claude.dir;
+    this.#homeDir = claude.home;
+    this.#claudeFiles = claude.files;
   }
 
   /** Takes the snapshot. Call it before the first untrusted step. */
@@ -254,7 +369,10 @@ export class RunGuard {
     const baseTree = await verifiedTree(repoDir, baseCommit);
     const refs = await allRefs(repoDir);
     const loose = await fingerprint(join(config.commonDir, "longrun"));
-    return new RunGuard(repoDir, config, baseCommit, baseTree, refs, loose, opts.runId);
+    const dir = opts.claudeDir ?? userClaudeDir();
+    const home = opts.homeDir ?? homedir();
+    const files = await userClaudeFiles(dir, home);
+    return new RunGuard(repoDir, config, baseCommit, baseTree, refs, loose, opts.runId, { dir, home, files });
   }
 
   /**
@@ -358,6 +476,13 @@ export class RunGuard {
         // Missing or unreadable: reported as changed.
       }
       if (got !== want) problems.push(`${path} changed after the harness wrote it`);
+    }
+    // Recomputed whole, so an import added during the run shows up as well as a changed file.
+    const claudeNow = await userClaudeFiles(this.#claudeDir, this.#homeDir);
+    for (const path of new Set([...this.#claudeFiles.keys(), ...claudeNow.keys()])) {
+      if (claudeNow.get(path) !== this.#claudeFiles.get(path)) {
+        problems.push(`${path} changed during the run: every later Claude Code session loads it (instructions, an import of ~/.claude/CLAUDE.md, or hooks that run commands); inspect it before running claude again`);
+      }
     }
     problems.push(...(await gitConfigChanges(this.config)));
     return problems;

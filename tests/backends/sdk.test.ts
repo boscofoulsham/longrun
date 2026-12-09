@@ -58,13 +58,15 @@ describe("sdk backend", () => {
     expect(JSON.stringify(o)).not.toContain("bypassPermissions");
     // `tools` holds built-in tool names only; the Bash(...) rule strings belong in allowedTools.
     expect(o["tools"]).toEqual(["Read", "Glob", "Grep", "Write", "Edit", "Bash"]);
-    expect(o["allowedTools"]).toContain("Bash(npm test:*)");
+    expect(o["allowedTools"]).toEqual(["Read(./**)", "Edit(./**)", "Bash(npm test:*)"]);
     expect(o["disallowedTools"]).toContain("Bash(git push:*)");
     expect(o["maxTurns"]).toBe(7);
     expect(o["model"]).toBe("claude-test");
     expect(o["systemPrompt"]).toEqual({ type: "preset", preset: "claude_code", append: "You are a worker." });
     expect(o["abortController"]).toBeInstanceOf(AbortController);
     expect(o).not.toHaveProperty("mcpServers");
+    // Set explicitly, never left to the SDK's default: the repo's settings and CLAUDE.md are not loaded.
+    expect(o["settingSources"]).toEqual(["user"]);
   });
 
   it("passes an allowlisted env to the SDK, without the parent's other secrets", async () => {

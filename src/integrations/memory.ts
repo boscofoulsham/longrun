@@ -1,6 +1,7 @@
 // Reads memory files from a local clone of an mcp-commonplace repo and renders them for worker prompts.
 // Memory is data written by earlier sessions and other agents, so it is fenced and never trusted.
-import { open, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
 import { neutraliseFenceTags, newFenceNonce } from "../core/prompts.ts";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -63,10 +64,21 @@ async function readOne(root: string, path: string, limit: number): Promise<FileR
   if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error(`memory path "${path}" resolves outside the memory directory (symlink?), refusing to read it`);
   }
-  const info = await stat(real);
-  if (!info.isFile()) return { kind: "missing" };
-  const handle = await open(real, "r");
+  // O_NOFOLLOW: a file swapped for a symlink after the realpath check above fails to open instead of
+  // being followed out of the memory directory. O_NONBLOCK: a FIFO cannot stall the harness. The checks
+  // and the read then go through the descriptor, so the bytes read are those of the file checked.
+  let handle;
   try {
+    handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
+    if (code === "ELOOP") throw new Error(`memory path "${path}" became a symlink while it was read, refusing to read it`, { cause: err });
+    throw err;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) return { kind: "missing" };
     const want = Math.max(0, Math.min(info.size, limit));
     const buf = Buffer.alloc(want);
     const { bytesRead } = await handle.read(buf, 0, want, 0);

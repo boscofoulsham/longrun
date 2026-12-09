@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RunSummary } from "../../src/core/types.ts";
 import { renderHtml } from "../../src/report/html.ts";
 import { loadRun } from "../../src/report/load.ts";
-import { renderMarkdown } from "../../src/report/markdown.ts";
+import { renderMarkdown, unmeasuredCostLabel } from "../../src/report/markdown.ts";
 
 const FIX = new URL("../fixtures/report/", import.meta.url).pathname;
 const dirs: string[] = [];
@@ -199,6 +199,18 @@ describe("provenance and legends", () => {
     expect(md).toContain("(planner), <1 ms");
     expect(md).not.toMatch(/, 0ms/);
     expect(renderHtml(summary, quick)).toContain(", &lt;1 ms");
+  });
+});
+
+describe("unmeasuredCostLabel", () => {
+  it("labels relay as unreported and a zero-cost replay or scripted run as n/a, and leaves real figures alone", () => {
+    expect(unmeasuredCostLabel("relay", 0)).toBe("unreported (relay)");
+    expect(unmeasuredCostLabel("relay", 1.5)).toBe("unreported (relay)");
+    expect(unmeasuredCostLabel("replay", 0)).toBe("n/a (replay)");
+    expect(unmeasuredCostLabel("scripted", 0)).toBe("n/a (scripted)");
+    expect(unmeasuredCostLabel("replay", 0.01)).toBeNull();
+    expect(unmeasuredCostLabel("cli", 0)).toBeNull();
+    expect(unmeasuredCostLabel("sdk", 0.25)).toBeNull();
   });
 });
 

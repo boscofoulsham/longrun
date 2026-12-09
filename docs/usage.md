@@ -18,7 +18,7 @@ The text below follows `longrun <command> --help`.
 longrun plan (--goal <text> | --goal-file <path>) [--out contract.yaml] [--workers <n>] [--max-cost-usd <usd>] [--yes] [--strict] [--skip-baseline] [options]
 ```
 
-Runs the planner (read-only) over the repository and writes a draft contract, then prints it: workers and the paths they own, deliverables, acceptance checks and budgets. Approving sets `status: approved`. Without a terminal and without `--yes` the contract stays a draft.
+Runs the planner over the repository (read-only: its tools cannot write, and the repository's Claude Code hooks, project settings and CLAUDE.md files are not loaded) and writes a draft contract, then prints it: workers and the paths they own, deliverables, acceptance checks and budgets. Approving sets `status: approved`. Without a terminal and without `--yes` the contract stays a draft.
 
 It also writes `<contract>.plan.json` beside the contract: what planning cost (tokens, dollars, time). `build` reads it when its goal matches the contract's, so planning counts in the run's report and budgets. Approving or editing the contract leaves it alone.
 
@@ -155,8 +155,8 @@ Copies the sample repo from `examples/demo-goal` into a fresh directory, commits
 
 The backends:
 
-- **cli** runs `claude -p` in print mode with `--permission-mode dontAsk`, explicit allowed and disallowed tool lists and, when the session has a spend cap, `--max-budget-usd`. It uses your Claude login or key. The process gets an allowlisted environment, not a copy of yours: see [SECURITY.md](../SECURITY.md).
-- **sdk** uses `@anthropic-ai/claude-agent-sdk`, passing the spend cap as `maxBudgetUsd`. Install it yourself (`npm i @anthropic-ai/claude-agent-sdk`); it is not a dependency. It needs `ANTHROPIC_API_KEY`.
+- **cli** runs `claude -p` in print mode with `--setting-sources user` (your own `~/.claude/settings.json` loads; the repository's `.claude/settings*.json`, `.mcp.json`, CLAUDE.md and AGENTS.md files do not), `--permission-mode dontAsk`, the built-in tools the profile needs and no others, allowed tool rules that keep file tools inside the session's working directory (`Read(./**)`, `Edit(./**)`) and Bash to the allowed commands, a disallowed list and, when the session has a spend cap, `--max-budget-usd`. It uses your Claude login or key. The process gets an allowlisted environment, not a copy of yours: see [SECURITY.md](../SECURITY.md).
+- **sdk** uses `@anthropic-ai/claude-agent-sdk`, passing the spend cap as `maxBudgetUsd` and `settingSources: ["user"]`, as the cli does. Install it yourself (`npm i @anthropic-ai/claude-agent-sdk`); it is not a dependency. It needs `ANTHROPIC_API_KEY`.
 - **replay** applies recorded patches and returns recorded results. No key.
 - **scripted** applies hand-written writes from a script file. For tests and demos. No key.
 - **relay** writes each session to `<dir>/review/<stem>.request.json` (planner and evaluator) or `<dir>/work/<stem>.request.json` (workers), where the stem is the session key, a random per-run id and a random nonce, with the system prompt, prompt, working directory, allowed tools and commands and the `nonce`. It waits for `<stem>.result.json` next to it (`nonce`, copied from the request, `finalText`, optional `ok`, `error`, `numTurns` and `model`); a result without the right nonce, a symlink, a non-regular file or one over 256 KB is refused as `relay_bad_result`. Whatever answers works in the session's worktree itself. The proof run used it with Claude Code subagents. longrun cannot limit what that agent does: the tool and command lists are passed on in the request as instructions, not enforced. Ownership, checks and the integrity guard still apply to the result. It reports no tokens and no cost, so cost and token budgets and per-session spend caps do not bind (build warns at start), and reports show cost as unreported. See [SECURITY.md](../SECURITY.md#the-relay-backend).
@@ -201,7 +201,7 @@ You can skip `plan` and write `contract.yaml` yourself, then run `longrun approv
 | `deliverables` | | At least one deliverable id. A failure goes to their owners. |
 | `timeout_ms` | `120000` | At most 30 minutes. The process group is killed on timeout. |
 
-Every deliverable must be covered by at least one check, or the contract is invalid. Checks run through the shell with an allowlisted environment, not a copy of yours: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `LC_*`, `TMPDIR`, `TZ`, the proxy and CA settings, the names listed in `check_env`, and `CI=1`. Nothing else passes, `SSH_AUTH_SOCK` included. Check output is scrubbed for secret shapes, and for the value of any `check_env` variable of 8 or more characters, before it is written to run files or put in a prompt. Each check runs in its own fresh detached checkout of the commit under test, so a check cannot rely on files another check produced. The checkout has no `node_modules`, so a check that needs packages should install them: `npm ci && npm test`.
+Every deliverable must be covered by at least one check, or the contract is invalid. Checks run through the shell with an allowlisted environment, not a copy of yours: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `LC_*`, `TMPDIR`, `TZ`, the proxy and CA settings, the names listed in `check_env`, and `CI=1`. Nothing else passes, `SSH_AUTH_SOCK` included. Check output is scrubbed for secret shapes, for `user:pass@` in any URL, and for the value of any `check_env` or proxy variable of 8 or more characters (and a proxy URL's password), before it is written to run files or put in a prompt. Each check runs in its own fresh detached checkout of the commit under test, so a check cannot rely on files another check produced. The checkout has no `node_modules`, so a check that needs packages should install them: `npm ci && npm test`.
 
 ### workers
 
@@ -214,7 +214,7 @@ Every deliverable must be covered by at least one check, or the contract is inva
 | `brief` | | The worker's instructions, up to 8000 characters. Say which checks prove the work. |
 | `model` | | Optional model override for this worker. |
 
-Glob syntax: `*` is any characters except `/`, `**` is any number of path segments, `?` is one character except `/`. The first segment of a pattern must contain a literal character, so `*` and `**` alone are refused. A pattern that could match a reserved path is refused: `.git`, `.longrun`, `.traces`, `.longrun-handoff.json` and `.longrun-progress.md` (so `*.md` is refused too). Two workers whose patterns could match the same path are refused, with an example path in the message. At run time a worker is also refused a new path that differs from a path it does not own only by letter case or Unicode normalisation (reason `case_collision`), because the two would be one file on macOS and Windows.
+Glob syntax: `*` is any characters except `/`, `**` is any number of path segments, `?` is one character except `/`. The first segment of a pattern must contain a literal character, so `*` and `**` alone are refused. A pattern that could match a reserved path is refused: `.git`, `.longrun`, `.traces`, `.longrun-handoff.json` and `.longrun-progress.md` (so `*.md` is refused too). `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` and `.claude` are reserved at any depth: a pattern naming one is refused, and a worker session that adds, edits or deletes one (inside `src/**`, say) is rejected as `reserved`, since Claude Code would read it as instructions, settings or MCP servers. Write those files yourself. Two workers whose patterns could match the same path are refused, with an example path in the message. At run time a worker is also refused a new path that differs from a path it does not own only by letter case or Unicode normalisation (reason `case_collision`), because the two would be one file on macOS and Windows.
 
 ### budgets
 
@@ -240,7 +240,7 @@ worker_commands:
   - npm install
 ```
 
-**These are code you approve.** Each entry becomes a command prefix an agent may run on your machine, with your permissions, in every worker's session. `plan` and `approve` print the list under "Extra commands every worker may run" so you see it before approving. Keep it short and specific. With `--backend cli` the entries are passed to `claude` as Claude Code's own permission rules (`Bash(<command>:*)`), so how a compound command (with `&&`, `;` or a pipe) is matched is up to Claude Code, which can allow less than you wrote.
+**These are code you approve.** Each entry becomes a command prefix an agent may run on your machine, with your permissions, in every worker's session. `plan` and `approve` print the list under "Extra commands every worker may run" so you see it before approving. Keep it short and specific. With `--backend cli` the entries are passed to `claude` as Claude Code's own permission rules (`Bash(<command>:*)`), so how a compound command (with `&&`, `;` or a pipe) is matched is up to Claude Code, which can allow less than you wrote. A prefix approves any arguments after it, including options that write files outside the worktree (`git diff --output=<path>`, `npm --prefix <dir>`), so prefer complete, narrow commands and never list bare `git`, `node` or `npx`.
 
 ### check_env
 
@@ -329,7 +329,7 @@ After a worker session the harness builds the session's tree itself and never ru
 - **Git LFS repositories get pointer files in worktrees.** Checkout runs with every filter blanked, so the LFS smudge filter is off and workers see the pointer, not the large file. Checks run on the same checkouts.
 - **A small filter window remains.** `reset`, `clean`, `checkout` and `worktree add` run with the configured filters blanked, but a process running at the same time (another worker, or something that outlived its check) could define a new filter in the moment between the harness reading the config and git starting. It would run once with the harness's allowlisted environment and the next guard check would stop the run. See [DESIGN.md section 3.1](DESIGN.md#31-gitts) and [3.9](DESIGN.md#39-what-the-checks-guarantee-and-where-they-stop).
 
-Worker identity is not authenticated: any session runs with your permissions and can write into a sibling worker's worktree. Ownership proves which paths a result changed, not which worker changed them. The boundary for untrusted goals is a container or VM; see [SECURITY.md](../SECURITY.md).
+Worker identity is not authenticated: an agent's file tools stay in its own worktree, but code it runs through an allowed command or a check has your permissions and can write into a sibling worker's worktree. Ownership proves which paths a result changed, not which worker changed them. The boundary for untrusted goals is a container or VM; see [SECURITY.md](../SECURITY.md).
 
 ## Context resets
 
@@ -351,7 +351,7 @@ Record any run:
 longrun build contract.yaml --record recordings/my-run
 ```
 
-The directory holds `manifest.json` (name, model, version, goal, and whether the source is `live` or `scripted`) and `sessions.jsonl`, one line per session: its key, role, result, and the patch it made to its working directory. Secrets are scrubbed before writing.
+The directory holds `manifest.json` (name, model, version, goal, and whether the source is `live` or `scripted`) and `sessions.jsonl`, one line per session: its key, role, result, and the patch it made to its working directory. Lines are written as sessions end, so parallel workers can appear in either order; replay looks each session up by its key, so the order does not matter. Secrets are scrubbed before writing.
 
 Replay it, with no key:
 

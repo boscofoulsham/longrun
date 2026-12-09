@@ -285,7 +285,9 @@ describe("relay backend", () => {
     const dir = tempDir();
     const controller = new AbortController();
     const pending = createRelayBackend({ dir, pollMs: 20 }).run(req(dir, { signal: controller.signal }));
+    const request = await nextRequest(dir, "work");
     controller.abort();
     expect((await pending).error).toBe("aborted");
+    expect(existsSync(request.path)).toBe(false);
   });
 });

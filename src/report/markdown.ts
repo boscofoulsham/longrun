@@ -89,8 +89,18 @@ export function costUnreported(summary: RunSummary): boolean {
   return summary.backend === "relay";
 }
 
+/**
+ * The one rule for printing a cost that is not a measured figure: the relay sees no usage, and replay or
+ * scripted sessions with no recorded cost called no model. Returns null when the figure itself should be printed.
+ */
+export function unmeasuredCostLabel(backend: string, usd: number): string | null {
+  if (backend === "relay") return "unreported (relay)";
+  if ((backend === "replay" || backend === "scripted") && usd === 0) return `n/a (${backend})`;
+  return null;
+}
+
 export function costText(summary: RunSummary, usd: number, estimated: boolean): string {
-  if (costUnreported(summary)) return `unreported (${summary.backend})`;
+  if (costUnreported(summary)) return unmeasuredCostLabel(summary.backend, usd) ?? formatCost(usd, estimated);
   return costNotApplicable(summary) ? `n/a (${summary.backend})` : formatCost(usd, estimated);
 }
 

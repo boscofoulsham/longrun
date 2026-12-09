@@ -203,3 +203,61 @@ describe("round 3, L1: output is scrubbed while it streams", () => {
     }
   });
 });
+
+describe("round 7, L1: proxy credentials and URL userinfo are scrubbed from check output", () => {
+  const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+  let saved: (string | undefined)[];
+  beforeEach(() => {
+    saved = PROXY_VARS.map((n) => process.env[n]);
+    for (const n of PROXY_VARS) delete process.env[n];
+  });
+  afterEach(() => {
+    PROXY_VARS.forEach((n, i) => {
+      const v = saved[i];
+      if (v === undefined) delete process.env[n];
+      else process.env[n] = v;
+    });
+  });
+
+  it("redacts the reviewer's repro: a proxy URL with a password echoed by a failing check", async () => {
+    process.env.HTTPS_PROXY = "http://alice:Pr0xyPassw0rd-sec7@proxy.example:3128";
+    const r = await runCheck(check("echo proxy=$HTTPS_PROXY; exit 1"), dir);
+    expect(r.passed).toBe(false);
+    expect(r.outputTail).toBe("proxy=[redacted HTTPS_PROXY]\n");
+  });
+
+  it("redacts the password alone, raw and percent-decoded, and the lower-case variables", async () => {
+    process.env.http_proxy = "http://bob:s%40fe-pass-word@proxy.example:8080";
+    const r = await runCheck(check('echo "raw s%40fe-pass-word decoded s@fe-pass-word"'), dir);
+    expect(r.outputTail).toBe("raw [redacted http_proxy password] decoded [redacted http_proxy password]\n");
+  });
+
+  it("strips user:pass@ from any URL in the output, even one from no variable", async () => {
+    const r = await runCheck(
+      check('echo "db postgres://admin:hunter2@db.internal/prod git https://x-token@github.com/o/r.git plain https://example.com/a@b ok"'),
+      dir,
+    );
+    expect(r.outputTail).toBe("db postgres://[redacted]@db.internal/prod git https://[redacted]@github.com/o/r.git plain https://example.com/a@b ok\n");
+    expect(r.outputTail).not.toContain("hunter2");
+  });
+
+  it("strips userinfo split across many small writes", async () => {
+    const url = "http://carol:pw@proxy.example:3128";
+    const script = `const u=${JSON.stringify(url)}; let i=0; const t=setInterval(()=>{ if(i<u.length){process.stdout.write(u[i++]);} else { clearInterval(t); process.stdout.write("\\n" + "x".repeat(2000) + "\\n"); } }, 1);`;
+    const r = await runCheck(check(`node -e '${script}'`), dir);
+    expect(r.outputTail).toContain("http://[redacted]@proxy.example:3128");
+    expect(r.outputTail).not.toContain("carol");
+  });
+
+  it("redacts the longest value first, so one check_env value inside another leaves no fragment", async () => {
+    process.env.LONGRUN_TEST_SHORT = "inner-value-1234";
+    process.env.LONGRUN_TEST_LONG = "prefix-inner-value-1234-suffix-abcdef";
+    try {
+      const r = await runCheck(check('echo "$LONGRUN_TEST_LONG"'), dir, { env: ["LONGRUN_TEST_SHORT", "LONGRUN_TEST_LONG"] });
+      expect(r.outputTail).toBe("[redacted LONGRUN_TEST_LONG]\n");
+    } finally {
+      delete process.env.LONGRUN_TEST_SHORT;
+      delete process.env.LONGRUN_TEST_LONG;
+    }
+  });
+});

@@ -69,11 +69,29 @@ describe("cli backend", () => {
     expect(argv[argv.indexOf("--mcp-config") + 1]).toBe("/etc/mcp.json");
     expect(argv.join(" ")).not.toContain("bypassPermissions");
     const allowed = argv.slice(argv.indexOf("--allowedTools") + 1, argv.indexOf("--disallowedTools"));
-    expect(allowed).toEqual(["Read", "Glob", "Grep", "Write", "Edit", "Bash(npm test:*)"]);
+    // File tools are approved only inside the session's cwd; a bare Read or Edit would approve any path.
+    expect(allowed).toEqual(["Read(./**)", "Edit(./**)", "Bash(npm test:*)"]);
     const disallowed = argv.slice(argv.indexOf("--disallowedTools") + 1, argv.indexOf("--append-system-prompt"));
     expect(disallowed).toEqual(["Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "WebFetch", "WebSearch"]);
     expect(call.env.ANTHROPIC_BASE_URL).toBeNull();
     expect(call.cwd).toBe(dir);
+  });
+
+  it("loads only the user's settings in every session, so repo hooks, env and CLAUDE.md never apply", async () => {
+    for (const over of [
+      { role: "planner" as const, tools: "read" as const },
+      { role: "worker" as const, tools: "edit" as const },
+      { role: "evaluator" as const, tools: "check" as const },
+    ]) {
+      await backend("success").run(req(dir, over));
+      const { argv } = JSON.parse(readFileSync(out, "utf8")) as { argv: string[] };
+      const at = argv.indexOf("--setting-sources");
+      expect(at).toBeGreaterThan(0);
+      expect(argv[at + 1]).toBe("user");
+      expect(argv.filter((a) => a === "--setting-sources")).toHaveLength(1);
+      // Before the variadic tool lists, so it cannot be read as one more tool name.
+      expect(at).toBeLessThan(argv.indexOf("--allowedTools"));
+    }
   });
 
   it("strips ANTHROPIC_BASE_URL unless extraEnv sets it", async () => {

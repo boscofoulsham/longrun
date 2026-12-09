@@ -28,17 +28,41 @@ export function scrubSecrets(text: string): string {
   return out;
 }
 
+// Which built-in tools exist in a session (passed as --tools / `tools`). A tool not named here does not
+// exist at all, so NotebookEdit, the web tools, Task and the rest cannot be called.
 const READ_TOOLS = ["Read", "Glob", "Grep"];
 const EDIT_TOOLS = ["Write", "Edit"];
+
+/**
+ * The pre-approval rules for file tools, scoped to the session's working directory (a worker's worktree, or
+ * the planner's or evaluator's checkout).
+ * A bare `Read` or `Edit` rule would approve any path on the machine. In Claude Code, `Read(...)` rules
+ * also govern Glob and Grep, and `Edit(...)` rules govern Write as well as Edit (a `Write(...)` rule
+ * matches nothing), so these two rules cover all five tools. Under `--permission-mode dontAsk` anything
+ * no rule approves is denied, so a path outside the working directory, `..` included and symlinks
+ * resolved, is refused. Checked with Claude Code 2.1.340 (scripts/verify-claude-isolation.ts).
+ */
+export const READ_RULES: readonly string[] = ["Read(./**)"];
+export const EDIT_RULES: readonly string[] = ["Edit(./**)"];
+
+/**
+ * Which Claude Code settings files agent sessions load. "user" is ~/.claude/settings.json, written by the
+ * user, which can hold what their own login or gateway needs (apiKeyHelper, proxy env). "project" and
+ * "local" are files in the repo, which the repo's author or a worker controls: their hooks would run before
+ * approval and their `env` could redirect the API key. Claude Code ties project CLAUDE.md discovery to
+ * the project source, so leaving it out also stops CLAUDE.md and AGENTS.md files in the repo reaching any session.
+ */
+export const SETTING_SOURCES: readonly string[] = ["user"];
 
 /**
  * Denied whatever the profile. This is a PREFIX rule on the command text, not a control. It stops the
  * plain forms (`git push origin main`) and nothing cleverer: `git -C . push`, `env git push` or a
  * script that runs git all bypass it. The controls that hold are in the harness (ownership enforcement,
- * integrity checks on every commit it merges, no push anywhere in longrun) and in `agentEnv` below
- * (no credentials in the agent's environment, so a push has nothing to authenticate with). Allowed
- * check commands also run code the worker wrote, so the edit profile is close to a shell; for
- * untrusted goals use a container.
+ * integrity checks on every commit it merges, no push anywhere in longrun) and in `agentEnv` below,
+ * which keeps token variables such as GH_TOKEN out of the agent's environment. That does not make a
+ * push impossible: HOME is passed, so code a check runs can use the user's SSH keys and git credential
+ * helpers. Allowed check commands also run code the worker wrote, so the edit profile is close to a
+ * shell; for untrusted goals use a container.
  */
 export const ALWAYS_DISALLOWED = [
   "Bash(git push:*)",
@@ -126,21 +150,28 @@ function bashRule(command: string): string {
   return `Bash(${escaped}:*)`;
 }
 
-export function toolsFor(profile: ToolProfile, allowedCommands: string[]): { allowed: string[]; disallowed: string[] } {
-  const allowed = [...READ_TOOLS];
-  if (profile === "edit") allowed.push(...EDIT_TOOLS);
+/**
+ * The tools a profile gets. `tools` names the built-in tools that exist; `allowed` pre-approves them, file
+ * tools only inside the working directory and Bash only for commands that start with an allowed prefix.
+ */
+export function toolsFor(
+  profile: ToolProfile,
+  allowedCommands: string[],
+): { tools: string[]; allowed: string[]; disallowed: string[] } {
+  const tools = [...READ_TOOLS];
+  const allowed = [...READ_RULES];
+  if (profile === "edit") {
+    tools.push(...EDIT_TOOLS);
+    allowed.push(...EDIT_RULES);
+  }
   if (profile === "check" || profile === "edit") {
     for (const cmd of allowedCommands) {
       const rule = bashRule(cmd);
       if (!allowed.includes(rule)) allowed.push(rule);
     }
+    if (allowed.some((r) => r.startsWith("Bash("))) tools.push("Bash");
   }
-  return { allowed, disallowed: [...ALWAYS_DISALLOWED] };
-}
-
-/** The built-in tool names behind a list of rules: `Bash(npm test:*)` becomes `Bash`. */
-export function builtInTools(rules: string[]): string[] {
-  return [...new Set(rules.map((t) => t.replace(/\(.*$/s, "")))];
+  return { tools, allowed, disallowed: [...ALWAYS_DISALLOWED] };
 }
 
 const ARGS_LIMIT = 2000;
