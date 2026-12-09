@@ -18,6 +18,7 @@ import {
 import {
   createBackendFor,
   defaultContractPath,
+  interruptOnSignals,
   progressReporter,
   readContract,
   readPlanSidecar,
@@ -64,30 +65,6 @@ export interface BuildRun {
   keepWorktrees: boolean;
   /** What planning cost, from plan() or the plan sidecar. */
   planner?: PlannerSpend;
-}
-
-/**
- * Turns the first SIGINT or SIGTERM into controller.abort(), so the run stops cleanly (running sessions
- * and checks are aborted, worktrees removed, summary written); a second one exits at once with 130.
- * Returns the function that removes the handlers.
- */
-export function interruptOnSignals(controller: AbortController, out: Output, exit: (code: number) => void = (code) => process.exit(code)): () => void {
-  let received = 0;
-  const handler = (signal: NodeJS.Signals): void => {
-    received += 1;
-    if (received > 1) {
-      exit(130);
-      return;
-    }
-    out.warn(`${signal}: stopping once the running sessions and checks end. Send it again to quit at once.`);
-    controller.abort();
-  };
-  process.on("SIGINT", handler);
-  process.on("SIGTERM", handler);
-  return () => {
-    process.off("SIGINT", handler);
-    process.off("SIGTERM", handler);
-  };
 }
 
 export interface BuildOutcome {

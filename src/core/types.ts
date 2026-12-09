@@ -64,7 +64,7 @@ export interface OwnershipViolation {
   session: number;
   /** Repo-relative paths that were outside the worker's ownership, reserved, or symlinks. */
   paths: string[];
-  reason: "unowned" | "reserved" | "symlink" | "submodule";
+  reason: "unowned" | "reserved" | "symlink" | "submodule" | "case_collision";
 }
 
 export interface WorkerSessionRecord {
@@ -100,6 +100,11 @@ export interface RoundRecord {
   integrationHead?: string;
   /** One entry per harness merge this round: the accepted worker commit and the merge commit made from it. */
   merges?: Array<{ workerId: string; workerCommit: string; commit: string }>;
+  /**
+   * Accepted worker commits that conflicted with the integration branch and were not merged: failing
+   * items of the round, routed back to their worker, which retries on the new integration head next round.
+   */
+  mergeConflicts?: Array<{ workerId: string; workerCommit: string; paths: string[] }>;
 }
 
 /** merge_failed: `longrun merge` made the result branch but a check failed when rerun there. */
