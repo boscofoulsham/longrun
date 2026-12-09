@@ -2,6 +2,7 @@
 import type { AgentBackend } from "./types.ts";
 import { BackendError } from "./types.ts";
 import { createCliBackend } from "./cli.ts";
+import { createRelayBackend } from "./relay.ts";
 import { createReplayBackend } from "./replay.ts";
 import { withRecorder } from "./recorder.ts";
 import type { RecorderMeta } from "./recorder.ts";
@@ -9,8 +10,12 @@ import { createScriptedBackend, loadScript } from "./scripted.ts";
 import { createSdkBackend } from "./sdk.ts";
 
 export interface BackendSpec {
-  name: "sdk" | "cli" | "replay" | "scripted";
+  name: "sdk" | "cli" | "replay" | "scripted" | "relay";
   recording?: string;
+  /** Directory for relay request and result files (--backend relay). */
+  relayDir?: string;
+  /** Who answers relay requests, recorded as the model (e.g. "claude-sonnet-5-5 (Claude Code subagent)"). */
+  relayLabel?: string;
   script?: string;
   record?: string;
   recordMeta?: RecorderMeta;
@@ -37,6 +42,10 @@ export async function createBackend(spec: BackendSpec): Promise<AgentBackend & {
     case "scripted":
       if (!spec.script) throw new BackendError("bad_spec", "The scripted backend needs a script file");
       base = createScriptedBackend(await loadScript(spec.script));
+      break;
+    case "relay":
+      if (!spec.relayDir) throw new BackendError("bad_spec", "The relay backend needs a relay directory");
+      base = createRelayBackend({ dir: spec.relayDir, ...(spec.relayLabel ? { label: spec.relayLabel } : {}) });
       break;
     default:
       throw new BackendError("bad_spec", `Unknown backend "${String((spec as { name: unknown }).name)}"`);

@@ -52,6 +52,7 @@ export async function createBackendFor(choice: BackendChoice, io: Io, goal: stri
   if (choice.script) spec.script = resolveFrom(io, choice.script);
   if (choice.claudePath) spec.claudePath = resolveFrom(io, choice.claudePath);
   if (choice.mcpConfig) spec.mcpConfig = resolveFrom(io, choice.mcpConfig);
+  if (choice.relayDir) spec.relayDir = resolveFrom(io, choice.relayDir);
   if (choice.record) {
     const dir = resolveFrom(io, choice.record);
     spec.record = dir;

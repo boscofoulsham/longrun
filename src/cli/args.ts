@@ -42,17 +42,22 @@ export const REPO_OPTION: Record<string, OptionSpec> = {
   help: { type: "boolean", description: "Show this help" },
 };
 
-export const BACKEND_NAMES = ["sdk", "cli", "replay", "scripted"] as const;
+export const BACKEND_NAMES = ["sdk", "cli", "replay", "scripted", "relay"] as const;
 export type BackendName = (typeof BACKEND_NAMES)[number];
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
 
 export const BACKEND_OPTIONS: Record<string, OptionSpec> = {
-  backend: { type: "string", value: "sdk|cli|replay|scripted", description: "Agent backend (default: cli)" },
+  backend: { type: "string", value: "sdk|cli|replay|scripted|relay", description: "Agent backend (default: cli)" },
   model: { type: "string", value: "<id>", description: `Model id (default: ${DEFAULT_MODEL})` },
   recording: { type: "string", value: "<dir>", description: "Recording directory to replay (--backend replay)" },
   script: { type: "string", value: "<file>", description: "Scripted session file (--backend scripted)" },
   record: { type: "string", value: "<dir>", description: "Record this run's sessions into <dir> for replay" },
   "claude-path": { type: "string", value: "<path>", description: "Path to the claude binary (--backend cli)" },
+  "relay-dir": {
+    type: "string",
+    value: "<dir>",
+    description: "Where relay requests are written and results read (--backend relay; another agent answers them)",
+  },
   "mcp-config": {
     type: "string",
     value: "<path>",
@@ -134,6 +139,7 @@ export interface BackendChoice {
   record?: string;
   claudePath?: string;
   mcpConfig?: string;
+  relayDir?: string;
 }
 
 /** Reads and cross-checks the backend options. Paths are returned as given; the caller resolves them. */
@@ -153,6 +159,14 @@ export function backendChoice(values: Values): BackendChoice {
   if (record !== undefined) choice.record = record;
   if (claudePath !== undefined) choice.claudePath = claudePath;
   if (mcpConfig !== undefined) choice.mcpConfig = mcpConfig;
+  const relayDir = str(values, "relay-dir");
+  if (relayDir !== undefined) choice.relayDir = relayDir;
+  if (choice.name === "relay" && !relayDir) {
+    throw new CliError("--backend relay needs --relay-dir <dir>", { exitCode: 2 });
+  }
+  if (relayDir && choice.name !== "relay") {
+    throw new CliError("--relay-dir only applies to --backend relay", { exitCode: 2 });
+  }
   if (choice.name === "replay" && !recording) {
     throw new CliError("--backend replay needs --recording <dir>", { exitCode: 2 });
   }
