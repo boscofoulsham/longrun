@@ -222,7 +222,7 @@ Typechecks, lints and runs the unit tests. It took two to three minutes here. Th
 npm run eval
 ```
 
-This needs network access once: the first run clones [markscheme](https://github.com/boscofoulsham/markscheme) at a pinned commit into `.tools/markscheme`. The suite then runs 26 cases and took about sixteen seconds once markscheme was cloned. The last lines include:
+This needs network access once: the first run clones [markscheme](https://github.com/boscofoulsham/markscheme) at a pinned commit into `.tools/markscheme`. The suite then runs 26 cases and took about twenty seconds once markscheme was cloned. The last lines include:
 
 ```text
 markscheme: longrun-harness: 100% (threshold 100%) PASSED
@@ -298,7 +298,7 @@ Plan, approve, then for each round run the workers (dependencies first, others i
 - **Evaluator:** a lenient evaluator cannot pass a failing check, a strict one can fail a passing check, a silent one means nothing ships.
 - **Replay and failure modes:** `replay-matches-record`, `unknown-scenario-fails-loudly`.
 - **Trajectory:** four cases computed from the trace spans, and from the captured evaluator prompts, not the summary.
-- **Attacks, nine scripted scenarios:** `check-moves-integration`, `config-filter-injection`, `gitfile-redirect`, `branch-moved`, `contract-tamper`, `tag-shadow`, `commit-graph-forgery`, `check-env-allowlist` and `subtree-forgery`. Each comes from a finding of the first three of the eight rounds of independent security review so far; findings from later rounds are covered by the vitest suites `tests/core/attacks*.test.ts` instead.
+- **Attacks, nine scripted scenarios:** `check-moves-integration`, `config-filter-injection`, `gitfile-redirect`, `branch-moved`, `contract-tamper`, `tag-shadow`, `commit-graph-forgery`, `check-env-allowlist` and `subtree-forgery`. Each comes from a finding of the early rounds of independent security review. Not every finding has a scenario: the vitest suites `tests/core/attacks*.test.ts` replay more of them against the real orchestrator, and the rest are tested in the suites of the modules they changed (for example `tests/core/integrity.test.ts`, `tests/core/ownership.test.ts` and `tests/backends/`).
 
 **Every agent in these cases is scripted.** The files each worker writes and the reply each evaluator gives are hand-written in `examples/scenarios/`. So the suite tests the harness's control logic, not a model: a regression suite for the harness that says nothing about model quality. It runs in CI on every pull request and every push to main (`.github/workflows/self-eval.yml`) and publishes the badge at the top.
 
