@@ -1,6 +1,6 @@
 // A small git wrapper. Every call is execFile("git", args) with no shell, so no argument is ever
-// interpreted by a shell, and every call carries config overrides that stop repository-controlled
-// code from running inside the harness's own git commands.
+// interpreted by a shell, and every call carries config overrides and an environment that stop
+// repository-controlled code from running inside the harness's own git commands with the user's secrets.
 import { execFile } from "node:child_process";
 
 export class GitError extends Error {
@@ -26,6 +26,12 @@ export interface GitOptions {
   cwd: string;
   timeoutMs?: number;
   input?: string;
+  /**
+   * The worktree's admin directory, recorded when the harness created it. When set, git runs with
+   * --git-dir=<gitDir> --work-tree=<cwd>, so a `.git` file that something in the worktree replaced
+   * (pointing git at a directory with its own config, filters and hooks) is never read.
+   */
+  gitDir?: string;
 }
 
 export const LONGRUN_NAME = "longrun";
@@ -34,13 +40,25 @@ export const LONGRUN_EMAIL = "longrun@localhost";
 /** -c flags for commits and merges made by the harness: fixed identity, never signed. */
 export const IDENTITY_CONFIG = ["-c", `user.name=${LONGRUN_NAME}`, "-c", `user.email=${LONGRUN_EMAIL}`, "-c", "commit.gpgsign=false"];
 
-// Applied to every invocation. Hooks live in .git, which no worker commit can touch, but a worker
-// with a shell shares the hooks directory with the main repo, so never run them. fsmonitor is also a
-// configured command, so switch it off too. quotePath=false keeps non-ASCII names as they are.
-const BASE_CONFIG = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false"];
+// Applied to every invocation. Hooks are shared by every worktree of the repo, so never run them.
+// fsmonitor is a configured command, so switch it off too. The global attributes file is outside the
+// repo, where a worker's code could write `* filter=x`; ignore it (the repo's own config and
+// info/attributes are hashed and verified instead, see integrity.ts). quotePath=false keeps non-ASCII
+// names as they are.
+const BASE_CONFIG = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.attributesFile=/dev/null",
+  "-c",
+  "core.quotePath=false",
+];
 
-// Variables that would point git at a different repository, index or diff program than the cwd
-// implies (they are set, for example, when the harness itself runs inside a git hook).
+// Variables that would point git at a different repository, index, object store or diff program than
+// the cwd implies (they are set, for example, when the harness itself runs inside a git hook), or that
+// would swap objects for others.
 const STRIPPED_ENV = [
   "GIT_DIR",
   "GIT_WORK_TREE",
@@ -51,15 +69,39 @@ const STRIPPED_ENV = [
   "GIT_NAMESPACE",
   "GIT_PREFIX",
   "GIT_EXTERNAL_DIFF",
+  "GIT_REPLACE_REF_BASE",
+  "GIT_GRAFT_FILE",
+  "GIT_SHALLOW_FILE",
   "GIT_AUTHOR_NAME",
   "GIT_AUTHOR_EMAIL",
   "GIT_COMMITTER_NAME",
   "GIT_COMMITTER_EMAIL",
 ];
 
-function gitEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+const SECRET_NAMES = new Set(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"]);
+const SECRET_SUFFIXES = ["_TOKEN", "_KEY", "_SECRET", "_PASSWORD"];
+
+/** True for environment variable names that must not reach a check or a harness git command. Case-insensitive. */
+export function isSecretEnvName(name: string): boolean {
+  const upper = name.toUpperCase();
+  return SECRET_NAMES.has(upper) || SECRET_SUFFIXES.some((s) => upper.endsWith(s));
+}
+
+/** A copy of `base` without secrets (see isSecretEnvName) and without unset values. */
+export function withoutSecrets(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(base)) {
+    if (value !== undefined && !isSecretEnvName(name)) env[name] = value;
+  }
+  return env;
+}
+
+/** The environment of every harness git command: no secrets, no repository redirects, no replace refs. */
+export function gitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = withoutSecrets(base);
   for (const name of STRIPPED_ENV) delete env[name];
+  // refs/replace/* can make a sha the harness verified resolve to different content.
+  env.GIT_NO_REPLACE_OBJECTS = "1";
   env.GIT_TERMINAL_PROMPT = "0";
   env.LC_ALL = "C";
   return env;
@@ -73,7 +115,7 @@ export function git(args: string[], opts: GitOptions): Promise<GitResult> {
   return new Promise((resolve, reject) => {
     const child = execFile(
       "git",
-      [...BASE_CONFIG, ...args],
+      [...BASE_CONFIG, ...(opts.gitDir !== undefined ? [`--git-dir=${opts.gitDir}`, `--work-tree=${opts.cwd}`] : []), ...args],
       {
         cwd: opts.cwd,
         env: gitEnv(),
@@ -114,8 +156,12 @@ export function assertNotOption(kind: string, value: string): void {
   }
 }
 
-export function headCommit(cwd: string): Promise<string> {
-  return gitOk(["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"], { cwd });
+export function headCommit(cwd: string, gitDir?: string): Promise<string> {
+  return gitOk(["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"], at(cwd, gitDir));
+}
+
+function at(cwd: string, gitDir: string | undefined): GitOptions {
+  return gitDir !== undefined ? { cwd, gitDir } : { cwd };
 }
 
 /** Resolves a branch, tag or commit to a full commit sha. */
@@ -125,15 +171,43 @@ export async function resolveRef(cwd: string, ref: string): Promise<string> {
 }
 
 /** Stages everything (git add -A) and commits as "longrun <longrun@localhost>" with signing off. Returns the sha, or null if there was nothing to commit. */
-export async function commitAll(cwd: string, message: string): Promise<string | null> {
-  await gitOk(["add", "-A"], { cwd });
+export async function commitAll(cwd: string, message: string, gitDir?: string): Promise<string | null> {
+  const where = at(cwd, gitDir);
+  await gitOk(["add", "-A"], where);
   // Exit 0: nothing staged. Exit 1: something staged. Anything else is an error.
-  const staged = await git(["diff", "--cached", "--quiet", "--ignore-submodules=none"], { cwd });
+  const staged = await git(["diff", "--cached", "--quiet", "--ignore-submodules=none"], where);
   if (staged.code === 0) return null;
   if (staged.code !== 1) throw new GitError(["diff", "--cached", "--quiet"], staged.code, staged.stderr);
   // The message goes on stdin so nothing in it can be read as an option.
-  await gitOk([...IDENTITY_CONFIG, "commit", "--no-verify", "--quiet", "--allow-empty-message", "--file=-"], { cwd, input: message });
-  return headCommit(cwd);
+  await gitOk([...IDENTITY_CONFIG, "commit", "--no-verify", "--quiet", "--allow-empty-message", "--file=-"], { ...where, input: message });
+  return headCommit(cwd, gitDir);
+}
+
+/**
+ * Moves refs/heads/<branch> from `expected` to `to` atomically: git refuses if the ref no longer
+ * points at `expected` (compare-and-swap), so a ref something else moved is never silently overwritten.
+ * Pass null as `expected` to create the ref, which then must not exist.
+ */
+export async function moveBranch(repoDir: string, branch: string, to: string, expected: string | null): Promise<void> {
+  assertNotOption("branch", branch);
+  assertSha(to);
+  if (expected !== null) assertSha(expected);
+  const old = expected ?? "0".repeat(to.length);
+  await gitOk(["update-ref", "--no-deref", "-m", "longrun", `refs/heads/${branch}`, to, old], { cwd: repoDir });
+}
+
+/** The commit a branch points at, or null if it does not exist. Never peels tags or follows HEAD. */
+export async function branchCommit(repoDir: string, branch: string): Promise<string | null> {
+  assertNotOption("branch", branch);
+  const r = await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/heads/${branch}`], { cwd: repoDir });
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Throws unless `value` is a full commit or object id. */
+export function assertSha(value: string): void {
+  if (!SHA.test(value)) throw new GitError([], null, "", `expected a full object id, got ${JSON.stringify(value)}`);
 }
 
 export interface ChangedPath {

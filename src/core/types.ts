@@ -96,9 +96,14 @@ export interface RoundRecord {
   evaluatorOk: boolean;
   evaluatorSummary: string;
   passed: boolean;
+  /** The integration commit the checks and the evaluator ran on, pinned in memory, never re-read from the branch. */
+  integrationHead?: string;
+  /** One entry per harness merge this round: the accepted worker commit and the merge commit made from it. */
+  merges?: Array<{ workerId: string; workerCommit: string; commit: string }>;
 }
 
-export type RunStatus = "planned" | "building" | "evaluating" | "passed" | "failed" | "budget_exhausted" | "merged";
+/** merge_failed: `longrun merge` made the result branch but a check failed when rerun there. */
+export type RunStatus = "planned" | "building" | "evaluating" | "passed" | "failed" | "budget_exhausted" | "merged" | "merge_failed";
 
 export type StopReason =
   | "all_checks_passed"
@@ -107,7 +112,9 @@ export type StopReason =
   | "budget_tokens"
   | "budget_wall_clock"
   | "no_progress"
-  | "error";
+  | "error"
+  /** Something an untrusted step could change (a branch, git config, a run file) was not as the harness left it. */
+  | "integrity";
 
 export interface RoleCost {
   costUsd: number;
@@ -135,4 +142,10 @@ export interface RunSummary {
   totals: RoleCost;
   /** Set by merge: the branch the result was merged into locally and the final check runs. */
   merge?: { into: string; commit: string; checks: CheckRun[]; passed: boolean };
+  /** SHA-256 of the frozen contract.yaml. merge and evaluate refuse a run whose contract no longer matches. */
+  contractSha256?: string;
+  /** The per-run directory under the system temp dir that held the worktrees, outside the repository. */
+  workDir?: string;
+  /** Set when the run stopped with stopReason "integrity": after which step, what had changed, and which branches were put back. */
+  integrity?: { step: string; problems: string[]; restored: string[] };
 }

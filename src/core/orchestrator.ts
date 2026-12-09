@@ -1,32 +1,41 @@
-// The build loop (DESIGN.md 3.8), the standalone re-evaluation behind `longrun evaluate`, and merge.
-// Every run lives in <repo>/.longrun/runs/<runId>/; every worker works in its own worktree on its own
-// branch; only commits that pass the ownership check are merged into the integration branch; and a
-// round passes only when the harness's check runs and an independent evaluator both say pass.
+// The build loop (DESIGN.md 3.8). Run files live in <repo>/.longrun/runs/<runId>/; worktrees live in a
+// per-run directory under the system temp dir. Every worker works in its own worktree on its own branch;
+// only commits that pass the ownership check are merged, by sha and without a worktree, into the
+// integration branch, which the harness moves only with a compare-and-swap; checks and the evaluator run
+// in throwaway checkouts of a pinned commit; and after every untrusted step (worker session, check,
+// evaluator session) the run guard verifies that branches, git config and run files are as the harness
+// left them, stopping the run with "integrity" if not. evaluateRun and mergeRun live in their own modules.
 import { randomBytes } from "node:crypto";
-import { appendFile, lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentBackend, AgentRequest, AgentResult, AgentRole, Usage } from "../backends/types.ts";
-import { ContractError, loadContract, saveContract } from "../contract/schema.ts";
-import type { Check, Contract, Worker } from "../contract/schema.ts";
+import { ContractError, saveContract } from "../contract/schema.ts";
+import type { Contract, Worker } from "../contract/schema.ts";
 import { estimateCostUsd } from "../trace/cost.ts";
-import { NULL_TRACER } from "../trace/types.ts";
 import type { SpanHandle, Tracer } from "../trace/types.ts";
-import { BudgetTracker } from "./budget.ts";
+import { BudgetTracker, emptyCost } from "./budget.ts";
 import type { BudgetStop } from "./budget.ts";
 import { runAgentSession } from "./session.ts";
 import type { SessionHooks, SessionOutcome } from "./session.ts";
-import { runCheck } from "./checks.ts";
 import { evaluate } from "./evaluator.ts";
-import { changedPaths, commitAll, git, gitOk, headCommit, resolveRef } from "./git.ts";
+import { exists, json, writeAtomic } from "./fs.ts";
+import { changedPaths, commitAll, git, gitOk, headCommit, moveBranch, resolveRef } from "./git.ts";
 import { synthesiseHandoff, takeHandoff } from "./handoff.ts";
+import { IntegrityError, RunGuard, harnessMergeMessage, sha256 } from "./integrity.ts";
 import { checkOwnership, validateOwnershipLayout } from "./ownership.ts";
-import { buildWorkerPrompt, workerSystemPrompt } from "./prompts.ts";
+import { buildWorkerPrompt, newFenceNonce, workerSystemPrompt } from "./prompts.ts";
 import type { WorkerFeedbackItem } from "./prompts.ts";
-import type { CheckRun, Handoff, OwnershipViolation, RoleCost, RoundRecord, RunSummary, StopReason, WorkerSessionRecord } from "./types.ts";
-import { createBranch, createWorktree, ensureExcluded, mergeBranch, removeWorktree } from "./worktree.ts";
+import { SUMMARY_FORMAT, assertRunId, formatEvaluatorTexts, makeWorkDir, runDirFor, runPinnedChecks } from "./run-dir.ts";
+import type { Handoff, OwnershipViolation, RoundRecord, RunSummary, StopReason, WorkerSessionRecord } from "./types.ts";
+import { addDetachedWorktree, createBranch, createWorktree, ensureExcluded, mergeCommits, removeWorktree, restoreGitfile } from "./worktree.ts";
+import type { WorktreeInfo } from "./worktree.ts";
 
-const DEFAULT_SESSION_TIMEOUT_MS = 30 * 60_000;
-const SUMMARY_FORMAT = "longrun.summary/v1";
+export { runDirFor } from "./run-dir.ts";
+export { evaluateRun } from "./evaluate-run.ts";
+export { mergeRun } from "./merge-run.ts";
+export type { MergeOptions } from "./merge-run.ts";
+
+export const DEFAULT_SESSION_TIMEOUT_MS = 30 * 60_000;
 
 export interface SessionEvent {
   kind: "session";
@@ -65,14 +74,6 @@ export interface BuildOptions {
   estimateCost?: (model: string, usage: Usage) => number | undefined;
 }
 
-export interface MergeOptions {
-  repoDir: string;
-  runId: string;
-  into?: string;
-  force?: boolean;
-  tracer?: Tracer;
-}
-
 /** Thrown by the budget check before a session; caught by runBuild, which stops the run. */
 export class BudgetStopError extends Error {
   readonly reason: BudgetStop;
@@ -87,18 +88,6 @@ export class BudgetStopError extends Error {
 export function newRunId(now: number = Date.now()): string {
   const stamp = new Date(now).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-");
   return `${stamp}-${randomBytes(2).toString("hex")}`;
-}
-
-/** <repoDir>/.longrun/runs/<runId> */
-export function runDirFor(repoDir: string, runId: string): string {
-  return join(repoDir, ".longrun", "runs", runId);
-}
-
-function assertRunId(runId: string): void {
-  // The run id becomes a directory name and part of branch names.
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(runId)) {
-    throw new Error(`invalid run id ${JSON.stringify(runId)}: use letters, digits, "-" and "_" only`);
-  }
 }
 
 /**
@@ -152,65 +141,10 @@ export function commandsForWorker(contract: Contract, workerId: string): string[
   return [...new Set(contract.checks.filter((c) => c.deliverables.some((d) => mine.has(d))).map((c) => c.run))];
 }
 
-const emptyCost = (): RoleCost => ({ costUsd: 0, inputTokens: 0, outputTokens: 0, sessions: 0, durationMs: 0 });
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Writes via a temporary file and rename, so a reader never sees half a file. */
-async function writeAtomic(path: string, text: string): Promise<void> {
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, text, "utf8");
-  await rename(tmp, path);
-}
-
-const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
-
-/** Runs each check in order and traces it as an execute_tool span named acceptance_check:<id>. */
-async function runTracedChecks(checks: Check[], cwd: string, tracer: Tracer, parent: SpanHandle, now: () => number, round?: number): Promise<CheckRun[]> {
-  const runs: CheckRun[] = [];
-  for (const check of checks) {
-    const startMs = now();
-    const span = tracer.start(
-      "execute_tool",
-      {
-        "gen_ai.tool.name": `acceptance_check:${check.id}`,
-        "gen_ai.tool.call.arguments": check.run,
-        ...(round !== undefined ? { "longrun.round": round } : {}),
-      },
-      parent,
-      startMs,
-    );
-    const run = await runCheck(check, cwd);
-    tracer.end(
-      span,
-      {
-        "longrun.check_passed": run.passed,
-        "longrun.exit_code": run.exitCode,
-        ...(run.passed ? {} : { "error.type": run.timedOut ? "timeout" : "check_failed" }),
-      },
-      Math.max(now(), startMs + run.durationMs),
-    );
-    runs.push(run);
-  }
-  return runs;
-}
-
-/** Puts a worktree back to a commit: tracked files reset, untracked and ignored files removed. */
-async function resetWorktree(cwd: string, commit: string): Promise<void> {
-  await gitOk(["reset", "--hard", "--quiet", commit], { cwd });
-  await gitOk(["clean", "-fdx", "--quiet"], { cwd });
-}
-
-async function addDetachedWorktree(repoDir: string, path: string, commit: string): Promise<void> {
-  await removeWorktree(repoDir, path);
-  await gitOk(["worktree", "add", "--quiet", "--detach", path, commit], { cwd: repoDir });
+/** Puts a worktree back to a commit: tracked files reset, untracked and ignored files and nested repositories removed. */
+async function resetWorktree(wt: WorktreeInfo, commit: string): Promise<void> {
+  await gitOk(["reset", "--hard", "--quiet", commit], { cwd: wt.path, gitDir: wt.gitDir });
+  await gitOk(["clean", "-ffdx", "--quiet"], { cwd: wt.path, gitDir: wt.gitDir });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -219,22 +153,24 @@ async function addDetachedWorktree(repoDir: string, path: string, commit: string
 interface RunContext {
   opts: BuildOptions;
   contract: Contract;
+  contractSha256: string;
   repoDir: string;
   runId: string;
   runDir: string;
-  worktreesDir: string;
+  /** <tmp>/longrun-<runId>-<random>: every worktree of the run, outside the repository. */
+  workDir: string;
   integrationBranch: string;
-  integrationWt: string;
   baseCommit: string;
   now: () => number;
   root: SpanHandle;
   budget: BudgetTracker;
   hooks: SessionHooks;
+  guard: RunGuard;
   summary: RunSummary;
   /** The round in progress, recorded in the summary when it ends (or when the run stops part way). */
   current: RoundRecord | null;
-  /** Worktree paths created by this run, removed when it ends. */
-  worktrees: Set<string>;
+  /** Worktrees created by this run and still on disk, by path, removed when it ends. */
+  worktrees: Map<string, WorktreeInfo>;
   /** Final text of every evaluator session, by session key. */
   evaluatorTexts: Map<string, string>;
   progress: (line: string) => Promise<void>;
@@ -261,8 +197,18 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
 
   await ensureExcluded(repoDir);
   const baseCommit = await resolveRef(repoDir, contract.base);
-  for (const dir of ["handoffs", "checks", "evaluator", "worktrees"]) await mkdir(join(runDir, dir), { recursive: true });
-  await saveContract(join(runDir, "contract.yaml"), contract);
+  for (const dir of ["handoffs", "checks", "evaluator"]) await mkdir(join(runDir, dir), { recursive: true });
+  const contractPath = join(runDir, "contract.yaml");
+  await saveContract(contractPath, contract);
+  const contractSha256 = sha256(await readFile(contractPath));
+  const integrationBranch = `longrun/${runId}/integration`;
+  await createBranch(repoDir, integrationBranch, baseCommit);
+  const workDir = await makeWorkDir(runId);
+
+  // Snapshot before the first untrusted step: from here on nothing outside the harness may change these.
+  const guard = await RunGuard.create(repoDir, baseCommit);
+  guard.expectBranch(integrationBranch, baseCommit);
+  guard.expectFile(contractPath, contractSha256);
 
   const budget = new BudgetTracker(contract.budgets, now, startedAtMs);
   if (opts.planner) budget.addRole("planner", opts.planner);
@@ -297,7 +243,6 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
     return progressChain;
   };
 
-  const integrationBranch = `longrun/${runId}/integration`;
   const root = opts.tracer.start(
     "invoke_agent",
     {
@@ -315,19 +260,20 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
   const ctx: RunContext = {
     opts,
     contract,
+    contractSha256,
     repoDir,
     runId,
     runDir,
-    worktreesDir: join(runDir, "worktrees"),
+    workDir,
     integrationBranch,
-    integrationWt: join(runDir, "worktrees", "_integration"),
     baseCommit,
     now,
     root,
     budget,
     hooks,
+    guard,
     current: null,
-    worktrees: new Set(),
+    worktrees: new Map(),
     evaluatorTexts,
     progress,
     summary: {
@@ -346,14 +292,14 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
       rounds: [],
       costByRole: { planner: emptyCost(), worker: emptyCost(), evaluator: emptyCost() },
       totals: emptyCost(),
+      contractSha256,
+      workDir,
     },
   };
 
   let failure: unknown = null;
   try {
-    await progress(`run ${runId} started from ${baseCommit.slice(0, 12)} with ${contract.workers.length} worker(s), backend ${opts.backend.name}`);
-    await createWorktree(repoDir, { path: ctx.integrationWt, branch: integrationBranch, from: baseCommit });
-    ctx.worktrees.add(ctx.integrationWt);
+    await progress(`run ${runId} started from ${baseCommit.slice(0, 12)} with ${contract.workers.length} worker(s), backend ${opts.backend.name}; worktrees in ${workDir}`);
     await writeSummary(ctx);
     const end = await buildLoop(ctx);
     ctx.summary.status = end.status;
@@ -362,6 +308,13 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
     if (err instanceof BudgetStopError) {
       ctx.summary.status = "budget_exhausted";
       ctx.summary.stopReason = err.reason;
+    } else if (err instanceof IntegrityError) {
+      ctx.summary.status = "failed";
+      ctx.summary.stopReason = "integrity";
+      const restored = await guard.restoreBranches();
+      ctx.summary.integrity = { step: err.step, problems: err.problems, restored };
+      await progress(`INTEGRITY: after ${err.step}: ${err.problems.join("; ")}`);
+      if (restored.length > 0) await progress(`put back where the harness left them: ${restored.join(", ")}`);
     } else {
       failure = err;
       ctx.summary.status = "failed";
@@ -411,19 +364,38 @@ async function writeSummary(ctx: RunContext): Promise<void> {
   ctx.summary.durationMs = Math.max(0, endMs - Date.parse(ctx.summary.startedAt));
   ctx.summary.costByRole = ctx.budget.byRole();
   ctx.summary.totals = ctx.budget.totals();
-  await writeAtomic(join(ctx.runDir, "summary.json"), json(ctx.summary));
+  const path = join(ctx.runDir, "summary.json");
+  const text = json(ctx.summary);
+  await writeAtomic(path, text);
+  // A summary rewritten by anything else during the run is an integrity failure.
+  ctx.guard.expectFile(path, sha256(text));
 }
 
+async function addWorktree(ctx: RunContext, wt: WorktreeInfo): Promise<WorktreeInfo> {
+  ctx.worktrees.set(wt.path, wt);
+  await ctx.guard.trackWorktree(wt.gitDir);
+  return wt;
+}
+
+async function dropWorktree(ctx: RunContext, path: string): Promise<void> {
+  const wt = ctx.worktrees.get(path);
+  if (!wt) return;
+  ctx.guard.untrackWorktree(wt.gitDir);
+  await removeWorktree(ctx.repoDir, wt.path, { gitDir: wt.gitDir });
+  ctx.worktrees.delete(path);
+}
+
+/** Removes every worktree and then the work dir, unless --keep-worktrees. Never runs git inside a worktree. */
 async function cleanupWorktrees(ctx: RunContext): Promise<void> {
   if (ctx.opts.keepWorktrees) return;
-  for (const path of ctx.worktrees) {
+  for (const path of [...ctx.worktrees.keys()]) {
     try {
-      await removeWorktree(ctx.repoDir, path);
+      await dropWorktree(ctx, path);
     } catch (err) {
       await ctx.progress(`could not remove worktree ${path}: ${(err as Error).message}`);
     }
   }
-  ctx.worktrees.clear();
+  await rm(ctx.workDir, { recursive: true, force: true });
 }
 
 /** Parallel workers finish in any order; records are kept in contract order, then by session. */
@@ -434,10 +406,11 @@ function sortRound(contract: Contract, r: RoundRecord): RoundRecord {
   return r;
 }
 
-/** One evaluator session's text as it is, or each session's text under a header line. */
-function formatEvaluatorTexts(sessions: [key: string, text: string][]): string {
-  if (sessions.length === 1) return sessions[0]?.[1] ?? "";
-  return sessions.map(([key, text]) => `----- ${key} -----\n${text}`).join("\n\n");
+/** The integration commit the harness last set, from memory. */
+function integrationHead(ctx: RunContext): string {
+  const head = ctx.guard.expected(ctx.integrationBranch);
+  if (head === undefined) throw new Error("internal: the integration branch is not tracked");
+  return head;
 }
 
 async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"]; stopReason: StopReason }> {
@@ -459,51 +432,53 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
       evaluatorOk: false,
       evaluatorSummary: "",
       passed: false,
+      merges: [],
     };
     ctx.current = rr;
     ctx.summary.status = "building";
     await ctx.progress(`round ${round}: workers ${[...todo].join(", ") || "(none)"}`);
 
     for (const level of dependencyLevels(contract.workers, todo)) {
-      const from = await headCommit(ctx.integrationWt);
-      const accepted = new Set<string>();
+      const from = integrationHead(ctx);
+      const accepted = new Map<string, string>();
       await runPool(level, ctx.opts.parallel ?? contract.workers.length, async (worker) => {
         const feedback = previous ? feedbackFor(contract, previous, worker.id) : [];
         const out = await runWorkerRound(ctx, rr, worker, round, from, lastHandoffs.get(worker.id) ?? null, feedback);
         if (out.lastHandoff) lastHandoffs.set(worker.id, out.lastHandoff);
-        if (out.accepted) accepted.add(worker.id);
+        if (out.acceptedCommit) accepted.set(worker.id, out.acceptedCommit);
       });
       // Merge in contract order within the level, so the result does not depend on which worker finished first.
       for (const worker of level) {
-        if (!accepted.has(worker.id)) continue;
-        const branch = workerBranch(ctx, worker.id, round);
-        const merged = await mergeBranch(ctx.integrationWt, branch, `longrun: merge ${worker.id} (round ${round})`);
-        if (merged.ok) {
-          rr.mergeOrder.push(worker.id);
-          await ctx.progress(`round ${round}: merged ${worker.id} into the integration branch (${merged.commit.slice(0, 12)})`);
-        } else {
-          await ctx.progress(`round ${round}: could not merge ${worker.id}, conflicts in ${merged.conflicts.join(", ")}; its work is not merged`);
-        }
+        const commit = accepted.get(worker.id);
+        if (commit) await mergeAccepted(ctx, rr, worker.id, commit, round);
       }
     }
     sortRound(contract, rr);
 
-    // Evaluate: the harness runs every check itself, then the evaluator judges a fresh checkout.
+    // Evaluate: the harness runs every check itself, then the evaluator judges a fresh checkout. Both
+    // work on the integration commit pinned in memory, never on whatever the branch says now.
     ctx.summary.status = "evaluating";
-    rr.checks = await runTracedChecks(contract.checks, ctx.integrationWt, ctx.opts.tracer, ctx.root, ctx.now, round);
+    const head = integrationHead(ctx);
+    rr.integrationHead = head;
+    rr.checks = await runPinnedChecks({
+      repoDir: ctx.repoDir,
+      commit: head,
+      checks: contract.checks,
+      workDir: ctx.workDir,
+      label: `r${round}`,
+      guard: ctx.guard,
+      tracer: ctx.opts.tracer,
+      parent: ctx.root,
+      now: ctx.now,
+      round,
+    });
     await writeAtomic(join(ctx.runDir, "checks", `r${round}.json`), json(rr.checks));
     await ctx.progress(`round ${round}: checks ${rr.checks.map((c) => `${c.checkId} ${c.passed ? "pass" : "fail"}`).join(", ")}`);
-    // Checks may leave build output behind; clear it so the next round's merges start clean.
-    const head = await headCommit(ctx.integrationWt);
-    await gitOk(["reset", "--hard", "--quiet", head], { cwd: ctx.integrationWt });
-    await gitOk(["clean", "-fd", "--quiet"], { cwd: ctx.integrationWt });
 
-    const evalWt = join(ctx.worktreesDir, `_eval-r${round}`);
-    await addDetachedWorktree(ctx.repoDir, evalWt, head);
-    ctx.worktrees.add(evalWt);
+    const evalWt = await addWorktree(ctx, await addDetachedWorktree(ctx.repoDir, { path: join(ctx.workDir, `eval-r${round}`), commit: head }));
     const ev = await evaluate({
       contract,
-      cwd: evalWt,
+      cwd: evalWt.path,
       baseCommit: ctx.baseCommit,
       headCommit: head,
       checks: rr.checks,
@@ -515,11 +490,9 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
       timeoutMs: ctx.opts.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS,
       hooks: ctx.hooks,
     }).finally(async () => {
-      if (!ctx.opts.keepWorktrees) {
-        await removeWorktree(ctx.repoDir, evalWt);
-        ctx.worktrees.delete(evalWt);
-      }
+      if (!ctx.opts.keepWorktrees) await dropWorktree(ctx, evalWt.path);
     });
+    await ctx.guard.verify(`the evaluator (round ${round})`);
     await writeEvaluatorText(ctx, round);
 
     rr.verdicts = ev.verdicts;
@@ -539,6 +512,31 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
     previous = rr;
   }
   return { status: "failed", stopReason: "max_rounds" };
+}
+
+/**
+ * Merges one accepted worker commit, by sha, into the integration commit the harness holds in memory,
+ * then moves the integration branch with a compare-and-swap. Verifies first that nothing moved the
+ * worker's branch since its commit was accepted.
+ */
+async function mergeAccepted(ctx: RunContext, rr: RoundRecord, workerId: string, commit: string, round: number): Promise<void> {
+  await ctx.guard.verify(`the workers' sessions, before merging ${workerId}`);
+  const ours = integrationHead(ctx);
+  const message = harnessMergeMessage({ runId: ctx.runId, workerId, round, contractSha256: ctx.contractSha256 });
+  const merged = await mergeCommits(ctx.repoDir, ours, commit, message);
+  if (!merged.ok) {
+    await ctx.progress(`round ${round}: could not merge ${workerId}, conflicts in ${merged.conflicts.join(", ")}; its work is not merged`);
+    return;
+  }
+  try {
+    await moveBranch(ctx.repoDir, ctx.integrationBranch, merged.commit, ours);
+  } catch (err) {
+    throw new IntegrityError(`merging ${workerId}`, [`refs/heads/${ctx.integrationBranch} was not at ${ours} when the harness moved it: ${(err as Error).message}`]);
+  }
+  ctx.guard.expectBranch(ctx.integrationBranch, merged.commit);
+  rr.mergeOrder.push(workerId);
+  rr.merges?.push({ workerId, workerCommit: commit, commit: merged.commit });
+  await ctx.progress(`round ${round}: merged ${workerId} (${commit.slice(0, 12)}) into the integration branch (${merged.commit.slice(0, 12)})`);
 }
 
 async function writeEvaluatorText(ctx: RunContext, round: number): Promise<void> {
@@ -576,11 +574,12 @@ function feedbackFor(contract: Contract, previous: RoundRecord, workerId: string
  * the branch at the session start and returns the problem. Workers are told never to touch git; this
  * catches the ones that do anyway, before anything is committed on the wrong branch.
  */
-async function ensureOnBranch(cwd: string, branch: string, sessionStart: string): Promise<string | null> {
-  const ref = await git(["symbolic-ref", "--quiet", "HEAD"], { cwd });
+async function ensureOnBranch(wt: WorktreeInfo, branch: string, sessionStart: string): Promise<string | null> {
+  const where = { cwd: wt.path, gitDir: wt.gitDir };
+  const ref = await git(["symbolic-ref", "--quiet", "HEAD"], where);
   if (ref.code !== 0 || ref.stdout.trim() !== `refs/heads/${branch}`) {
-    await gitOk(["checkout", "--quiet", "--force", branch, "--"], { cwd });
-    await resetWorktree(cwd, sessionStart);
+    await gitOk(["checkout", "--quiet", "--force", branch, "--"], where);
+    await resetWorktree(wt, sessionStart);
     return "the session left its branch; its work was discarded";
   }
   return null;
@@ -594,14 +593,16 @@ async function runWorkerRound(
   from: string,
   carriedHandoff: Handoff | null,
   feedback: WorkerFeedbackItem[],
-): Promise<{ accepted: boolean; lastHandoff: Handoff | null }> {
+): Promise<{ acceptedCommit: string | null; lastHandoff: Handoff | null }> {
   const { contract, opts } = ctx;
   const branch = workerBranch(ctx, worker.id, round);
-  const wt = join(ctx.worktreesDir, worker.id);
+  const path = join(ctx.workDir, "worktrees", worker.id);
   // The worker's worktree from its previous round, if any, is replaced by one on this round's branch.
-  await removeWorktree(ctx.repoDir, wt);
-  await createWorktree(ctx.repoDir, { path: wt, branch, from });
-  ctx.worktrees.add(wt);
+  await dropWorktree(ctx, path);
+  const wt = await addWorktree(ctx, await createWorktree(ctx.repoDir, { path, branch, from }));
+  // The harness's own idea of the branch tip; the ref is checked against it after every untrusted step.
+  let tip = from;
+  ctx.guard.expectBranch(branch, tip);
 
   const allowedCommands = commandsForWorker(contract, worker.id);
   const model = worker.model ?? contract.models.worker ?? opts.defaultModel;
@@ -612,13 +613,15 @@ async function runWorkerRound(
   let accepted = false;
 
   for (let session = 1; session <= contract.budgets.max_sessions_per_worker; session++) {
-    const sessionStart = await headCommit(wt);
+    const sessionStart = tip;
+    // One fence nonce per prompt, shared by the system prompt and the prompt it describes.
+    const nonce = newFenceNonce();
     const req: AgentRequest = {
       role: "worker",
       agentName: `worker:${worker.id}`,
       sessionKey: `worker:${worker.id}:r${round}:s${session}`,
-      cwd: wt,
-      systemPrompt: workerSystemPrompt({ worker, allowedCommands }),
+      cwd: wt.path,
+      systemPrompt: workerSystemPrompt({ worker, allowedCommands, nonce }),
       prompt: buildWorkerPrompt({
         contract,
         worker,
@@ -631,6 +634,7 @@ async function runWorkerRound(
         violations,
         discardedReason,
         feedback,
+        nonce,
       }),
       model,
       maxTurns: contract.budgets.max_turns_per_session,
@@ -638,32 +642,40 @@ async function runWorkerRound(
       allowedCommands,
       timeoutMs: opts.sessionTimeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS,
     };
+    // The worker may commit on its own branch during its session; everything else stays checked.
+    ctx.guard.forgetBranch(branch);
     // Throws BudgetStopError before the session starts when a budget is spent.
     const { result, costUsd } = await runAgentSession(req, { ...ctx.hooks, backend: opts.backend, tracer: opts.tracer, parent: ctx.root, round });
-
-    const taken = await takeHandoff(wt);
-    const sessionHandoff = taken.handoff ?? synthesiseHandoff(result);
-    await writeAtomic(join(ctx.runDir, "handoffs", `${worker.id}-r${round}-s${session}.json`), json(sessionHandoff));
+    // Before any harness git command in the worktree: config, other branches and run files unchanged.
+    await ctx.guard.verify(`session ${req.sessionKey}`);
 
     const problems: string[] = [];
     if (!result.ok) problems.push(result.error ?? "the session failed");
+    if (await restoreGitfile(wt)) problems.push("the session replaced the worktree's .git file; the harness ignored it and put it back");
+
+    const taken = await takeHandoff(wt.path);
+    const sessionHandoff = taken.handoff ?? synthesiseHandoff(result);
+    await writeAtomic(join(ctx.runDir, "handoffs", `${worker.id}-r${round}-s${session}.json`), json(sessionHandoff));
+
     // Work discarded because the session broke the git rules (left its branch, rewrote history).
     let discarded = await ensureOnBranch(wt, branch, sessionStart);
 
-    await commitAll(wt, `longrun: ${worker.id} round ${round} session ${session}`);
-    let head = await headCommit(wt);
-    if (head !== sessionStart && (await git(["merge-base", "--is-ancestor", sessionStart, head], { cwd: wt })).code !== 0) {
+    await commitAll(wt.path, `longrun: ${worker.id} round ${round} session ${session}`, wt.gitDir);
+    let head = await headCommit(wt.path, wt.gitDir);
+    if (head !== sessionStart && (await git(["merge-base", "--is-ancestor", sessionStart, head], { cwd: ctx.repoDir })).code !== 0) {
       await resetWorktree(wt, sessionStart);
       head = sessionStart;
       discarded = "the session rewrote history behind its starting commit; its work was discarded";
     }
     if (discarded) problems.push(discarded);
-    const changes = head === sessionStart ? [] : await changedPaths(wt, sessionStart, head);
+    const changes = head === sessionStart ? [] : await changedPaths(ctx.repoDir, sessionStart, head);
     const sessionViolations = checkOwnership(worker, changes, { round, session });
     const rejected = sessionViolations.length > 0;
     if (rejected) await resetWorktree(wt, sessionStart);
     const acceptedNow = !rejected && changes.length > 0;
     if (acceptedNow) accepted = true;
+    tip = acceptedNow ? head : sessionStart;
+    ctx.guard.expectBranch(branch, tip);
     opts.onEvent?.({ ...sessionEvent(req.sessionKey, "worker", costUsd, result), accepted: acceptedNow });
 
     const record: WorkerSessionRecord = {
@@ -702,176 +714,5 @@ async function runWorkerRound(
     if (rejected || discarded) continue;
     if (sessionHandoff.status !== "partial") break;
   }
-  return { accepted, lastHandoff: handoff };
-}
-
-// ---------------------------------------------------------------------------------------------
-// Loading a run, evaluateRun and mergeRun
-
-async function loadRun(repoDir: string, runId: string): Promise<{ summary: RunSummary; contract: Contract; runDir: string }> {
-  assertRunId(runId);
-  const runDir = runDirFor(resolve(repoDir), runId);
-  let summary: RunSummary;
-  try {
-    summary = JSON.parse(await readFile(join(runDir, "summary.json"), "utf8")) as RunSummary;
-  } catch (err) {
-    throw new Error(`cannot read run ${runId}: ${(err as Error).message}`, { cause: err });
-  }
-  if (summary.format !== SUMMARY_FORMAT || summary.runId !== runId) throw new Error(`run ${runId} has an unrecognised summary.json`);
-  const contract = await loadContract(join(runDir, "contract.yaml"));
-  return { summary, contract, runDir };
-}
-
-function addCost(into: RoleCost, o: SessionOutcome): void {
-  into.costUsd += o.costUsd;
-  into.inputTokens += o.result.usage.inputTokens;
-  into.outputTokens += o.result.usage.outputTokens;
-  into.durationMs += o.result.durationMs;
-  into.sessions += 1;
-}
-
-/** Runs the harness checks and the evaluator once against an existing run's integration branch, as round N+1 of that run, without any fix loop. Appends the round to summary.json and returns it. */
-export async function evaluateRun(opts: { repoDir: string; runId: string; backend: AgentBackend; tracer: Tracer; defaultModel: string }): Promise<RoundRecord> {
-  const repoDir = resolve(opts.repoDir);
-  const { summary, contract, runDir } = await loadRun(repoDir, opts.runId);
-  if (summary.status === "merged") throw new Error(`run ${opts.runId} is already merged into ${summary.merge?.into ?? "a branch"}; evaluate that branch's checks instead`);
-  const round = (summary.rounds.at(-1)?.round ?? 0) + 1;
-  const head = await resolveRef(repoDir, summary.integrationBranch);
-  const now = Date.now;
-  const root = opts.tracer.start(
-    "invoke_agent",
-    { "gen_ai.agent.name": "longrun", "longrun.role": "run", "gen_ai.provider.name": opts.backend.provider, "longrun.run_id": opts.runId, "longrun.phase": "evaluate", "longrun.round": round },
-    undefined,
-    now(),
-  );
-  const texts: [string, string][] = [];
-  const hooks: SessionHooks = {
-    afterSession: (o) => {
-      addCost(summary.costByRole.evaluator, o);
-      addCost(summary.totals, o);
-      texts.push([o.req.sessionKey, o.result.finalText]);
-    },
-  };
-  const checksWt = join(runDir, "worktrees", `_checks-r${round}`);
-  const evalWt = join(runDir, "worktrees", `_eval-r${round}`);
-  try {
-    await mkdir(join(runDir, "checks"), { recursive: true });
-    await mkdir(join(runDir, "evaluator"), { recursive: true });
-    await addDetachedWorktree(repoDir, checksWt, head);
-    const checks = await runTracedChecks(contract.checks, checksWt, opts.tracer, root, now, round);
-    await writeAtomic(join(runDir, "checks", `r${round}.json`), json(checks));
-    await addDetachedWorktree(repoDir, evalWt, head);
-    const ev = await evaluate({
-      contract,
-      cwd: evalWt,
-      baseCommit: summary.baseCommit,
-      headCommit: head,
-      checks,
-      round,
-      backend: opts.backend,
-      tracer: opts.tracer,
-      model: contract.models.evaluator ?? opts.defaultModel,
-      parent: root,
-      hooks,
-    });
-    await writeAtomic(join(runDir, "evaluator", `r${round}.txt`), formatEvaluatorTexts(texts));
-    const record: RoundRecord = {
-      round,
-      workers: [],
-      violations: [],
-      mergeOrder: [],
-      checks,
-      verdicts: ev.verdicts,
-      evaluatorOk: ev.ok,
-      evaluatorSummary: ev.summary,
-      passed: ev.ok && ev.verdicts.every((v) => v.final === "pass"),
-    };
-    summary.rounds.push(record);
-    // The latest evaluation decides the status, so a run that now passes can be merged and one that
-    // no longer passes cannot. A failed re-evaluation keeps the earlier stop reason when it still fits.
-    if (record.passed) {
-      summary.status = "passed";
-      summary.stopReason = "all_checks_passed";
-    } else {
-      summary.status = "failed";
-      summary.stopReason = !ev.ok ? "error" : summary.stopReason === "all_checks_passed" ? "max_rounds" : summary.stopReason;
-    }
-    await writeAtomic(join(runDir, "summary.json"), json(summary));
-    await appendFile(
-      join(runDir, "progress.md"),
-      `- ${new Date(now()).toISOString().slice(11, 19)} evaluate: round ${round} ${record.passed ? "passed" : "failed"} (${ev.verdicts.map((v) => `${v.checkId} ${v.final}`).join(", ")})\n`,
-      "utf8",
-    );
-    opts.tracer.end(root, { "longrun.status": summary.status, ...(record.passed ? {} : { "error.type": summary.stopReason }) }, now());
-    return record;
-  } catch (err) {
-    opts.tracer.end(root, { "error.type": "error" }, now());
-    throw err;
-  } finally {
-    await removeWorktree(repoDir, checksWt);
-    await removeWorktree(repoDir, evalWt);
-    await opts.tracer.flush();
-  }
-}
-
-/** The path of the worktree that has `branch` checked out, or null. */
-async function worktreeWithBranch(repoDir: string, branch: string): Promise<string | null> {
-  const out = await gitOk(["worktree", "list", "--porcelain", "-z"], { cwd: repoDir });
-  let path: string | null = null;
-  for (const field of out.split("\0")) {
-    if (field.startsWith("worktree ")) path = field.slice("worktree ".length);
-    else if (field === `branch refs/heads/${branch}`) return path ?? repoDir;
-  }
-  return null;
-}
-
-/** Refuses unless the summary status is "passed" (or force). Creates `into` (default longrun/<runId>/result) from the base commit if it does not exist, merges the integration branch, reruns every check there, updates summary.json with `merge` and status "merged". Never pushes and never changes a branch that is checked out in any worktree. */
-export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
-  const repoDir = resolve(opts.repoDir);
-  const { summary, contract, runDir } = await loadRun(repoDir, opts.runId);
-  if (summary.status !== "passed" && !opts.force) {
-    throw new Error(`run ${opts.runId} has status "${summary.status}" (${summary.stopReason}); only a passed run is merged. Pass --force to merge it anyway.`);
-  }
-  const into = opts.into ?? `longrun/${opts.runId}/result`;
-  if (into.startsWith("-") || (await git(["check-ref-format", "--branch", into], { cwd: repoDir })).code !== 0) {
-    throw new Error(`invalid branch name ${JSON.stringify(into)}`);
-  }
-  const checkedOutIn = await worktreeWithBranch(repoDir, into);
-  if (checkedOutIn !== null) {
-    throw new Error(
-      `"${into}" is checked out in ${checkedOutIn}, and longrun never changes a checked-out branch. Merge the result yourself there: git merge ${summary.integrationBranch}`,
-    );
-  }
-  const exists = (await git(["show-ref", "--verify", "--quiet", `refs/heads/${into}`], { cwd: repoDir })).code === 0;
-  if (!exists) await createBranch(repoDir, into, summary.baseCommit);
-
-  const tracer = opts.tracer ?? NULL_TRACER;
-  const now = Date.now;
-  const root = tracer.start("invoke_agent", { "gen_ai.agent.name": "longrun", "longrun.role": "run", "longrun.run_id": opts.runId, "longrun.phase": "merge" }, undefined, now());
-  const wt = join(runDir, "worktrees", "_merge");
-  await removeWorktree(repoDir, wt);
-  try {
-    await mkdir(join(runDir, "worktrees"), { recursive: true });
-    await gitOk(["worktree", "add", "--quiet", wt, into], { cwd: repoDir });
-    const merged = await mergeBranch(wt, summary.integrationBranch, `longrun: merge run ${opts.runId}`);
-    if (!merged.ok) throw new Error(`merging ${summary.integrationBranch} into ${into} conflicts in: ${merged.conflicts.join(", ")}`);
-    const checks = await runTracedChecks(contract.checks, wt, tracer, root, now);
-    const passed = checks.every((c) => c.passed);
-    summary.merge = { into, commit: merged.commit, checks, passed };
-    summary.status = "merged";
-    await writeAtomic(join(runDir, "summary.json"), json(summary));
-    await appendFile(
-      join(runDir, "progress.md"),
-      `- ${new Date(now()).toISOString().slice(11, 19)} merged into ${into} at ${merged.commit.slice(0, 12)}; checks ${passed ? "pass" : "FAIL"} (${checks.map((c) => `${c.checkId} ${c.passed ? "pass" : "fail"}`).join(", ")})\n`,
-      "utf8",
-    );
-    tracer.end(root, { "longrun.status": "merged", "longrun.checks_passed": passed, ...(passed ? {} : { "error.type": "check_failed" }) }, now());
-    return summary;
-  } catch (err) {
-    tracer.end(root, { "error.type": "error" }, now());
-    throw err;
-  } finally {
-    await removeWorktree(repoDir, wt);
-    await tracer.flush();
-  }
+  return { acceptedCommit: accepted ? tip : null, lastHandoff: handoff };
 }

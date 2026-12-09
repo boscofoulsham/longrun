@@ -275,7 +275,11 @@ describe("runBuild", () => {
       allowedCommands: ["grep -q ok src/parser.txt", "grep -q ok src/cli.txt"],
       model: "default-model",
     });
-    expect(backend.request("evaluator:r1:s1").cwd).toBe(join(runDir(), "worktrees", "_eval-r1"));
+    // Worktrees live in a per-run directory under the temp dir, outside the repository, gone at the end.
+    expect(summary.workDir?.startsWith(join(tmpdir(), "longrun-run1-"))).toBe(true);
+    expect(backend.request("evaluator:r1:s1").cwd).toBe(join(summary.workDir ?? "", "eval-r1"));
+    expect(backend.request("worker:parser:r1:s1").cwd).toBe(join(summary.workDir ?? "", "worktrees", "parser"));
+    expect(existsSync(summary.workDir ?? "")).toBe(false);
     // The evaluator never sees worker transcripts or handoffs.
     expect(backend.request("evaluator:r1:s1").prompt).not.toContain("worker:parser:r1:s1 finished");
 
