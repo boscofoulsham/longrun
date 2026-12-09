@@ -78,6 +78,8 @@ export interface PinnedChecksOptions {
   parent: SpanHandle;
   now: () => number;
   round?: number;
+  /** Called with each check run as soon as it finishes, so a run stopped part way still records it. */
+  onRun?: (run: CheckRun) => void;
 }
 
 /**
@@ -119,6 +121,7 @@ export async function runPinnedChecks(o: PinnedChecksOptions): Promise<CheckRun[
       await removeWorktree(o.repoDir, wt.path, { gitDir: wt.gitDir });
     }
     runs.push(run);
+    o.onRun?.(run);
     await o.guard.verify(`check ${check.id}`);
   }
   return runs;

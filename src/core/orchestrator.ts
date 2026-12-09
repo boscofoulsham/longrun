@@ -320,8 +320,8 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
       ctx.summary.status = "failed";
       ctx.summary.stopReason = "error";
     }
-    // A round cut short still cost money and may hold accepted work: keep it if any session ran.
-    if (ctx.current && ctx.current.workers.length > 0) {
+    // A round cut short still cost money and may hold accepted work or check runs: keep it if any ran.
+    if (ctx.current && (ctx.current.workers.length > 0 || ctx.current.checks.length > 0)) {
       ctx.current.evaluatorSummary ||= `The round stopped before evaluation finished: ${ctx.summary.stopReason}.`;
       ctx.summary.rounds.push(sortRound(contract, ctx.current));
     }
@@ -460,7 +460,7 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
     ctx.summary.status = "evaluating";
     const head = integrationHead(ctx);
     rr.integrationHead = head;
-    rr.checks = await runPinnedChecks({
+    await runPinnedChecks({
       repoDir: ctx.repoDir,
       commit: head,
       checks: contract.checks,
@@ -471,6 +471,7 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
       parent: ctx.root,
       now: ctx.now,
       round,
+      onRun: (run) => rr.checks.push(run),
     });
     await writeAtomic(join(ctx.runDir, "checks", `r${round}.json`), json(rr.checks));
     await ctx.progress(`round ${round}: checks ${rr.checks.map((c) => `${c.checkId} ${c.passed ? "pass" : "fail"}`).join(", ")}`);
