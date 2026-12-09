@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Check } from "../../src/contract/schema.ts";
 import { runCheck } from "../../src/core/checks.ts";
-import { isSecretEnvName } from "../../src/core/git.ts";
 
 const check = (run: string, timeout_ms = 10_000, id = "c"): Check => ({ id, description: "d", run, deliverables: ["d"], timeout_ms });
 
@@ -138,16 +137,6 @@ describe("runCheck", () => {
         if (ci === undefined) delete process.env.CI;
         else process.env.CI = ci;
       }
-    });
-
-    it("classifies secret names for the harness's own git environment", () => {
-      expect(isSecretEnvName("GITHUB_TOKEN")).toBe(true);
-      expect(isSecretEnvName("SOME_API_KEY")).toBe(true);
-      expect(isSecretEnvName("x_secret")).toBe(true);
-      expect(isSecretEnvName("PGPASSWORD")).toBe(false);
-      expect(isSecretEnvName("PG_PASSWORD")).toBe(true);
-      expect(isSecretEnvName("PATH")).toBe(false);
-      expect(isSecretEnvName("KEYBOARD")).toBe(false);
     });
   });
 

@@ -86,6 +86,11 @@ export function summariseContract(contract: Contract, out: Output): void {
     out.line(`  ${c.id}: ${oneLine(c.run, 160)}`);
     out.line(`    covers: ${c.deliverables.join(", ")}   timeout: ${formatDuration(c.timeout_ms)}`);
   }
+  if (contract.worker_commands.length) {
+    out.line();
+    out.line(out.style("bold", `Extra commands every worker may run (${contract.worker_commands.length})`));
+    for (const c of contract.worker_commands) out.line(`  ${oneLine(c, 160)}`);
+  }
   out.line();
   const b = contract.budgets;
   out.line(out.style("bold", "Budgets"));
@@ -132,15 +137,28 @@ export function reportError(err: unknown, out: Output, io: Io): number {
   }
   const message = oneLine(err instanceof Error ? err.message : String(err), 400);
   const code = err instanceof Error ? (err as { code?: unknown }).code : undefined;
-  out.error(message, hintFor(code), []);
+  // An agent session failed (core/session.ts BackendFailureError): point at the backend, not the contract.
+  const backendFailure = err instanceof Error && err.name === "BackendFailureError";
+  out.error(message, backendFailure ? backendHint(code) : hintFor(code), []);
   if (debug && err instanceof Error && err.stack) io.stderr(`${err.stack}\n`);
   return 1;
 }
 
+function backendHint(code: unknown): string {
+  const specific = hintFor(code);
+  return specific === GENERIC_HINT ? "Is the claude CLI installed and logged in? Try: claude -p 'ok'. Set LONGRUN_DEBUG=1 for a stack trace." : specific;
+}
+
+const GENERIC_HINT = "Set LONGRUN_DEBUG=1 for a stack trace.";
+
 function hintFor(code: unknown): string {
   if (code === "auth") return "Set ANTHROPIC_API_KEY, or log in with the claude CLI and use --backend cli.";
+  if (code === "cli_missing") return "Is the claude CLI installed and logged in? Try: claude -p 'ok', or pass --claude-path <path>.";
+  if (code === "sdk_missing") return "Install @anthropic-ai/claude-agent-sdk, or use --backend cli.";
+  if (code === "aborted") return "The session was interrupted; run the command again when ready.";
+  if (code === "error_max_budget_usd") return "The session reached its spend cap; raise the budget (--max-cost-usd, or max_cost_usd in the contract) and try again.";
   if (code === "replay_missing") return "The recording does not cover this run. Re-record it or use a different recording.";
-  return "Set LONGRUN_DEBUG=1 for a stack trace.";
+  return GENERIC_HINT;
 }
 
 /** What the planner spent, as build takes it. */
@@ -227,5 +245,35 @@ export function progressReporter(out: Output): Pick<BuildOptions, "log" | "onEve
       }
       out.progress(line);
     },
+  };
+}
+
+const INTERRUPT_SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+/**
+ * Turns the first SIGINT, SIGTERM or SIGHUP (the terminal closed) into controller.abort(), so the run
+ * stops cleanly (running sessions and checks are aborted, worktrees removed, summary written); a second
+ * one exits at once with 130, and the process 'exit' handler in core/children.ts kills every process
+ * group still running. Returns the function that removes the handlers.
+ */
+export function interruptOnSignals(controller: AbortController, out: Output, exit: (code: number) => void = (code) => process.exit(code)): () => void {
+  let received = 0;
+  const handler = (signal: NodeJS.Signals): void => {
+    received += 1;
+    if (received > 1) {
+      exit(130);
+      return;
+    }
+    // After SIGHUP the terminal may be gone: a failed write must not stop the clean shutdown.
+    try {
+      out.warn(`${signal}: stopping once the running sessions and checks end. Send it again to quit at once.`);
+    } catch {
+      // Nowhere to report it.
+    }
+    controller.abort();
+  };
+  for (const s of INTERRUPT_SIGNALS) process.on(s, handler);
+  return () => {
+    for (const s of INTERRUPT_SIGNALS) process.off(s, handler);
   };
 }

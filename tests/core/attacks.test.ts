@@ -386,13 +386,12 @@ describe("mergeRun's final checks", () => {
 
   it("a final check that moves the result branch is caught, recorded and undone", async () => {
     await passedRunWithCheck("LONGRUN_TEST_MOVE_RESULT", "git update-ref refs/heads/longrun/run1/result $(git -c user.name=x -c user.email=x@x commit-tree HEAD^{tree} -p HEAD -m late)");
-    const before = git("rev-parse", "longrun/run1/integration");
-    await expect(withEnv("LONGRUN_TEST_MOVE_RESULT", () => mergeRun({ repoDir: repo, runId: "run1" }))).rejects.toThrow(/integrity check failed after check tests: refs\/heads\/longrun\/run1\/result moved/);
+    // The result branch does not exist while the final checks run: one that appears is undone.
+    await expect(withEnv("LONGRUN_TEST_MOVE_RESULT", () => mergeRun({ repoDir: repo, runId: "run1" }))).rejects.toThrow(/integrity check failed after check tests: refs\/heads\/longrun\/run1\/result was created/);
     const summary = JSON.parse(await readFile(join(runDirFor(repo, "run1"), "summary.json"), "utf8")) as RunSummary;
     expect(summary).toMatchObject({ status: "failed", stopReason: "integrity" });
     expect(summary.integrity).toMatchObject({ step: "merge: check tests", restored: ["refs/heads/longrun/run1/result"] });
-    expect(git("rev-parse", "longrun/run1/result^2")).toBe(before);
-    expect(git("log", "-1", "--format=%s", "longrun/run1/result")).toBe("longrun: merge run run1");
+    expect(() => git("rev-parse", "--verify", "--quiet", "refs/heads/longrun/run1/result")).toThrow();
   });
 });
 

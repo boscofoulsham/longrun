@@ -4,7 +4,7 @@
 import { appendFile, lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { exists } from "./fs.ts";
-import { GitError, assertNotOption, assertSha, commitTree, git, gitOk, resolveRef } from "./git.ts";
+import { GitError, assertNotOption, assertSha, commitTree, git, gitOk, gitOkNoFilters, resolveRef } from "./git.ts";
 
 // Run files and traces live inside the target repo but must never show up as changes or be recorded.
 const EXCLUDE_LINES = [".longrun/", ".traces/"];
@@ -78,7 +78,8 @@ async function createWorktreeNow(repoDir: string, opts: { path: string; branch: 
   if (await exists(path)) throw new Error(`cannot create worktree: path already exists: ${path}`);
   if (await branchExists(repoDir, opts.branch)) throw new Error(`cannot create worktree: branch already exists: ${opts.branch}`);
   const commit = await resolveRef(repoDir, opts.from);
-  await gitOk(["worktree", "add", "--quiet", "-b", opts.branch, path, commit], { cwd: repoDir });
+  // worktree add checks files out: every configured filter is switched off for it.
+  await gitOkNoFilters(["worktree", "add", "--quiet", "-b", opts.branch, path, commit], { cwd: repoDir });
   return { path, gitDir: await adminDirOf(repoDir, path) };
 }
 
@@ -88,7 +89,7 @@ export function addDetachedWorktree(repoDir: string, opts: { path: string; commi
     assertSha(opts.commit);
     const path = resolve(repoDir, opts.path);
     if (await exists(path)) throw new Error(`cannot create worktree: path already exists: ${path}`);
-    await gitOk(["worktree", "add", "--quiet", "--detach", path, opts.commit], { cwd: repoDir });
+    await gitOkNoFilters(["worktree", "add", "--quiet", "--detach", path, opts.commit], { cwd: repoDir });
     return { path, gitDir: await adminDirOf(repoDir, path) };
   });
 }

@@ -182,6 +182,7 @@ const CONTRACT_RULES = `The contract is YAML with these fields:
 - deliverables: what must exist when the work is done. Each has an id, a description of the observable result, and an owner (a worker id). Every deliverable needs at least one check.
 - checks: acceptance checks. Each has an id, a description, a run command and the deliverables it covers, plus an optional timeout_ms (default 120000, at most 1800000). The run command is a shell command run from the repository root of the merged result; exit code 0 means pass. Use commands that already work in this repository (its test runner, type checker, linter) or tests the workers will write. A check must fail until its deliverables are actually done: never use a command that passes on the current code, such as "true" or a test file that does not exist yet being skipped.
 - workers: the agents that do the work, run in parallel in separate git worktrees. Each has an id, a one-line role, owns (the paths it may create, edit or delete), optional depends_on (workers whose work must be merged before it starts), a brief and an optional model.
+- worker_commands (optional, default none): command prefixes every worker may run on top of its check commands, for ordinary work such as "npm install" or "node scripts/generate.mjs". Workers can only run their check commands and these. Keep the list short and specific: each entry is code an agent runs on the user's machine, and the human approving the contract sees it.
 - budgets (optional): max_cost_usd, max_tokens, max_wall_minutes, max_rounds, max_turns_per_session, max_sessions_per_worker. Leave the defaults unless the goal is unusually large or small.
 
 Rules the harness enforces, so the contract must respect them:
@@ -325,6 +326,7 @@ const VIOLATION_REASONS: Record<OwnershipViolation["reason"], string> = {
   reserved: "reserved for the harness",
   symlink: "symlinks are not allowed",
   submodule: "submodules are not allowed",
+  case_collision: "differs only in letter case from a file you do not own",
 };
 
 export function buildWorkerPrompt(input: WorkerPromptInput): string {

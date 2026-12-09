@@ -11,6 +11,7 @@ import { runCheck } from "./checks.ts";
 import type { RunGuard } from "./integrity.ts";
 import { sha256 } from "./integrity.ts";
 import type { CheckRun, RunSummary } from "./types.ts";
+import { BudgetExhaustedError } from "./session.ts";
 import { addDetachedWorktree, removeWorktree } from "./worktree.ts";
 
 export const SUMMARY_FORMAT = "longrun.summary/v1";
@@ -88,6 +89,8 @@ export interface PinnedChecksOptions {
   round?: number;
   /** Called with each check run as soon as it finishes, so a run stopped part way still records it. */
   onRun?: (run: CheckRun) => void;
+  /** Milliseconds left of the wall-clock budget: caps each check's timeout; no check starts once it is spent. */
+  wallClockLeftMs?: () => number;
 }
 
 /**
@@ -99,8 +102,14 @@ export interface PinnedChecksOptions {
  */
 export async function runPinnedChecks(o: PinnedChecksOptions): Promise<CheckRun[]> {
   const runs: CheckRun[] = [];
-  for (const [i, check] of o.checks.entries()) {
+  for (const [i, original] of o.checks.entries()) {
     if (o.signal?.aborted) break;
+    let check = original;
+    if (o.wallClockLeftMs !== undefined) {
+      const left = Math.floor(o.wallClockLeftMs());
+      if (!(left > 0)) throw new BudgetExhaustedError("budget_wall_clock", `no wall-clock time is left for check ${check.id}`);
+      if (left < check.timeout_ms) check = { ...check, timeout_ms: left };
+    }
     const wt = await addDetachedWorktree(o.repoDir, { path: join(o.workDir, "checks", `${o.label}-${i + 1}`), commit: o.commit });
     let run: CheckRun;
     try {

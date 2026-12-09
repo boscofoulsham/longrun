@@ -813,7 +813,7 @@ workers:
     await build(backend, makeContract());
     const controller = new AbortController();
     controller.abort();
-    await expect(mergeRun({ repoDir: repo, runId: "run1", signal: controller.signal })).rejects.toThrow(/merge interrupted: longrun\/run1\/result is at [0-9a-f]{40}, but its final checks did not all run/);
+    await expect(mergeRun({ repoDir: repo, runId: "run1", signal: controller.signal })).rejects.toThrow(/merge interrupted: its final checks did not all run, so longrun\/run1\/result was not created/);
     expect(JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8"))).toMatchObject({ status: "passed" });
     expect(worktreeCount()).toBe(1);
   });

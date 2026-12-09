@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { interruptOnSignals } from "../../src/cli/build.ts";
+import { interruptOnSignals } from "../../src/cli/common.ts";
 import { Output } from "../../src/cli/output.ts";
 import { makeIo } from "./helpers.ts";
 

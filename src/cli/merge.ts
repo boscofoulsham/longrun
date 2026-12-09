@@ -4,7 +4,7 @@ import { flag, helpText, parseCommandArgs, REPO_OPTION, str, type CommandSpec } 
 import { reportError, resolveRepo } from "./common.ts";
 import { Output, type Io } from "./output.ts";
 import { requireRunDir, writeReports } from "./report.ts";
-import { interruptOnSignals } from "./build.ts";
+import { interruptOnSignals } from "./common.ts";
 
 export const spec: CommandSpec = {
   name: "merge",
