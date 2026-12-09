@@ -3,8 +3,8 @@
 import type { AgentBackend, AgentRequest, AgentResult } from "../backends/types.ts";
 import type { Contract } from "../contract/schema.ts";
 import type { SpanHandle, Tracer } from "../trace/types.ts";
-import { runAgentSession } from "./budget.ts";
-import type { SessionHooks } from "./budget.ts";
+import { runAgentSession } from "./session.ts";
+import type { SessionHooks } from "./session.ts";
 import { diffText } from "./git.ts";
 import { buildEvaluatorPrompt, evaluatorSystemPrompt } from "./prompts.ts";
 import { EvaluatorReplySchema } from "./types.ts";

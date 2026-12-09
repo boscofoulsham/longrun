@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { AgentBackend, AgentRequest, AgentResult } from "../../src/backends/types.ts";
 import { BackendError } from "../../src/backends/types.ts";
 import { BudgetsSchema } from "../../src/contract/schema.ts";
-import { BudgetTracker, runAgentSession, sessionCost } from "../../src/core/budget.ts";
+import { BudgetTracker } from "../../src/core/budget.ts";
+import { runAgentSession, sessionCost } from "../../src/core/session.ts";
 import type { SpanAttributes, SpanHandle, SpanOperation, Tracer } from "../../src/trace/types.ts";
 
 interface Recorded {

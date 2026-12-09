@@ -29,6 +29,7 @@ Every agent session writes OpenTelemetry GenAI-style spans to `.traces/<runId>.j
 | `src/core/worktree.ts` | Create, remove and merge worktrees and branches. |
 | `src/core/checks.ts` | Running acceptance checks with timeouts and a scrubbed environment. |
 | `src/core/budget.ts` | Budget tracking and stop reasons. |
+| `src/core/session.ts` | One agent session: run it, cost it (reported or estimated), trace it. Used by planner, workers and evaluator. |
 | `src/core/handoff.ts` | Reading and synthesising worker handoffs. |
 | `src/core/prompts.ts` | System prompts and prompt builders for the three roles. |
 | `src/core/planner.ts` | `plan()`. |
@@ -162,6 +163,7 @@ export interface BuildOptions {
   now?: () => number;            // injectable clock for tests
   log?: (line: string) => void;  // progress lines for the CLI
   sessionTimeoutMs?: number;     // per agent session, default 30 minutes
+  keepWorktrees?: boolean;       // leave worker worktrees in place for inspection
 }
 export function newRunId(now?: number): string; // "20261209-114500-a1b2" style: UTC date-time plus 4 hex
 export function runDirFor(repoDir: string, runId: string): string; // <repoDir>/.longrun/runs/<runId>

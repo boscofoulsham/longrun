@@ -4,8 +4,8 @@ import type { AgentBackend, AgentRequest, AgentResult } from "../backends/types.
 import { ContractError, parseContract } from "../contract/schema.ts";
 import type { Contract } from "../contract/schema.ts";
 import type { SpanHandle, Tracer } from "../trace/types.ts";
-import { runAgentSession } from "./budget.ts";
-import type { SessionHooks } from "./budget.ts";
+import { runAgentSession } from "./session.ts";
+import type { SessionHooks } from "./session.ts";
 import { gitOk } from "./git.ts";
 import { validateOwnershipLayout } from "./ownership.ts";
 import { buildPlannerPrompt, plannerSystemPrompt } from "./prompts.ts";
