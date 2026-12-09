@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GitError } from "../../src/core/git.ts";
-import { createBranch, createWorktree, ensureExcluded, mergeBranch, removeWorktree } from "../../src/core/worktree.ts";
+import { addDetachedWorktree, createBranch, createWorktree, ensureExcluded, mergeCommits, removeWorktree, restoreGitfile } from "../../src/core/worktree.ts";
 
 function sh(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -139,6 +139,71 @@ describe("createWorktree and removeWorktree", () => {
     const dir = join(root, "plain-dir");
     mkdirSync(dir);
     await expect(removeWorktree(repo, dir)).rejects.toBeInstanceOf(GitError);
+    expect(existsSync(dir)).toBe(true);
+  });
+
+  it("refuses to remove the main worktree", async () => {
+    await expect(removeWorktree(repo, repo)).rejects.toThrow(/main worktree/);
+    expect(existsSync(join(repo, "shared.txt"))).toBe(true);
+  });
+
+  it("returns the admin dir under <common>/worktrees, read once at creation", async () => {
+    const wt = await createWorktree(repo, { path: join(root, "w8"), branch: "admin", from: base });
+    expect(wt).toEqual({ path: join(root, "w8"), gitDir: join(repo, ".git", "worktrees", "w8") });
+    expect(readFileSync(join(wt.gitDir, "gitdir"), "utf8").trim()).toBe(join(root, "w8", ".git"));
+  });
+
+  it("removes a worktree whose .git file was pointed elsewhere, without reading it", async () => {
+    const wt = await createWorktree(repo, { path: join(root, "w9"), branch: "redirected", from: base });
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere);
+    writeFileSync(join(wt.path, ".git"), `gitdir: ${elsewhere}\n`);
+    await removeWorktree(repo, wt.path, { gitDir: wt.gitDir });
+    expect(existsSync(wt.path)).toBe(false);
+    expect(existsSync(wt.gitDir)).toBe(false);
+    expect(existsSync(elsewhere)).toBe(true);
+    expect(sh(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+  });
+
+  it("refuses an admin dir outside <common>/worktrees", async () => {
+    const wt = await createWorktree(repo, { path: join(root, "w10"), branch: "bad-admin", from: base });
+    await expect(removeWorktree(repo, wt.path, { gitDir: join(repo, ".git") })).rejects.toThrow(/not a worktree admin dir/);
+    expect(existsSync(join(repo, ".git", "HEAD"))).toBe(true);
+  });
+});
+
+describe("addDetachedWorktree", () => {
+  it("checks out a commit on no branch, so a commit there moves no branch", async () => {
+    const wt = await addDetachedWorktree(repo, { path: join(root, "d1"), commit: base });
+    expect(sh(wt.path, "rev-parse", "HEAD")).toBe(base);
+    expect(() => sh(wt.path, "symbolic-ref", "-q", "HEAD")).toThrow();
+    commitFile(wt.path, "new.txt", "n\n", "detached work");
+    expect(sh(repo, "rev-parse", "main")).toBe(base);
+  });
+
+  it("takes only a full sha, never a branch name", async () => {
+    await expect(addDetachedWorktree(repo, { path: join(root, "d2"), commit: "main" })).rejects.toBeInstanceOf(GitError);
+  });
+});
+
+describe("restoreGitfile", () => {
+  it("leaves an intact .git file alone and puts back a replaced file, directory or symlink", async () => {
+    const wt = await createWorktree(repo, { path: join(root, "g1"), branch: "gitfile", from: base });
+    const want = `gitdir: ${wt.gitDir}\n`;
+    expect(await restoreGitfile(wt)).toBe(false);
+    writeFileSync(join(wt.path, ".git"), "gitdir: g\n");
+    expect(await restoreGitfile(wt)).toBe(true);
+    expect(readFileSync(join(wt.path, ".git"), "utf8")).toBe(want);
+    rmSync(join(wt.path, ".git"));
+    mkdirSync(join(wt.path, ".git", "hooks"), { recursive: true });
+    expect(await restoreGitfile(wt)).toBe(true);
+    expect(readFileSync(join(wt.path, ".git"), "utf8")).toBe(want);
+    rmSync(join(wt.path, ".git"));
+    symlinkSync(join(repo, ".git"), join(wt.path, ".git"));
+    expect(await restoreGitfile(wt)).toBe(true);
+    expect(readFileSync(join(wt.path, ".git"), "utf8")).toBe(want);
+    expect(existsSync(join(repo, ".git", "HEAD"))).toBe(true);
+    expect(sh(wt.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("gitfile");
   });
 });
 
@@ -158,67 +223,59 @@ describe("createBranch", () => {
   });
 });
 
-describe("mergeBranch", () => {
-  let integration: string;
-
-  beforeEach(async () => {
-    await createBranch(repo, "integration", base);
-    integration = join(root, "integration");
-    sh(repo, "worktree", "add", "-q", integration, "integration");
-  });
-
-  async function workerBranch(name: string, file: string, content: string): Promise<void> {
-    const wt = join(root, `wt-${name}`);
-    await createWorktree(repo, { path: wt, branch: name, from: base });
-    commitFile(wt, file, content, `${name} work`);
-    await removeWorktree(repo, wt);
+describe("mergeCommits", () => {
+  async function workerCommit(name: string, file: string, content: string, from = base): Promise<string> {
+    const wt = await createWorktree(repo, { path: join(root, `wt-${name}`), branch: name, from });
+    const sha = commitFile(wt.path, file, content, `${name} work`);
+    await removeWorktree(repo, wt.path);
+    return sha;
   }
 
-  it("merges cleanly with a --no-ff merge commit made by longrun", async () => {
-    await workerBranch("parser", "parser.txt", "p\n");
-    await workerBranch("cli", "cli.txt", "c\n");
-    const first = await mergeBranch(integration, "parser", "merge parser");
-    const second = await mergeBranch(integration, "cli", "merge cli");
+  it("makes a two-parent merge commit as longrun and moves no ref", async () => {
+    const parser = await workerCommit("parser", "parser.txt", "p\n");
+    const cli = await workerCommit("cli", "cli.txt", "c\n");
+    const first = await mergeCommits(repo, base, parser, "merge parser");
     expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const second = await mergeCommits(repo, first.commit, cli, "merge cli\n\nLongrun-Worker: cli\n");
     expect(second.ok).toBe(true);
     if (!second.ok) return;
-    expect(second.commit).toBe(sh(integration, "rev-parse", "HEAD"));
-    expect(sh(integration, "rev-list", "--parents", "-n", "1", "HEAD").split(" ")).toHaveLength(3);
-    expect(sh(integration, "log", "-1", "--format=%an <%ae>|%s")).toBe("longrun <longrun@localhost>|merge cli");
-    expect(readFileSync(join(integration, "parser.txt"), "utf8")).toBe("p\n");
-    expect(readFileSync(join(integration, "cli.txt"), "utf8")).toBe("c\n");
+    expect(sh(repo, "rev-list", "--parents", "-n", "1", second.commit)).toBe(`${second.commit} ${first.commit} ${cli}`);
+    expect(sh(repo, "log", "-1", "--format=%an <%ae>|%B", second.commit)).toBe("longrun <longrun@localhost>|merge cli\n\nLongrun-Worker: cli");
+    expect(sh(repo, "show", `${second.commit}:parser.txt`)).toBe("p");
+    expect(sh(repo, "show", `${second.commit}:cli.txt`)).toBe("c");
+    expect(sh(repo, "rev-parse", "main")).toBe(base);
+    expect(sh(repo, "rev-parse", "parser")).toBe(parser);
   });
 
   it("makes a merge commit even when a fast-forward was possible", async () => {
-    await workerBranch("solo", "solo.txt", "s\n");
-    const r = await mergeBranch(integration, "solo", "merge solo");
-    expect(r.ok).toBe(true);
-    expect(sh(integration, "rev-list", "--parents", "-n", "1", "HEAD").split(" ")).toHaveLength(3);
+    const solo = await workerCommit("solo", "solo.txt", "s\n");
+    const r = await mergeCommits(repo, base, solo, "merge solo");
+    expect(r.ok && sh(repo, "rev-list", "--parents", "-n", "1", r.commit).split(" ")).toHaveLength(3);
   });
 
-  it("aborts a conflicting merge and returns the conflicting paths", async () => {
-    await workerBranch("a", "shared.txt", "one\nA\nthree\n");
-    await workerBranch("b", "shared.txt", "one\nB\nthree\n");
-    expect((await mergeBranch(integration, "a", "merge a")).ok).toBe(true);
-    const before = sh(integration, "rev-parse", "HEAD");
-    const r = await mergeBranch(integration, "b", "merge b");
-    expect(r).toEqual({ ok: false, conflicts: ["shared.txt"] });
-    expect(sh(integration, "rev-parse", "HEAD")).toBe(before);
-    expect(sh(integration, "status", "--porcelain")).toBe("");
-    expect(readFileSync(join(integration, "shared.txt"), "utf8")).toBe("one\nA\nthree\n");
+  it("returns the conflicting paths and creates nothing on a conflict", async () => {
+    const a = await workerCommit("a", "shared.txt", "one\nA\nthree\n");
+    const b = await workerCommit("b", "shared.txt", "one\nB\nthree\n");
+    const merged = await mergeCommits(repo, base, a, "merge a");
+    if (!merged.ok) throw new Error("expected a clean merge");
+    expect(await mergeCommits(repo, merged.commit, b, "merge b")).toEqual({ ok: false, conflicts: ["shared.txt"] });
+    expect(sh(repo, "status", "--porcelain")).toBe("");
   });
 
   it("reports a conflicting name with spaces and a newline exactly", async () => {
     const name = "odd name\nhere.txt";
-    await workerBranch("x", name, "x\n");
-    await workerBranch("y", name, "y\n");
-    await mergeBranch(integration, "x", "merge x");
-    expect(await mergeBranch(integration, "y", "merge y")).toEqual({ ok: false, conflicts: [name] });
+    const x = await workerCommit("x", name, "x\n");
+    const y = await workerCommit("y", name, "y\n");
+    const merged = await mergeCommits(repo, base, x, "merge x");
+    if (!merged.ok) throw new Error("expected a clean merge");
+    expect(await mergeCommits(repo, merged.commit, y, "merge y")).toEqual({ ok: false, conflicts: [name] });
   });
 
-  it("throws on failures that are not conflicts", async () => {
-    await expect(mergeBranch(integration, "no-such-branch", "m")).rejects.toBeInstanceOf(GitError);
-    await expect(mergeBranch(integration, "--abort", "m")).rejects.toBeInstanceOf(GitError);
+  it("takes only full shas and throws on failures that are not conflicts", async () => {
+    await expect(mergeCommits(repo, base, "no-such-branch", "m")).rejects.toBeInstanceOf(GitError);
+    await expect(mergeCommits(repo, base, "--abort", "m")).rejects.toBeInstanceOf(GitError);
+    await expect(mergeCommits(repo, base, "f".repeat(40), "m")).rejects.toBeInstanceOf(GitError);
   });
 });
 

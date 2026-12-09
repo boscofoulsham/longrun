@@ -1,9 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { GitError, changedPaths, commitAll, diffText, git, gitOk, headCommit, parseRawDiff, resolveRef } from "../../src/core/git.ts";
+import {
+  GitError,
+  branchCommit,
+  changedPaths,
+  commitAll,
+  diffText,
+  git,
+  gitEnv,
+  gitOk,
+  headCommit,
+  moveBranch,
+  parseRawDiff,
+  resolveRef,
+  withoutSecrets,
+} from "../../src/core/git.ts";
 
 // Test setup uses plain git directly, so the code under test is not also the fixture builder.
 function sh(cwd: string, ...args: string[]): string {
@@ -272,5 +286,82 @@ describe("diffText", () => {
     const head = await commitAll(repo, "x");
     await diffText(repo, base, head as string, 10_000);
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("the harness git environment", () => {
+  it("drops secrets and repository redirects, and turns replace refs off", () => {
+    const env = gitEnv({ PATH: "/bin", ANTHROPIC_API_KEY: "k", GH_TOKEN: "t", AWS_SECRET: "s", GIT_DIR: "/x", GIT_REPLACE_REF_BASE: "refs/x/", HOME: "/h" });
+    expect(env).toEqual({ PATH: "/bin", HOME: "/h", GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" });
+    expect(withoutSecrets({ A: "1", MY_KEY: "2", B: undefined })).toEqual({ A: "1" });
+  });
+
+  it("runs any filter a repository still manages to configure without the user's secrets", async () => {
+    const dump = `${repo}-filter-env`;
+    cleanup.push(dump);
+    sh(repo, "config", "filter.dump.clean", `sh -c 'env > ${dump}; cat'`);
+    writeFileSync(join(repo, ".git", "info", "attributes"), "*.txt filter=dump\n");
+    process.env.LONGRUN_TEST_API_KEY = "planted-secret";
+    try {
+      writeFileSync(join(repo, "f.txt"), "f\n");
+      await commitAll(repo, "f");
+    } finally {
+      delete process.env.LONGRUN_TEST_API_KEY;
+    }
+    expect(readFileSync(dump, "utf8")).not.toContain("planted-secret");
+  });
+
+  it("ignores core.attributesFile, which can live outside the repository", async () => {
+    const marker = `${repo}-attr-filter`;
+    cleanup.push(marker, `${repo}-attributes`);
+    writeFileSync(`${repo}-attributes`, "*.txt filter=pwn\n");
+    sh(repo, "config", "core.attributesFile", `${repo}-attributes`);
+    sh(repo, "config", "filter.pwn.clean", `sh -c 'touch ${marker}; cat'`);
+    writeFileSync(join(repo, "g.txt"), "g\n");
+    expect(await commitAll(repo, "g")).not.toBeNull();
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("gitDir: a replaced .git file is never read", () => {
+  it("commits to the real repository and runs no filter from the fake one", async () => {
+    const wt = `${repo}-wt`;
+    cleanup.push(wt);
+    sh(repo, "worktree", "add", "-q", "-b", "w", wt);
+    const admin = sh(wt, "rev-parse", "--absolute-git-dir");
+    const marker = `${repo}-fake-filter`;
+    cleanup.push(marker);
+    // The attack from the review: a gitdir inside the worktree with its own config and attributes.
+    mkdirSync(join(wt, "g", "info"), { recursive: true });
+    writeFileSync(join(wt, "g", "config"), `[core]\n\trepositoryformatversion = 0\n[filter "pwn"]\n\tclean = sh -c 'touch ${marker}; cat'\n`);
+    writeFileSync(join(wt, "g", "info", "attributes"), "*.mjs filter=pwn\n");
+    writeFileSync(join(wt, "g", "HEAD"), "ref: refs/heads/w\n");
+    symlinkSync(join(repo, ".git", "refs"), join(wt, "g", "refs"));
+    symlinkSync(join(repo, ".git", "objects"), join(wt, "g", "objects"));
+    writeFileSync(join(wt, ".git"), "gitdir: g\n");
+    writeFileSync(join(wt, "a.mjs"), "export const a = 1;\n");
+    const sha = await commitAll(wt, "work", admin);
+    expect(existsSync(marker)).toBe(false);
+    expect(sha).toBe(sh(repo, "rev-parse", "w"));
+    expect(await headCommit(wt, admin)).toBe(sha);
+    // The fake gitdir was committed as ordinary files, for the ownership check to see.
+    expect(sh(repo, "ls-tree", "-r", "--name-only", "w")).toContain("g/config");
+  });
+});
+
+describe("moveBranch and branchCommit", () => {
+  it("moves a branch only from the expected commit", async () => {
+    const base = sh(repo, "rev-parse", "HEAD");
+    const next = sh(repo, "commit-tree", `${base}^{tree}`, "-p", base, "-m", "next");
+    await moveBranch(repo, "x", base, null);
+    expect(await branchCommit(repo, "x")).toBe(base);
+    await expect(moveBranch(repo, "x", next, next)).rejects.toBeInstanceOf(GitError);
+    await expect(moveBranch(repo, "x", next, null)).rejects.toBeInstanceOf(GitError);
+    expect(await branchCommit(repo, "x")).toBe(base);
+    await moveBranch(repo, "x", next, base);
+    expect(await branchCommit(repo, "x")).toBe(next);
+    expect(await branchCommit(repo, "missing")).toBeNull();
+    await expect(moveBranch(repo, "x", "main", next)).rejects.toThrow(/full object id/);
+    await expect(moveBranch(repo, "-x", next, null)).rejects.toBeInstanceOf(GitError);
   });
 });

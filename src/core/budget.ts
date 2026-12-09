@@ -6,7 +6,7 @@ import type { RoleCost, StopReason } from "./types.ts";
 
 export type BudgetStop = Extract<StopReason, "budget_cost" | "budget_tokens" | "budget_wall_clock">;
 
-const emptyCost = (): RoleCost => ({ costUsd: 0, inputTokens: 0, outputTokens: 0, sessions: 0, durationMs: 0 });
+export const emptyCost = (): RoleCost => ({ costUsd: 0, inputTokens: 0, outputTokens: 0, sessions: 0, durationMs: 0 });
 
 export class BudgetTracker {
   readonly #budgets: Budgets;

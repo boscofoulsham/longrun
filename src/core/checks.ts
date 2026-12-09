@@ -1,32 +1,23 @@
 // Acceptance checks. The commands come from the human-approved contract and run with the system
 // shell by design; that is the one place longrun uses a shell. Each check runs in its own process
-// group so a timeout or abort kills everything it started, not just the shell.
+// group so a timeout or abort kills everything it started, not just the shell. A process that leaves
+// the group (setsid) escapes that kill; only a container or cgroup stops it (DESIGN.md section 6).
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import type { Check } from "../contract/schema.ts";
 import type { CheckRun } from "./types.ts";
+import { withoutSecrets } from "./git.ts";
 
 const TAIL_CHARS = 4000;
 /** How long to wait for output pipes to close once the shell has exited and its group is killed. */
 const CLOSE_GRACE_MS = 1000;
 
-const SECRET_NAMES = new Set(["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"]);
-const SECRET_SUFFIXES = ["_TOKEN", "_KEY", "_SECRET", "_PASSWORD"];
-
-/** True for environment variable names that must not reach a check. Case-insensitive. */
-export function isSecretEnvName(name: string): boolean {
-  const upper = name.toUpperCase();
-  return SECRET_NAMES.has(upper) || SECRET_SUFFIXES.some((s) => upper.endsWith(s));
-}
+// The secret filter is shared with the harness's own git commands (git.ts).
+export { isSecretEnvName } from "./git.ts";
 
 /** process.env minus secrets, plus CI=1. */
 export function checkEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(base)) {
-    if (value !== undefined && !isSecretEnvName(name)) env[name] = value;
-  }
-  env.CI = "1";
-  return env;
+  return { ...withoutSecrets(base), CI: "1" };
 }
 
 function killGroup(pid: number | undefined): void {
