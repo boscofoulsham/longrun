@@ -74,6 +74,7 @@ export async function evaluateRun(opts: { repoDir: string; runId: string; backen
     const ev = await evaluate({
       contract,
       cwd: evalWt.path,
+      gitDir: evalWt.gitDir,
       baseCommit: summary.baseCommit,
       headCommit: head,
       checks,

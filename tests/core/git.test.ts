@@ -74,10 +74,17 @@ describe("git and gitOk", () => {
   it("ignores GIT_DIR in the environment and works on the cwd's repository", async () => {
     const other = makeRepo();
     cleanup.push(other);
+    // Give the other repo a different HEAD; two identical repos made in the same second share one.
+    writeFileSync(join(other, "other.txt"), "other\n");
+    sh(other, "add", "-A");
+    sh(other, "commit", "-q", "-m", "other");
+    // Read the expected value before GIT_DIR is set: the test helper's own git would obey it.
+    const expected = sh(repo, "rev-parse", "HEAD");
+    expect(sh(other, "rev-parse", "HEAD")).not.toBe(expected);
     const before = process.env.GIT_DIR;
     process.env.GIT_DIR = join(other, ".git");
     try {
-      expect(await headCommit(repo)).toBe(sh(repo, "rev-parse", "HEAD"));
+      expect(await headCommit(repo)).toBe(expected);
     } finally {
       if (before === undefined) delete process.env.GIT_DIR;
       else process.env.GIT_DIR = before;

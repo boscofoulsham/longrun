@@ -120,6 +120,8 @@ export interface RoleCost {
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
+  /** Cache read plus cache write tokens. With Claude Code most input arrives this way. */
+  cacheTokens?: number;
   sessions: number;
   durationMs: number;
 }

@@ -43,8 +43,10 @@ export async function loadRecording(dir: string): Promise<{ manifest: Manifest; 
 }
 
 /** Runs `git apply` with the patch on stdin, hardened like the core's git. Resolves to an error message, or undefined on success. */
-async function applyPatch(patch: string, cwd: string): Promise<string | undefined> {
-  const r = await runGit(cwd, ["apply", "--binary", "--whitespace=nowarn", "-"], patch);
+async function applyPatch(patch: string, cwd: string, gitDir?: string): Promise<string | undefined> {
+  // With the harness's recorded admin dir, a `.git` file the replayed work might replace is never read.
+  const repo = gitDir ? [`--git-dir=${gitDir}`, `--work-tree=${cwd}`] : [];
+  const r = await runGit(cwd, [...repo, "apply", "--binary", "--whitespace=nowarn", "-"], patch);
   return r.code === 0 ? undefined : r.stderr.trim().slice(0, 2000) || `git apply exited with ${r.code}`;
 }
 
@@ -65,7 +67,7 @@ export function createReplayBackend(dir: string): AgentBackend {
         return failure("replay_missing", `The recording in ${dir} has no session with key "${req.sessionKey}". The run has diverged from the recorded one.`);
       }
       if (session.patch !== "") {
-        const err = await applyPatch(session.patch, req.cwd);
+        const err = await applyPatch(session.patch, req.cwd, req.gitDir);
         if (err !== undefined) {
           return failure("replay_patch_failed", `The patch for session "${req.sessionKey}" did not apply in ${req.cwd}: ${err}`);
         }

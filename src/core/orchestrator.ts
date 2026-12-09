@@ -225,6 +225,7 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
         costUsd: o.costUsd,
         inputTokens: o.result.usage.inputTokens,
         outputTokens: o.result.usage.outputTokens,
+        cacheTokens: o.result.usage.cacheReadTokens + o.result.usage.cacheWriteTokens,
         durationMs: o.result.durationMs,
       });
       // Worker events are emitted once the session's acceptance is known.
@@ -480,6 +481,7 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
     const ev = await evaluate({
       contract,
       cwd: evalWt.path,
+      gitDir: evalWt.gitDir,
       baseCommit: ctx.baseCommit,
       headCommit: head,
       checks: rr.checks,
@@ -622,6 +624,7 @@ async function runWorkerRound(
       agentName: `worker:${worker.id}`,
       sessionKey: `worker:${worker.id}:r${round}:s${session}`,
       cwd: wt.path,
+      gitDir: wt.gitDir,
       systemPrompt: workerSystemPrompt({ worker, allowedCommands, nonce }),
       prompt: buildWorkerPrompt({
         contract,

@@ -130,6 +130,27 @@ describe("recorder and replay", () => {
     expect(sessions.get("worker:a:r1:s1")?.result.toolCalls[0]?.args).toContain("cat ./a ~/b [redacted]");
   });
 
+  it("reads the worktree through the recorded admin dir, ignoring a .git file the agent replaced", async () => {
+    const wt = path.join(path.dirname(rec), "wt");
+    git(repo, "worktree", "add", "-q", "-b", "w1", wt);
+    const gitDir = git(wt, "rev-parse", "--absolute-git-dir").trim();
+    const decoy = path.join(path.dirname(rec), "decoy");
+    mkdirSync(decoy);
+    git(decoy, "init", "-q");
+    const backend = fixedBackend({}, (cwd) => {
+      writeFileSync(path.join(cwd, "real.txt"), "work\n");
+      // Point the worktree at another repository; the recorder must not follow it.
+      writeFileSync(path.join(cwd, ".git"), `gitdir: ${path.join(decoy, ".git")}\n`);
+    });
+    const recorder = withRecorder(backend, rec, meta);
+    await recorder.run(req(wt, { gitDir }));
+    await recorder.finish();
+    const { sessions } = await loadRecording(rec);
+    const patch = [...sessions.values()][0]?.patch ?? "";
+    expect(patch).toContain("real.txt");
+    expect(patch).not.toContain("seed.txt");
+  });
+
   it("never records the harness's own run files or traces, even when git does not exclude them", async () => {
     // Regression: a live run recorded <repo>/.traces/plan-*.jsonl inside a planner session's patch.
     const backend = fixedBackend({}, (cwd) => {

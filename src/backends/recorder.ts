@@ -30,9 +30,14 @@ function scrub(text: string, cwd: string): string {
 
 const git = runGitChecked;
 
+/** Points git at the admin dir the harness recorded, so a replaced `.git` file in cwd is never read. */
+function repoArgs(cwd: string, gitDir?: string): string[] {
+  return gitDir ? [`--git-dir=${gitDir}`, `--work-tree=${cwd}`] : [];
+}
+
 /** Status of the working tree, as a list of records, without the harness's own folders. */
-async function statusRecords(cwd: string): Promise<string[]> {
-  const out = await git(cwd, ["status", "--porcelain=v2", "-z"]);
+async function statusRecords(cwd: string, gitDir?: string): Promise<string[]> {
+  const out = await git(cwd, [...repoArgs(cwd, gitDir), "status", "--porcelain=v2", "-z"]);
   return out.split("\0").filter((r) => r !== "" && !/(^|\s)\.(longrun|traces)(\/|$)/.test(r));
 }
 
@@ -41,18 +46,19 @@ async function statusRecords(cwd: string): Promise<string[]> {
  * temporary index seeded from HEAD, and the diff is taken against that. The user's staged files,
  * their own index and their untracked files (which `git add -A` would otherwise pull in) are left alone.
  */
-async function capturePatch(cwd: string): Promise<string> {
+async function capturePatch(cwd: string, gitDir?: string): Promise<string> {
+  const r = repoArgs(cwd, gitDir);
   const dir = await mkdtemp(path.join(os.tmpdir(), "longrun-rec-"));
   const env = { GIT_INDEX_FILE: path.join(dir, "index") };
   try {
-    const hasHead = (await runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"], undefined, env)).code === 0;
+    const hasHead = (await runGit(cwd, [...r, "rev-parse", "--verify", "-q", "HEAD"], undefined, env)).code === 0;
     const base = hasHead ? "HEAD" : "4b825dc642cb6eb9a060e54bf8d69288fbee4904"; // the empty tree
-    await git(cwd, hasHead ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], env);
-    await git(cwd, ["add", "-A"], env);
+    await git(cwd, [...r, ...(hasHead ? ["read-tree", "HEAD"] : ["read-tree", "--empty"])], env);
+    await git(cwd, [...r, "add", "-A"], env);
     // Belt and braces with ensureExcluded: run state and traces are never part of a recorded session.
     // (An exclude pathspec cannot be used here: git rejects it when the folder is also git-ignored.)
-    await git(cwd, ["reset", "-q", "--", ".longrun", ".traces"], env);
-    return await git(cwd, ["diff", "--binary", "--no-textconv", "--no-ext-diff", "--cached", base], env);
+    await git(cwd, [...r, "reset", "-q", "--", ".longrun", ".traces"], env);
+    return await git(cwd, [...r, "diff", "--binary", "--no-textconv", "--no-ext-diff", "--cached", base], env);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -103,12 +109,12 @@ export function withRecorder(inner: AgentBackend, dir: string, meta: RecorderMet
       // Read-only sessions (planner, evaluator) run in the user's own checkout. They get no patch at all,
       // and if one changed anything the recording fails rather than carry the user's files.
       const readOnly = req.tools !== "edit";
-      const before = readOnly ? await statusRecords(req.cwd) : [];
+      const before = readOnly ? await statusRecords(req.cwd, req.gitDir) : [];
       const result = await inner.run(req);
-      if (readOnly && JSON.stringify(await statusRecords(req.cwd)) !== JSON.stringify(before)) {
+      if (readOnly && JSON.stringify(await statusRecords(req.cwd, req.gitDir)) !== JSON.stringify(before)) {
         throw new BackendError("record_readonly_changed", `Refusing to record session "${req.sessionKey}": a read-only session changed files in ${req.cwd}`);
       }
-      const patch = readOnly ? "" : await capturePatch(req.cwd);
+      const patch = readOnly ? "" : await capturePatch(req.cwd, req.gitDir);
       if (containsSecret(patch)) {
         throw new BackendError("record_secret", `Refusing to record session "${req.sessionKey}": its patch contains what looks like a credential`);
       }

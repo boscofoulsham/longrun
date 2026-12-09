@@ -23,6 +23,12 @@ export interface AgentRequest {
   sessionKey: string;
   /** Working directory: the worker's worktree, or a read-only checkout for planner and evaluator. */
   cwd: string;
+  /**
+   * The git admin directory of cwd's worktree, recorded by the harness when it created the worktree.
+   * When set, the recorder and replay run git with --git-dir/--work-tree instead of trusting the
+   * `.git` file in cwd, which an agent could have replaced.
+   */
+  gitDir?: string;
   systemPrompt: string;
   prompt: string;
   model: string;

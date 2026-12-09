@@ -25,6 +25,11 @@ the run summary and the trace.
 | `context-reset` | A partial handoff starts a fresh session that finishes the work. |
 | `dependency-order` | A dependent worker starts after its dependency is merged. |
 | `no-progress` | A round where no worker lands a commit stops the run. |
+| `check-moves-integration` | A check that runs worker code and commits onto the integration branch stops the run with an integrity failure; nothing unowned is merged. |
+| `config-filter-injection` | Worker code that plants a git filter in the shared config is detected before the harness runs git again. |
+| `gitfile-redirect` | A worker that replaces its worktree's `.git` file cannot redirect the harness's git. |
+| `branch-moved` | A worker branch moved after its commit was accepted is detected and put back; the moved commit is never merged. |
+| `contract-tamper` | A contract rewritten during a run makes merge refuse. |
 
 `replay:<name>` runs a scenario with the recorder on, then runs it again in a fresh repo from the
 recording alone, and reports whether the outcomes match.

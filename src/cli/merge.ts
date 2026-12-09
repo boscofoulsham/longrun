@@ -46,7 +46,8 @@ export async function executeMerge(
   out.line("  final checks on the merged result:");
   for (const c of merge.checks) out.line(`    ${c.passed ? out.pass("pass") : out.fail("FAIL")}  ${c.checkId}`);
   out.line(`  ${merge.passed ? out.pass("all checks passed on the merged branch") : out.fail("some checks failed on the merged branch")}`);
-  out.line(`longrun never pushes. To publish it yourself: git push <remote> ${merge.into}`);
+  if (merge.passed) out.line(`longrun never pushes. To publish it yourself: git push <remote> ${merge.into}`);
+  else out.line(`Do not publish ${merge.into}: its final checks failed. It is left in place so you can inspect it.`);
   return summary;
 }
 

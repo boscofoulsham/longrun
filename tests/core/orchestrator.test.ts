@@ -414,12 +414,12 @@ describe("runBuild", () => {
     });
     const planner = { costUsd: 0.4, inputTokens: 5000, outputTokens: 700, durationMs: 9000, sessions: 2 };
     const { summary } = await build(backend, makeContract(), { planner });
-    expect(summary.costByRole.planner).toEqual(planner);
+    expect(summary.costByRole.planner).toEqual({ ...planner, cacheTokens: 0 });
     expect(summary.costByRole.worker.sessions).toBe(2);
     expect(summary.totals.costUsd).toBeCloseTo(0.43, 9);
     expect(summary.totals.inputTokens).toBe(5000 + 3 * 100);
     expect(summary.totals.sessions).toBe(5);
-    expect(JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8")).costByRole.planner).toEqual(planner);
+    expect(JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8")).costByRole.planner).toEqual({ ...planner, cacheTokens: 0 });
   });
 
   it("planning spend counts against max_cost_usd before the first worker session", async () => {

@@ -129,13 +129,18 @@ describe("cli backend", () => {
     const alive = (pid: number): boolean => {
       try {
         process.kill(pid, 0);
-        return true;
       } catch {
         return false;
       }
+      // A killed process whose parent has gone stays a zombie until init reaps it; it no longer runs.
+      try {
+        return !/^\d+ \(.*\) Z/s.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+      } catch {
+        return true;
+      }
     };
     const waitDead = async (pid: number): Promise<boolean> => {
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 100; i++) {
         if (!alive(pid)) return true;
         await new Promise((r) => setTimeout(r, 50));
       }

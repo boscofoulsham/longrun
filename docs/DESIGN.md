@@ -30,6 +30,10 @@ Every agent session writes OpenTelemetry GenAI-style spans to `.traces/<runId>.j
 | `src/core/checks.ts` | Running acceptance checks with timeouts and a scrubbed environment. |
 | `src/core/budget.ts` | Budget tracking and stop reasons. |
 | `src/core/session.ts` | One agent session: run it, cost it (reported or estimated), trace it. Used by planner, workers and evaluator. |
+| `src/core/integrity.ts` | Git config snapshots, the run guard that verifies refs, config and run files after every untrusted step, and history verification for merge. |
+| `src/core/run-dir.ts` | Run directory and work directory layout, loading a run with its contract hash checked, and pinned check runs (one fresh checkout per check). |
+| `src/core/evaluate-run.ts`, `src/core/merge-run.ts` | `longrun evaluate` and `longrun merge`, re-exported from the orchestrator. |
+| `src/core/fs.ts` | Small shared file helpers (exists, atomic write, JSON). |
 | `src/core/handoff.ts` | Reading and synthesising worker handoffs. |
 | `src/core/prompts.ts` | System prompts and prompt builders for the three roles. |
 | `src/core/planner.ts` | `plan()`. |

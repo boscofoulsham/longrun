@@ -16,6 +16,8 @@ const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 export interface EvaluateOptions {
   contract: Contract;
   cwd: string;
+  /** The git admin directory of cwd's worktree, passed through to the backend request. */
+  gitDir?: string;
   baseCommit: string;
   headCommit: string;
   checks: CheckRun[];
@@ -142,6 +144,7 @@ export async function evaluate(opts: EvaluateOptions): Promise<{ verdicts: ItemV
       agentName: "evaluator",
       sessionKey: `evaluator:r${opts.round}:s${attempt}`,
       cwd: opts.cwd,
+      ...(opts.gitDir ? { gitDir: opts.gitDir } : {}),
       systemPrompt: evaluatorSystemPrompt(nonce),
       prompt: buildEvaluatorPrompt({ contract: opts.contract, round: opts.round, diff, checks: opts.checks, retryProblem: problem, nonce }),
       model,
