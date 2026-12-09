@@ -132,7 +132,7 @@ export async function gitConfigChanges(snapshot: GitConfigSnapshot): Promise<str
       problems.push(
         key === EFFECTIVE_CONFIG
           ? `the ${key} changed: inspect your git config files before running git in this repository`
-          : `${key} changed (${describe(before)} -> ${describe(now)}): inspect it before running git in this repository, it may now run a command`,
+          : `${key} changed${describe(before) === describe(now) ? "" : ` (${describe(before)} -> ${describe(now)})`}: inspect it before running git in this repository, it may now run a command`,
       );
     }
   }

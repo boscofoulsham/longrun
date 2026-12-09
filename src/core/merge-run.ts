@@ -45,6 +45,13 @@ async function worktreeWithBranch(repoDir: string, branch: string): Promise<stri
 export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
   const repoDir = resolve(opts.repoDir);
   const { summary, contract, runDir, contractSha256 } = await loadRun(repoDir, opts.runId);
+  if (summary.stopReason === "integrity") {
+    // Even with --force: the repository's git config or branches were tampered with during the run, and
+    // the merge's own checkout would run whatever the config now says.
+    throw new Error(
+      `run ${opts.runId} stopped on an integrity failure (${summary.integrity?.problems.join("; ") ?? "see progress.md"}); inspect the repository's git config, hooks and branches, then build again. longrun will not merge it, even with --force.`,
+    );
+  }
   if (summary.status !== "passed" && !opts.force) {
     throw new Error(`run ${opts.runId} has status "${summary.status}" (${summary.stopReason}); only a passed run is merged. Pass --force to merge it anyway.`);
   }

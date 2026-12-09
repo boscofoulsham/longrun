@@ -51,7 +51,7 @@ describe("snapshotGitConfig and verifyGitConfig", () => {
     const err = await verifyGitConfig(snap, "check tests").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(IntegrityError);
     expect((err as IntegrityError).step).toBe("check tests");
-    expect((err as IntegrityError).problems.join("\n")).toMatch(/\.git\/config changed .*inspect it before running git/);
+    expect((err as IntegrityError).problems.join("\n")).toMatch(/\.git\/config changed: inspect it before running git/);
   });
 
   it("notices info/attributes, info/exclude, grafts, alternates, config.worktree and a new hook", async () => {

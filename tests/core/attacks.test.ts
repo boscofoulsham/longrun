@@ -111,7 +111,7 @@ git update-ref "$ref" "$c"
     expect(lines.some((l) => l.includes("INTEGRITY: after check tests"))).toBe(true);
     expect(worktreeCount()).toBe(1);
     expect(existsSync(summary.workDir ?? "")).toBe(false);
-    await expect(mergeRun({ repoDir: repo, runId: "run1" })).rejects.toThrow(/status "failed" \(integrity\)/);
+    await expect(mergeRun({ repoDir: repo, runId: "run1", force: true })).rejects.toThrow(/stopped on an integrity failure .*will not merge it, even with --force/);
   });
 
   it("a check that commits in its own checkout moves no branch: the checkout is detached at the pinned commit", async () => {
