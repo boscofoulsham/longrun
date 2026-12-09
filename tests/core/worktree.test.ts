@@ -40,20 +40,22 @@ describe("ensureExcluded", () => {
     rmSync(join(repo, ".git", "info"), { recursive: true, force: true });
     await ensureExcluded(repo);
     await ensureExcluded(repo);
-    expect(readFileSync(excludeFile(), "utf8")).toBe(".longrun/\n");
+    expect(readFileSync(excludeFile(), "utf8")).toBe(".longrun/\n.traces/\n");
   });
 
   it("appends after existing content without a trailing newline", async () => {
     writeFileSync(excludeFile(), "*.tmp");
     await ensureExcluded(repo);
     await ensureExcluded(repo);
-    expect(readFileSync(excludeFile(), "utf8")).toBe("*.tmp\n.longrun/\n");
+    expect(readFileSync(excludeFile(), "utf8")).toBe("*.tmp\n.longrun/\n.traces/\n");
   });
 
   it("hides run files from git status", async () => {
     await ensureExcluded(repo);
     mkdirSync(join(repo, ".longrun", "runs"), { recursive: true });
     writeFileSync(join(repo, ".longrun", "runs", "x.json"), "{}");
+    mkdirSync(join(repo, ".traces"));
+    writeFileSync(join(repo, ".traces", "plan-1.jsonl"), "{}\n");
     expect(sh(repo, "status", "--porcelain")).toBe("");
   });
 

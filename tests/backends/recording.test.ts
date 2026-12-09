@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -128,6 +128,25 @@ describe("recorder and replay", () => {
     expect(text).toContain("./src");
     if (home.length > 1 && !repo.startsWith(home)) expect(text).toContain("~/notes");
     expect(sessions.get("worker:a:r1:s1")?.result.toolCalls[0]?.args).toContain("cat ./a ~/b [redacted]");
+  });
+
+  it("never records the harness's own run files or traces, even when git does not exclude them", async () => {
+    // Regression: a live run recorded <repo>/.traces/plan-*.jsonl inside a planner session's patch.
+    const backend = fixedBackend({}, (cwd) => {
+      mkdirSync(path.join(cwd, ".traces"), { recursive: true });
+      writeFileSync(path.join(cwd, ".traces", "plan-1.jsonl"), "{}\n");
+      mkdirSync(path.join(cwd, ".longrun", "runs"), { recursive: true });
+      writeFileSync(path.join(cwd, ".longrun", "runs", "summary.json"), "{}");
+      writeFileSync(path.join(cwd, "real.txt"), "work\n");
+    });
+    const recorder = withRecorder(backend, rec, meta);
+    await recorder.run(req(repo));
+    await recorder.finish();
+    const { sessions } = await loadRecording(rec);
+    const patch = [...sessions.values()][0]?.patch ?? "";
+    expect(patch).toContain("real.txt");
+    expect(patch).not.toContain(".traces");
+    expect(patch).not.toContain(".longrun");
   });
 
   it("refuses to record a patch that contains an Anthropic key", async () => {

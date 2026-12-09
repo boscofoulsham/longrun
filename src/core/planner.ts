@@ -7,6 +7,7 @@ import type { SpanHandle, Tracer } from "../trace/types.ts";
 import { runAgentSession } from "./session.ts";
 import type { SessionHooks } from "./session.ts";
 import { gitOk } from "./git.ts";
+import { ensureExcluded } from "./worktree.ts";
 import { validateOwnershipLayout } from "./ownership.ts";
 import { buildPlannerPrompt, plannerSystemPrompt } from "./prompts.ts";
 
@@ -56,6 +57,8 @@ export function contractFromReply(text: string, maxWorkers: number): { contract:
 /** Runs the planner (session key "planner:s1", one retry "planner:s2" fed the validation errors). Throws ContractError after the retry fails. */
 export async function plan(opts: PlanOptions): Promise<{ contract: Contract; attempts: number; costUsd: number; result: AgentResult }> {
   const maxWorkers = opts.maxWorkers ?? DEFAULT_MAX_WORKERS;
+  // The CLI writes the plan's trace into <repo>/.traces before any build has run.
+  await ensureExcluded(opts.repoDir);
   const tracked = (await gitOk(["ls-files", "-z"], { cwd: opts.repoDir })).split("\0").filter(Boolean);
   const files = tracked.slice(0, MAX_LISTED_FILES);
   const now = opts.hooks?.now ?? Date.now;

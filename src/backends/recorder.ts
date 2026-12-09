@@ -37,9 +37,10 @@ async function git(cwd: string, args: string[]): Promise<string> {
   return stdout;
 }
 
-/** Stages everything, reads the diff against HEAD, and restores the index. */
+/** Stages everything except the harness's own files, reads the diff against HEAD, and restores the index. */
 async function capturePatch(cwd: string): Promise<string> {
-  await git(cwd, ["add", "-A"]);
+  // Belt and braces with ensureExcluded: run state and traces are never part of a recorded session.
+  await git(cwd, ["add", "-A", "--", ".", ":(exclude).longrun", ":(exclude).traces"]);
   try {
     return await git(cwd, ["diff", "--binary", "--cached", "HEAD"]);
   } finally {

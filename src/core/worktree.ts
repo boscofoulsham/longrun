@@ -4,7 +4,8 @@ import { lstat, mkdir, readFile, appendFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { GitError, IDENTITY_CONFIG, assertNotOption, git, gitOk, headCommit, resolveRef } from "./git.ts";
 
-const EXCLUDE_LINE = ".longrun/";
+// Run files and traces live inside the target repo but must never show up as changes or be recorded.
+const EXCLUDE_LINES = [".longrun/", ".traces/"];
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -15,7 +16,7 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** Adds ".longrun/" to <git common dir>/info/exclude once, so run files never show up as changes. */
+/** Adds ".longrun/" and ".traces/" to <git common dir>/info/exclude once, so run files and traces never show up as changes. */
 export async function ensureExcluded(repoDir: string): Promise<void> {
   const common = await gitOk(["rev-parse", "--git-common-dir"], { cwd: repoDir });
   const infoDir = join(isAbsolute(common) ? common : resolve(repoDir, common), "info");
@@ -27,9 +28,11 @@ export async function ensureExcluded(repoDir: string): Promise<void> {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
   }
-  if (current.split(/\r?\n/).some((line) => line.trim() === EXCLUDE_LINE)) return;
+  const present = new Set(current.split(/\r?\n/).map((line) => line.trim()));
+  const missing = EXCLUDE_LINES.filter((line) => !present.has(line));
+  if (missing.length === 0) return;
   const sep = current.length > 0 && !current.endsWith("\n") ? "\n" : "";
-  await appendFile(file, `${sep}${EXCLUDE_LINE}\n`, "utf8");
+  await appendFile(file, `${sep}${missing.join("\n")}\n`, "utf8");
 }
 
 async function assertValidBranchName(repoDir: string, branch: string): Promise<void> {
