@@ -71,6 +71,14 @@ describe("help and version", () => {
     expect(c.stderr()).not.toContain("    at ");
   });
 
+  it("rejects a planning spend cap that is not a positive number of dollars", async () => {
+    for (const bad of ["0", "-1", "abc", "1000"]) {
+      const c = makeIo();
+      expect(await main(["plan", "--goal", "x", "--max-cost-usd", bad], c.io)).toBe(2);
+      expect(c.stderr()).toContain("--max-cost-usd");
+    }
+  });
+
   it("does not treat inherited object keys as commands", async () => {
     const c = makeIo();
     expect(await main(["constructor"], c.io)).toBe(2);

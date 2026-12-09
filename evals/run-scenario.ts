@@ -173,7 +173,7 @@ async function runOnce(name: string, scenario: Scenario, makeBackend: () => Agen
 
     let unowned = false;
     if (scenario.forbidden.length > 0) {
-      const changed = await git(dir, ["diff", "--name-only", base, summary.integrationBranch, "--", ...scenario.forbidden]);
+      const changed = await git(dir, ["diff", "--name-only", base, `refs/heads/${summary.integrationBranch}`, "--", ...scenario.forbidden]);
       unowned = changed.length > 0;
     }
     const last = summary.rounds.at(-1);

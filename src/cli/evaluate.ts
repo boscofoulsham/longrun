@@ -37,10 +37,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const backend = await createBackendFor(choice, io, contract.goal);
     const tracer = createFileTracer(join(repo, ".traces", `${runId}.jsonl`));
     out.progress(`evaluating run ${runId} with ${choice.name} backend`);
+    const { interruptOnSignals } = await import("./build.ts");
+    const controller = new AbortController();
+    const removeHandlers = interruptOnSignals(controller, out);
     let round;
     try {
-      round = await evaluateRun({ repoDir: repo, runId, backend, tracer, defaultModel: choice.model });
+      round = await evaluateRun({ repoDir: repo, runId, backend, tracer, defaultModel: choice.model, signal: controller.signal });
     } finally {
+      removeHandlers();
       await tracer.flush();
       await backend.finish();
     }

@@ -45,6 +45,7 @@ export const spec: CommandSpec = {
     "goal-file": { type: "string", value: "<path>", description: "Read the goal from a file" },
     out: { type: "string", value: "<path>", description: "Where to write the contract (default: <repo>/contract.yaml)" },
     workers: { type: "string", value: "<n>", description: "Most workers the planner may use (1 to 16)" },
+    "max-cost-usd": { type: "string", value: "<usd>", description: "Spend cap for planning, passed to each planner session (default 1)" },
     yes: { type: "boolean", description: "Approve without asking" },
     ...BASELINE_OPTIONS,
     ...REPO_OPTION,
@@ -53,11 +54,16 @@ export const spec: CommandSpec = {
   maxPositionals: 0,
 };
 
+/** Planning is one or two read-only sessions; a dollar is far more than either should need. */
+const DEFAULT_PLAN_BUDGET_USD = 1;
+
 export interface PlanRun {
   repo: string;
   goal: string;
   contractPath: string;
   maxWorkers?: number;
+  /** Spend cap for planning in US dollars. */
+  maxCostUsd?: number;
   yes: boolean;
   /** Refuse approval when a check already passes on the base commit. */
   strict?: boolean;
@@ -90,6 +96,7 @@ export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<P
       model: opts.backend.model,
     };
     if (opts.maxWorkers !== undefined) planOpts.maxWorkers = opts.maxWorkers;
+    planOpts.maxBudgetUsd = opts.maxCostUsd ?? DEFAULT_PLAN_BUDGET_USD;
     planned = await plan(planOpts);
   } finally {
     await tracer.flush();
@@ -101,7 +108,7 @@ export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<P
     costUsd: planned.costUsd,
     inputTokens: planned.inputTokens,
     outputTokens: planned.outputTokens,
-    cacheTokens: (planned as { cacheTokens?: number }).cacheTokens ?? 0,
+    cacheTokens: planned.cacheTokens,
     durationMs: planned.durationMs,
     sessions: planned.sessions,
   };
@@ -155,6 +162,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (!goal) throw new CliError("the goal is empty", { exitCode: 2 });
     const repo = await resolveRepo(v, io);
     const maxWorkers = intOption(v, "workers", 1, 16);
+    const maxCost = str(v, "max-cost-usd");
+    const maxCostUsd = maxCost === undefined ? undefined : Number(maxCost);
+    if (maxCostUsd !== undefined && !(Number.isFinite(maxCostUsd) && maxCostUsd > 0 && maxCostUsd <= 100)) {
+      throw new CliError(`--max-cost-usd must be a number of dollars above 0 and at most 100, not "${maxCost}"`, { exitCode: 2 });
+    }
     const run: PlanRun = {
       repo,
       goal,
@@ -165,6 +177,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       backend: backendChoice(v),
     };
     if (maxWorkers !== undefined) run.maxWorkers = maxWorkers;
+    if (maxCostUsd !== undefined) run.maxCostUsd = maxCostUsd;
     await executePlan(run, io, out);
     return 0;
   } catch (err) {
