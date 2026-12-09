@@ -1,0 +1,61 @@
+{
+  "format": "longrun.proof-results/v1",
+  "note": "Anecdotal: a handful of runs on one small goal, not a benchmark.",
+  "kind": "harness",
+  "startedAt": "2026-12-09T13:58:27.166Z",
+  "backend": "cli",
+  "model": "claude-sonnet-5-5",
+  "maxCostUsdPerRun": 2.5,
+  "runsRequested": 3,
+  "runs": [
+    {
+      "run": 1,
+      "status": "error",
+      "stopReason": null,
+      "rounds": 0,
+      "verdicts": [],
+      "costUsd": null,
+      "costByRole": null,
+      "durationMs": 2862,
+      "acceptance": null,
+      "acceptanceOn": null,
+      "merged": false,
+      "error": "the planner did not produce a valid contract after a retry\n  - the planner session failed (auth)\n  - the reply had no ```yaml fenced block containing the contract"
+    },
+    {
+      "run": 2,
+      "status": "error",
+      "stopReason": null,
+      "rounds": 0,
+      "verdicts": [],
+      "costUsd": null,
+      "costByRole": null,
+      "durationMs": 2655,
+      "acceptance": null,
+      "acceptanceOn": null,
+      "merged": false,
+      "error": "the planner did not produce a valid contract after a retry\n  - the planner session failed (auth)\n  - the reply had no ```yaml fenced block containing the contract"
+    },
+    {
+      "run": 3,
+      "status": "error",
+      "stopReason": null,
+      "rounds": 0,
+      "verdicts": [],
+      "costUsd": null,
+      "costByRole": null,
+      "durationMs": 2197,
+      "acceptance": null,
+      "acceptanceOn": null,
+      "merged": false,
+      "error": "the planner did not produce a valid contract after a retry\n  - the planner session failed (auth)\n  - the reply had no ```yaml fenced block containing the contract"
+    }
+  ],
+  "summary": {
+    "runsCompleted": 0,
+    "harnessPassed": 0,
+    "acceptanceAllPassed": 0,
+    "meanCostUsd": null,
+    "meanDurationMs": null
+  }
+}
