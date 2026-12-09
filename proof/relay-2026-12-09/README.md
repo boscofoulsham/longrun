@@ -27,7 +27,17 @@ The full current brief is [`relay-agent.md`](relay-agent.md). It has since gaine
 
 - `h<n>/results.json`, `s<n>/solo-results.json`: outcome, verdicts per check and acceptance score.
 - `h<n>/contract-1.yaml`: the approved contract. `h<n>/report.md`: the run report.
-- `h<n>/recording/`: every session, replayable with `--backend replay` against `contract-1.yaml` on a fresh copy of the demo repo. An independent review agent did that for all three and got the same outcomes; that replay is not scripted in this repo.
+- `h<n>/recording/`: every session, replayable for free. From the root of a clone, for run `h1`:
+
+  ```sh
+  L="$PWD"; cp -r examples/demo-goal/repo /tmp/h1 && cd /tmp/h1
+  git init -q -b main && git add -A && git -c user.name=demo -c user.email=demo@example.com commit -qm base
+  node "$L/src/cli.ts" build "$L/proof/relay-2026-12-09/h1/contract-1.yaml" --backend replay --recording "$L/proof/relay-2026-12-09/h1/recording"
+  git worktree add -q /tmp/h1-result "$(git branch --list 'longrun/*/integration' | tr -d ' *')"
+  node "$L/scripts/acceptance.ts" /tmp/h1-result
+  ```
+
+  This gives `passed` for `h1` and `h3` and `failed (no_progress)` after 2 rounds for `h2`, and 28 of 28 acceptance tests on each result, as in the table.
 - `s<n>/solo-1/changes.patch`: what the solo agent changed.
 - `*/run.log`: the progress log. Paths to the output directory are shown as `<out>`.
 

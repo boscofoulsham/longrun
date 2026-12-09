@@ -351,7 +351,7 @@ Record any run:
 longrun build contract.yaml --record recordings/my-run
 ```
 
-The directory holds `manifest.json` (name, model, version, goal, and whether the source is `live` or `scripted`) and `sessions.jsonl`, one line per session: its key, role, result, and the patch it made to its working directory. Secrets are scrubbed before writing.
+The directory holds `manifest.json` (name, model, version, goal, and whether the source is `live` or `scripted`) and `sessions.jsonl`, one line per session: its key, role, result, and the patch it made to its working directory. Lines are written as sessions end, so parallel workers can appear in either order; replay looks each session up by its key, so the order does not matter. Secrets are scrubbed before writing.
 
 Replay it, with no key:
 

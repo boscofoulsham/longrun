@@ -1,0 +1,11 @@
+# Fake, key-shaped strings in test fixtures that check secret scrubbing. None is a real credential.
+cdffdf1e36a2958c1a92ced84b6a1abd146d3d30:tests/backends/relay.test.ts:github-pat:83
+dec0d658a0b1203aee27d04abe34953e2b22fb04:tests/core/handoff.test.ts:aws-access-token:106
+51272be839605789b4df68ed4affd367cec7265b:tests/core/attacks.test.ts:stripe-access-token:561
+ec875820fb51dc3ccf51e55080bf7646ff210514:tests/core/checks.test.ts:aws-access-token:90
+ec875820fb51dc3ccf51e55080bf7646ff210514:tests/core/checks.test.ts:aws-access-token:125
+f235d91a849494d1bbee2368ee5623698d1a4768:tests/backends/recording.test.ts:aws-access-token:117
+f235d91a849494d1bbee2368ee5623698d1a4768:tests/backends/recording.test.ts:aws-access-token:161
+f235d91a849494d1bbee2368ee5623698d1a4768:tests/backends/tools.test.ts:curl-auth-header:104
+f235d91a849494d1bbee2368ee5623698d1a4768:tests/backends/tools.test.ts:aws-access-token:96
+871e160a5b47a5ff1d05e125a21804d3b4e7b419:tests/core/checks.test.ts:generic-api-key:89

@@ -48,3 +48,7 @@ longrun runs coding agents and shell commands. Where the boundary sits:
 - **What still applies to a relay result.** The relay directory and its subdirectories are created mode 0700 if missing; an existing one must be owned by you and not writable by group or others (0755 is accepted, so other users can list file names), and a symlink is refused; requests are written mode 0600 through a random `O_EXCL` temporary file; results are opened with `O_NOFOLLOW|O_NONBLOCK`, must be a regular file owned by the user and at most 256 KB, and their text (final text, model, error) is scrubbed for secret shapes. Ownership enforcement, the checks, the integrity guard and the verified merge apply to what a relay session changed exactly as for any other backend.
 
 Out of scope: vulnerabilities in the Claude Agent SDK, the Claude CLI or your model provider, and attacks that need you to approve a malicious contract.
+
+## Key-shaped strings in the tests
+
+Some tests plant fake credentials (for example `AKIA...` and `ghp_...` strings) to check that longrun scrubs and refuses them. None is a real key. Their gitleaks fingerprints are listed in `.gitleaksignore`, so `gitleaks detect --log-opts=--all` on this repository reports no leaks; any new hit is worth a look.
