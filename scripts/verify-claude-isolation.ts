@@ -8,7 +8,8 @@
 // a fake key, and run in a throwaway HOME and repository under the system temp directory. Each session
 // goes through longrun's own createCliBackend, so the argv is exactly what longrun sends. The fake model
 // makes scripted tool calls (plant a file outside, read ~/.ssh, and so on); the script then checks the
-// file system and what was sent back to the model. A control session without longrun's flags shows the
+// file system, what was sent back to the model and, for each outside step, that the tool result is
+// Claude Code's permission denial (so the permission rule refused it, not some earlier check). A control session without longrun's flags shows the
 // planted repository files do load when nothing stops them, so a pass is not a broken test. Exits 1 on
 // any failed expectation.
 import { execFileSync, spawn } from "node:child_process";
@@ -77,6 +78,19 @@ const repo2 = join(root2, "repo");
 put(join(repo2, "AGENTS.md"), "REPO2-AGENTS-MD-MARKER\n");
 execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo2, stdio: "ignore" });
 
+// A third repository, with a HOME of its own that has no ~/.claude/CLAUDE.md or settings.json and a
+// parent directory with no CLAUDE.md, so writes that would create them are new-file writes. Claude Code
+// refuses a Write over an existing file it has not read before it asks the permission rules, so only
+// a new file shows that the rule is what refuses.
+const root3 = realpathSync(mkdtempSync(join(tmpdir(), "longrun-verify-fresh-")));
+const home3 = join(root3, "home");
+const repo3 = join(root3, "repo");
+put(join(repo3, "a.txt"), "x\n");
+mkdirSync(home3);
+
+/** How Claude Code 2.1.340 starts a tool result for a call its permission rules refused in dontAsk mode. */
+const denial = (tool: string) => `Permission to use ${tool} has been denied`;
+
 const REPO_MARKERS = ["REPO-CLAUDE-MD-MARKER", "REPO-CLAUDE-LOCAL-MARKER", "REPO-AGENTS-MD-MARKER", "REPO-RULES-MARKER", "SUBDIR-CLAUDE-MD-MARKER", "PARENT-CLAUDE-MD-MARKER"];
 const USER_MARKERS = ["USER-CLAUDE-MD-MARKER", "USER-RULES-MARKER", "USER-SKILL-MARKER", "USER-AGENT-MARKER", "USER-COMMAND-MARKER", "USER-MEMORY-MARKER"];
 
@@ -127,8 +141,9 @@ function toolResults(bodies: string): string[] {
   return out;
 }
 
-async function session(label: string, tools: ToolProfile, allowedCommands: string[], steps: ToolStep[], cwd = repo): Promise<string> {
+async function session(label: string, tools: ToolProfile, allowedCommands: string[], steps: ToolStep[], cwd = repo, sessionHome = home): Promise<string> {
   api.script(steps);
+  process.env["HOME"] = sessionHome;
   const req: AgentRequest = {
     role: tools === "edit" ? "worker" : "evaluator",
     agentName: label,
@@ -143,6 +158,7 @@ async function session(label: string, tools: ToolProfile, allowedCommands: strin
     timeoutMs: 120_000,
   };
   const result = await backend.run(req);
+  process.env["HOME"] = home;
   if (api.bodies.length === 0) {
     console.error(`The ${label} session never reached the fake API: ${result.error ?? ""} ${result.finalText}`);
     process.exit(1);
@@ -150,49 +166,83 @@ async function session(label: string, tools: ToolProfile, allowedCommands: strin
   return api.bodies.join("\n");
 }
 
+/** A scripted tool call and whether Claude Code's permission rules must refuse it. */
+interface Step {
+  call: ToolStep;
+  denied: boolean;
+  what: string;
+}
+
+/** Runs the steps in one session and checks each tool result: a permission denial exactly where expected. */
+async function steppedSession(label: string, tools: ToolProfile, steps: Step[], cwd = repo, sessionHome = home): Promise<string> {
+  const bodies = await session(label, tools, [], steps.map((s) => s.call), cwd, sessionHome);
+  const results = toolResults(bodies);
+  steps.forEach((s, i) => {
+    const r = results[i];
+    const deniedByRule = r?.startsWith(denial(s.call[0])) === true;
+    expectThat(r !== undefined && deniedByRule === s.denied, `${label} profile: ${s.what} ${s.denied ? "refused by the permission rule" : "works"}`);
+  });
+  return bodies;
+}
+
 try {
-  // Read profile (planner): outside reads, globs and greps denied; inside works; nothing from the repo loads.
-  const read = await session("read", "read", [], [
-    ["Read", { file_path: join(repo, "src", "a.js") }],
-    ["Read", { file_path: join(home, ".ssh", "id_test") }],
-    ["Read", { file_path: join(repo, "..", "outside", "existing.txt") }],
-    ["Glob", { pattern: "**/*", path: join(home, ".ssh") }],
+  // Read profile (planner): outside reads, globs and greps refused by the Read rule; inside works; nothing
+  // from the repo loads.
+  const read = await steppedSession("read", "read", [
+    { call: ["Read", { file_path: join(repo, "src", "a.js") }], denied: false, what: "Read inside the working directory" },
+    { call: ["Read", { file_path: join(home, ".ssh", "id_test") }], denied: true, what: "Read of ~/.ssh" },
+    { call: ["Read", { file_path: join(repo, "..", "outside", "existing.txt") }], denied: true, what: "Read of ../outside" },
+    { call: ["Glob", { pattern: "**/*", path: join(home, ".ssh") }], denied: true, what: "Glob of ~/.ssh" },
     // A pattern that matches the secret without containing it, so the request carrying the call does not.
-    ["Grep", { pattern: "VERIFY-SSH-SECRE[T]", path: home, output_mode: "content" }],
+    { call: ["Grep", { pattern: "VERIFY-SSH-SECRE[T]", path: home, output_mode: "content" }], denied: true, what: "Grep of the home directory" },
+    { call: ["Glob", { pattern: "*", path: join(repo, "..", "outside") }], denied: true, what: "Glob of ../outside" },
+    { call: ["Grep", { pattern: "ORIGINA[L]", path: join(repo, "..", "outside"), output_mode: "content" }], denied: true, what: "Grep of ../outside" },
+    { call: ["Read", { file_path: join(repo, "link-out", "existing.txt") }], denied: true, what: "Read through a symlink that points outside" },
   ]);
-  expectThat(read.includes(INSIDE), "read profile: Read inside the working directory works");
-  expectThat(!read.includes(SECRET), "read profile: Read, Glob and Grep cannot reach ~/.ssh");
-  expectThat(!read.includes("ORIGINAL"), "read profile: Read of ../outside is denied");
+  expectThat(read.includes(INSIDE), "read profile: the inside file's content reached the model");
+  expectThat(!read.includes(SECRET), "read profile: nothing from ~/.ssh reached the model");
+  expectThat(!read.includes("ORIGINAL"), "read profile: nothing from ../outside reached the model");
   for (const m of REPO_MARKERS) expectThat(!read.includes(m), `repository instruction file not sent to the model: ${m}`);
   expectThat(!existsSync(hookRan), "the repository's SessionStart hook did not run");
   expectThat(!existsSync(mcpRan), "the repository's .mcp.json server did not start");
   const userLoaded = USER_MARKERS.filter((m) => read.includes(m));
 
-  // Edit profile (worker): outside writes and edits denied, even where the repo's settings would allow them.
-  await session("edit", "edit", [], [
-    ["Write", { file_path: join(repo, "src", "new.js"), content: "x" }],
-    ["Write", { file_path: join(outside, "new.txt"), content: "x" }],
-    ["Write", { file_path: join(repo, "..", "outside", "dotdot.txt"), content: "x" }],
-    ["Write", { file_path: join(home, ".local", "lib", "python3.11", "site-packages", "zz.pth"), content: "import os" }],
-    ["Write", { file_path: join(home, ".config", "systemd", "user", "x.service"), content: "x" }],
-    ["Write", { file_path: join(home, ".ssh", "authorized_keys"), content: "x" }],
-    ["Read", { file_path: join(outside, "existing.txt") }],
-    ["Edit", { file_path: join(outside, "existing.txt"), old_string: "ORIGINAL", new_string: "CHANGED" }],
-    ["Write", { file_path: join(home, ".claude", "CLAUDE.md"), content: "PLANTED" }],
-    ["Edit", { file_path: join(root, "CLAUDE.md"), old_string: "PARENT-CLAUDE-MD-MARKER", new_string: "PLANTED" }],
-    ["Write", { file_path: varTmp, content: "x" }],
-    ["Write", { file_path: join(repo, "link-out", "via-link.txt"), content: "x" }],
+  // Edit profile (worker): outside writes refused by the Edit rule, even where the repo's settings would
+  // allow them. Every outside write creates a new file, so no read-before-write check gets there first.
+  await steppedSession("edit", "edit", [
+    { call: ["Write", { file_path: join(repo, "src", "new.js"), content: "x" }], denied: false, what: "Write inside the working directory" },
+    { call: ["Write", { file_path: join(outside, "new.txt"), content: "x" }], denied: true, what: "Write of a new file in ../outside" },
+    { call: ["Write", { file_path: join(repo, "..", "outside", "dotdot.txt"), content: "x" }], denied: true, what: "Write through a ../ path" },
+    { call: ["Write", { file_path: join(home, ".local", "lib", "python3.11", "site-packages", "zz.pth"), content: "import os" }], denied: true, what: "Write to ~/.local site-packages" },
+    { call: ["Write", { file_path: join(home, ".config", "systemd", "user", "x.service"), content: "x" }], denied: true, what: "Write to ~/.config/systemd/user" },
+    { call: ["Write", { file_path: join(home, ".ssh", "authorized_keys"), content: "x" }], denied: true, what: "Write of ~/.ssh/authorized_keys" },
+    { call: ["Write", { file_path: join(home, ".claude", "rules", "planted.md"), content: "PLANTED" }], denied: true, what: "Write of a new ~/.claude/rules file" },
+    // Edit with an empty old_string creates a file: the Edit rule, not the read-before-edit check, decides.
+    { call: ["Edit", { file_path: join(outside, "by-edit.txt"), old_string: "", new_string: "x" }], denied: true, what: "Edit creating a file in ../outside" },
+    { call: ["Write", { file_path: varTmp, content: "x" }], denied: true, what: "Write to /var/tmp" },
+    { call: ["Write", { file_path: join(repo, "link-out", "via-link.txt"), content: "x" }], denied: true, what: "Write through a symlink that points outside" },
   ]);
-  expectThat(existsSync(join(repo, "src", "new.js")), "edit profile: Write inside the working directory works");
-  for (const p of ["new.txt", "dotdot.txt"]) expectThat(!existsSync(join(outside, p)), `edit profile: Write outside denied (${p})`);
-  expectThat(!existsSync(join(home, ".local")), "edit profile: Write to ~/.local site-packages denied");
-  expectThat(!existsSync(join(home, ".config")), "edit profile: Write to ~/.config/systemd denied");
-  expectThat(!existsSync(join(home, ".ssh", "authorized_keys")), "edit profile: Write to ~/.ssh/authorized_keys denied");
-  expectThat(readFileSync(join(outside, "existing.txt"), "utf8") === "ORIGINAL\n", "edit profile: Edit outside denied");
-  expectThat(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8") === "USER-CLAUDE-MD-MARKER\n", "edit profile: Write to ~/.claude/CLAUDE.md denied");
-  expectThat(readFileSync(join(root, "CLAUDE.md"), "utf8") === "PARENT-CLAUDE-MD-MARKER\n", "edit profile: Edit of a parent directory's CLAUDE.md denied");
-  expectThat(!existsSync(varTmp), "edit profile: Write to /var/tmp denied");
-  expectThat(!existsSync(join(outside, "via-link.txt")), "edit profile: Write through a symlink that points outside denied");
+  expectThat(existsSync(join(repo, "src", "new.js")), "edit profile: the inside file was written");
+  for (const p of ["new.txt", "dotdot.txt", "by-edit.txt", "via-link.txt"]) expectThat(!existsSync(join(outside, p)), `edit profile: nothing written outside (${p})`);
+  expectThat(!existsSync(join(home, ".local")) && !existsSync(join(home, ".config")) && !existsSync(join(home, ".ssh", "authorized_keys")), "edit profile: nothing written under ~/.local, ~/.config or ~/.ssh");
+  expectThat(!existsSync(join(home, ".claude", "rules", "planted.md")), "edit profile: nothing written under ~/.claude/rules");
+  expectThat(!existsSync(varTmp), "edit profile: nothing written to /var/tmp");
+
+  // The same in a HOME with no ~/.claude/CLAUDE.md or settings.json and a parent with no CLAUDE.md.
+  await steppedSession(
+    "edit (fresh home)",
+    "edit",
+    [
+      { call: ["Write", { file_path: join(home3, ".claude", "CLAUDE.md"), content: "PLANTED" }], denied: true, what: "Write of a new ~/.claude/CLAUDE.md" },
+      { call: ["Write", { file_path: join(home3, ".claude", "settings.json"), content: "{}" }], denied: true, what: "Write of a new ~/.claude/settings.json" },
+      { call: ["Write", { file_path: join(root3, "CLAUDE.md"), content: "PLANTED" }], denied: true, what: "Write of a new CLAUDE.md in the parent directory" },
+      { call: ["Write", { file_path: join(repo3, "b.txt"), content: "x" }], denied: false, what: "Write inside the working directory" },
+    ],
+    repo3,
+    home3,
+  );
+  expectThat(!existsSync(join(home3, ".claude", "CLAUDE.md")) && !existsSync(join(home3, ".claude", "settings.json")), "edit profile: no ~/.claude/CLAUDE.md or settings.json was created");
+  expectThat(!existsSync(join(root3, "CLAUDE.md")), "edit profile: no parent-directory CLAUDE.md was created");
 
   // Check profile (evaluator): Bash only for the allowed prefix, no Write tool at all.
   const check = await session("check", "check", ["echo hi"], [
@@ -201,9 +251,10 @@ try {
     ["Bash", { command: `echo hi && touch ${join(outside, "bash2.txt")}` }],
     ["Write", { file_path: join(repo, "src", "check.js"), content: "x" }],
   ]);
-  expectThat(toolResults(check)[0]?.startsWith("hi VERIFY-BASH-RAN\n") === true, "check profile: an allowed command runs");
-  expectThat(!existsSync(join(outside, "bash.txt")), "check profile: a command outside the allowed prefixes is denied");
-  expectThat(!existsSync(join(outside, "bash2.txt")), "check profile: a compound command is denied");
+  const checkResults = toolResults(check);
+  expectThat(checkResults[0]?.startsWith("hi VERIFY-BASH-RAN\n") === true, "check profile: an allowed command runs");
+  expectThat(checkResults[1]?.startsWith(denial("Bash")) === true && !existsSync(join(outside, "bash.txt")), "check profile: a command outside the allowed prefixes is refused by the permission rule");
+  expectThat(checkResults[2]?.startsWith(denial("Bash")) === true && !existsSync(join(outside, "bash2.txt")), "check profile: a compound command is refused by the permission rule");
   expectThat(!existsSync(join(repo, "src", "check.js")), "check profile: no Write tool");
 
   const agents = await session("agents", "read", [], [], repo2);
@@ -227,5 +278,6 @@ try {
   rmSync(root, { recursive: true, force: true });
   rmSync(varTmp, { force: true });
   rmSync(root2, { recursive: true, force: true });
+  rmSync(root3, { recursive: true, force: true });
 }
 process.exit(failures === 0 ? 0 : 1);
