@@ -1,14 +1,14 @@
 // The attacks from security review round 4 against the integrity marker, with the real orchestrator and
 // a fake backend whose sessions run arbitrary code, as a hostile `claude` would. Each must fail closed.
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseContract } from "../../src/contract/schema.ts";
 import { exists, writeAtomic } from "../../src/core/fs.ts";
-import { RunGuard, integrityStopPath, recordIntegrityStop, recordedIntegrityStop } from "../../src/core/integrity.ts";
+import { RunGuard, integrityDirProblem, integrityStopPath, recordIntegrityStop, recordedIntegrityStop } from "../../src/core/integrity.ts";
 import { evaluateRun, mergeRun, runBuild, runDirFor } from "../../src/core/orchestrator.ts";
 import type { RunSummary } from "../../src/core/types.ts";
 import { FakeBackend, recordingTracer, verdicts } from "./helpers.ts";
@@ -165,6 +165,18 @@ describe("round 4, H1: check code stopping the integrity marker being written", 
       await expect(mergeRun({ repoDir: repo, runId: "run1", force: true })).rejects.toThrow(/never recorded how it ended.*will not merge it, even with --force/);
     });
   }
+
+  it("round 5: reports a planted dangling symlink at the integrity directory, which would block every record", async () => {
+    expect(await integrityDirProblem(repo)).toBeNull();
+    const dir = join(repo, ".git", "longrun-integrity");
+    symlinkSync(join(repo, "nowhere"), dir);
+    expect(await integrityDirProblem(repo)).toMatch(/longrun-integrity is a symlink: an integrity stop could not be recorded there/);
+    expect(await recordIntegrityStop(repo, "run1", "session x", ["p"])).toMatch(/could not record this integrity stop/);
+    rmSync(dir);
+    writeFileSync(dir, "x");
+    expect(await integrityDirProblem(repo)).toMatch(/is not a directory/);
+    rmSync(dir);
+  });
 
   it("the run guard does not count its own integrity records as tampering", async () => {
     const guard = await RunGuard.create(repo, git("rev-parse", "HEAD"), { runId: "run2" });

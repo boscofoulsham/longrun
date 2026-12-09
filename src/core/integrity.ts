@@ -425,6 +425,21 @@ export async function recordIntegrityStop(repoDir: string, runId: string, step: 
   }
 }
 
+/**
+ * A problem line when <git common dir>/longrun-integrity exists but is not a real directory (a planted
+ * file or symlink, dangling or not): integrity stops could then not be recorded there. Null otherwise.
+ */
+export async function integrityDirProblem(repoDir: string): Promise<string | null> {
+  const dir = join(await commonDirOf(repoDir), INTEGRITY_DIR);
+  try {
+    const info = await lstat(dir);
+    if (info.isDirectory()) return null;
+    return `${dir} is ${info.isSymbolicLink() ? "a symlink" : "not a directory"}: an integrity stop could not be recorded there. Remove it before building.`;
+  } catch {
+    return null;
+  }
+}
+
 /** The recorded integrity stop of a run, as text, or null when there is none. Anything at the path counts. */
 export async function recordedIntegrityStop(repoDir: string, runId: string): Promise<string | null> {
   const path = await integrityStopPath(repoDir, runId);
