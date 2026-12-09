@@ -1,0 +1,7 @@
+node_modules
+coverage
+.longrun
+.traces
+.markscheme
+*.log
+.DS_Store

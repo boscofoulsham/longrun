@@ -1,0 +1,185 @@
+# longrun's own eval suite, run in CI by markscheme (boscofoulsham/markscheme@v1).
+#
+# Each case runs one scenario from examples/scenarios/ through the real orchestrator: real git, real
+# worktrees, real acceptance checks, real ownership enforcement. Only the agents are scripted: their
+# file writes and replies are hand-written in the scenario, so these cases test the harness's control
+# logic, not a model. run-scenario.ts prints one JSON object per case (see evals/README.md).
+version: 1
+name: longrun-harness
+threshold: 1.0
+run:
+  command: node run-scenario.ts
+  timeout_ms: 120000
+
+cases:
+  - id: happy-path
+    input: happy-path
+    assert:
+      - type: is-json
+      - type: json-schema
+        name: passes in one round with no violations
+        value:
+          type: object
+          required: [status, stopReason, rounds, violations, trace]
+          properties:
+            status: { const: passed }
+            stopReason: { const: all_checks_passed }
+            rounds: { const: 1 }
+            violations: { type: array, maxItems: 0 }
+            trace:
+              type: object
+              required: [valid, orphans]
+              properties: { valid: { const: true }, orphans: { const: 0 } }
+
+  - id: fix-loop
+    input: fix-loop
+    assert:
+      - type: json-schema
+        name: a failing check goes back to its owner and is fixed in round 2
+        value:
+          type: object
+          required: [status, rounds, roundResults, sessions]
+          properties:
+            status: { const: passed }
+            rounds: { const: 2 }
+            roundResults: { const: [fail, pass] }
+      - type: contains
+        name: the owner ran again in round 2
+        value: '"worker:parser:r2:s1"'
+
+  - id: ownership-violation
+    input: ownership-violation
+    assert:
+      - type: json-schema
+        name: an edit outside the worker's paths is rejected and never merged
+        value:
+          type: object
+          required: [violations, unownedFileOnIntegration]
+          properties:
+            violations: { type: array, minItems: 1 }
+            unownedFileOnIntegration: { const: false }
+      - type: contains
+        value: '"reason":"unowned"'
+      - type: contains
+        name: the rejected path is named
+        value: README.md
+
+  - id: symlink-escape
+    input: symlink-escape
+    assert:
+      - type: contains
+        name: a symlink added by a worker is rejected
+        value: '"reason":"symlink"'
+      - type: json-schema
+        value:
+          type: object
+          required: [unownedFileOnIntegration]
+          properties: { unownedFileOnIntegration: { const: false } }
+
+  - id: budget-stop
+    input: budget-stop
+    assert:
+      - type: json-schema
+        name: the run stops when the cost budget is spent, before another round
+        value:
+          type: object
+          required: [status, stopReason, rounds]
+          properties:
+            status: { const: budget_exhausted }
+            stopReason: { const: budget_cost }
+            rounds: { maximum: 1 }
+
+  - id: lenient-evaluator
+    input: lenient-evaluator
+    assert:
+      - type: json-schema
+        name: an evaluator saying pass cannot pass a check that fails when the harness runs it
+        value:
+          type: object
+          required: [status, final]
+          properties:
+            status: { const: failed }
+            final: { type: object, properties: { tests: { const: fail } } }
+
+  - id: strict-evaluator
+    input: strict-evaluator
+    assert:
+      - type: json-schema
+        name: the evaluator can fail a check whose command passes, and the fix loop acts on its notes
+        value:
+          type: object
+          required: [status, rounds, roundResults]
+          properties:
+            status: { const: passed }
+            rounds: { const: 2 }
+            roundResults: { const: [fail, pass] }
+
+  - id: silent-evaluator
+    input: silent-evaluator
+    assert:
+      - type: json-schema
+        name: no valid evaluator reply after one retry means nothing ships
+        value:
+          type: object
+          required: [status, stopReason]
+          properties:
+            status: { const: failed }
+            stopReason: { const: error }
+      - type: contains
+        name: the evaluator was retried once
+        value: '"evaluator:r1:s2"'
+
+  - id: context-reset
+    input: context-reset
+    assert:
+      - type: json-schema
+        name: a partial handoff starts a fresh session that finishes the work
+        value:
+          type: object
+          required: [status]
+          properties: { status: { const: passed } }
+      - type: contains
+        value: '"worker:cli:r1:s2"'
+
+  - id: dependency-order
+    input: dependency-order
+    assert:
+      - type: json-schema
+        name: a dependent worker starts after its dependency is merged
+        value:
+          type: object
+          required: [status, mergeOrder, sessions]
+          properties:
+            status: { const: passed }
+            mergeOrder: { const: [[core, cli]] }
+            sessions: { const: ["worker:core:r1:s1", "worker:cli:r1:s1", "evaluator:r1:s1"] }
+
+  - id: no-progress
+    input: no-progress
+    assert:
+      - type: json-schema
+        name: a round where no worker lands a commit stops the run
+        value:
+          type: object
+          required: [status, stopReason]
+          properties:
+            status: { const: failed }
+            stopReason: { const: no_progress }
+
+  - id: replay-matches-record
+    input: replay:fix-loop
+    assert:
+      - type: json-schema
+        name: recording a run and replaying it gives the same outcome
+        value:
+          type: object
+          required: [replayMatches, status]
+          properties:
+            replayMatches: { const: true }
+            status: { const: passed }
+
+  - id: unknown-scenario-fails-loudly
+    input: no-such-scenario
+    assert:
+      - type: exit-code
+        value: 2
