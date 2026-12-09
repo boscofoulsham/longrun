@@ -128,6 +128,66 @@ export async function requireCredentials(backend: "cli" | "sdk"): Promise<void> 
   if (problem) throw new Error(`Refusing to start: ${problem} These scripts call real models and spend money.`);
 }
 
+export const PREFLIGHT_MAX_USD = 0.05;
+
+export interface PreflightRecord {
+  ok: boolean;
+  error: string | null;
+  costUsd: number | null;
+  durationMs: number;
+}
+
+/** Thrown when the one-call preflight shows the credentials do not work, so no run is started. */
+export class AuthPreflightError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthPreflightError";
+  }
+}
+
+/**
+ * One minimal session ("reply ok", one turn, a small spend cap) through the chosen backend, before any run.
+ * A bad key then fails once with one clear message instead of once per run. Other failures are returned in
+ * the record and left to the runs, because a one-turn session can end for reasons that are not about the key.
+ */
+export async function authPreflight(backendName: "cli" | "sdk", model: string): Promise<PreflightRecord> {
+  const { createBackend } = await import("../src/backends/index.ts");
+  const cwd = await mkdtemp(join(tmpdir(), "longrun-preflight-"));
+  const started = Date.now();
+  const fail = (detail: string): AuthPreflightError =>
+    new AuthPreflightError(`Authentication preflight failed on the ${backendName} backend: ${detail} No run was started. Check ANTHROPIC_API_KEY or run \`claude\` to log in.`);
+  try {
+    const backend = await createBackend({ name: backendName });
+    const result = await backend.run({
+      role: "planner",
+      agentName: "preflight",
+      sessionKey: "preflight:s1",
+      cwd,
+      systemPrompt: "Reply with the single word ok.",
+      prompt: "reply ok",
+      model,
+      maxTurns: 1,
+      tools: "read",
+      allowedCommands: [],
+      timeoutMs: 120_000,
+      maxBudgetUsd: PREFLIGHT_MAX_USD,
+    });
+    if (result.error === "auth") throw fail(oneLineTail(result.finalText));
+    return { ok: result.ok, error: result.error ?? null, costUsd: result.costUsd ?? null, durationMs: Date.now() - started };
+  } catch (err) {
+    if (err instanceof AuthPreflightError) throw err;
+    const code = (err as { code?: unknown }).code;
+    throw fail(code === "auth" ? oneLineTail(String((err as Error).message)) : `could not run a session (${oneLineTail(String((err as Error).message))}).`);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+function oneLineTail(text: string): string {
+  const t = text.replace(/\s+/g, " ").trim().slice(0, 300);
+  return t === "" ? "the backend reported an authentication error." : `${t.replace(/\.$/, "")}.`;
+}
+
 /**
  * Plan, approve, build and merge the demo goal in a throwaway repo, recording every session, then run the
  * held-out acceptance tests on the merged result.

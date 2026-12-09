@@ -3,7 +3,7 @@
 //   node scripts/solo-run.ts --runs 3 --backend cli --model claude-sonnet-5-5 --out proof/
 //
 // One worker-role session gets goal.md and a plain system prompt in a fresh copy of the starting repo. Its
-// result is judged by the same held-out acceptance tests as the harness runs. Cost and duration are what the
+// result is judged by the same held-out acceptance tests as the harness runs (not given to the agent: they live in a temporary directory outside its repo). Cost and duration are what the
 // backend reports for that one session.
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -15,7 +15,7 @@ import type { AgentResult } from "../src/backends/types.ts";
 import { estimateCostUsd } from "../src/trace/cost.ts";
 import type { AcceptanceResult } from "./acceptance.ts";
 import { runAcceptance } from "./acceptance.ts";
-import { DEFAULT_MODEL, prepareRepo, readGoal, requireCredentials } from "./make-demo-recording.ts";
+import { DEFAULT_MODEL, authPreflight, prepareRepo, readGoal, requireCredentials } from "./make-demo-recording.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -79,6 +79,9 @@ async function main(): Promise<void> {
   const maxBudget = Number(values["max-budget-usd"]);
   if (!(maxBudget > 0)) throw new Error("--max-budget-usd must be a positive number");
   await requireCredentials(backendName);
+  // One cheap session first: a bad key fails here once, before any run is started.
+  const preflight = await authPreflight(backendName, values.model);
+  process.stderr.write(`auth preflight ok (cost ${preflight.costUsd === null ? "unreported" : `$${preflight.costUsd}`})\n`);
 
   const out = resolve(values.out);
   await mkdir(out, { recursive: true });
@@ -102,6 +105,7 @@ async function main(): Promise<void> {
       startedAt,
       backend: backendName,
       model: values.model,
+      preflight,
       maxBudgetUsdPerRun: backendName === "cli" ? maxBudget : null,
       systemPrompt: SOLO_SYSTEM_PROMPT,
       maxTurns: SOLO_MAX_TURNS,

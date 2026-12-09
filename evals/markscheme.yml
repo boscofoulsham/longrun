@@ -195,12 +195,12 @@ cases:
           properties:
             trajectory:
               type: object
-              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys]
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorPromptClean]
               properties:
                 checksBeforeEvaluator: { const: true }
                 oneInvokeAgentPerSession: { const: true }
                 retryFollowsViolation: { const: true }
-                evaluatorNeverSeesWorkerKeys: { const: true }
+                evaluatorPromptClean: { const: true }
 
   - id: trajectory-fix-loop
     input: fix-loop
@@ -213,11 +213,11 @@ cases:
           properties:
             trajectory:
               type: object
-              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, evaluatorNeverSeesWorkerKeys]
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, evaluatorPromptClean]
               properties:
                 checksBeforeEvaluator: { const: true }
                 oneInvokeAgentPerSession: { const: true }
-                evaluatorNeverSeesWorkerKeys: { const: true }
+                evaluatorPromptClean: { const: true }
 
   - id: trajectory-ownership-violation
     input: ownership-violation
@@ -230,12 +230,12 @@ cases:
           properties:
             trajectory:
               type: object
-              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys]
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorPromptClean]
               properties:
                 checksBeforeEvaluator: { const: true }
                 oneInvokeAgentPerSession: { const: true }
                 retryFollowsViolation: { const: true }
-                evaluatorNeverSeesWorkerKeys: { const: true }
+                evaluatorPromptClean: { const: true }
 
   - id: trajectory-dependency-order
     input: dependency-order
@@ -248,12 +248,12 @@ cases:
           properties:
             trajectory:
               type: object
-              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys]
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorPromptClean]
               properties:
                 checksBeforeEvaluator: { const: true }
                 oneInvokeAgentPerSession: { const: true }
                 retryFollowsViolation: { const: true }
-                evaluatorNeverSeesWorkerKeys: { const: true }
+                evaluatorPromptClean: { const: true }
 
   # Security review round 1: each confirmed attack, scripted, must now fail closed.
   - id: check-moves-integration

@@ -30,7 +30,8 @@ export function parseTapSummary(out: string): AcceptanceResult | null {
 
 /**
  * Copies the acceptance tests to a temp directory (so nothing is written next to the originals and the
- * agents' repo never sees them), points them at repoDir and runs them with `node --test`.
+ * tests are not given to the agents: they sit outside the repo the agents work in, though an agent with
+ * a shell could still find them on the same host), points them at repoDir and runs them with `node --test`.
  */
 export async function runAcceptance(repoDir: string): Promise<AcceptanceResult> {
   const work = await mkdtemp(join(tmpdir(), "longrun-acceptance-"));

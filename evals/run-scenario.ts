@@ -48,14 +48,23 @@ export interface Trajectory {
   oneInvokeAgentPerSession: boolean;
   /** Each ownership violation is followed by a later worker session in the same round (true when there are none). */
   retryFollowsViolation: boolean;
-  /** No span of an evaluator session mentions a worker session key. */
-  evaluatorNeverSeesWorkerKeys: boolean;
+  /**
+   * No evaluator prompt the backend received contains a worker's handoff summary or a worker session's
+   * final text from this run. Read from the captured requests, not from the spans.
+   */
+  evaluatorPromptClean: boolean;
+}
+
+/** What the backend wrapper saw: every request, and the text each worker session produced. */
+export interface Captured {
+  requests: AgentRequest[];
+  workerTexts: string[];
 }
 
 const attr = (s: SpanRecord, key: string): unknown => (s.attributes as unknown as Record<string, unknown>)[key];
 
 /** Reads the trajectory from spans, not from the run summary, so it checks what actually happened. */
-export function computeTrajectory(spans: SpanRecord[], sessions: string[], violations: OwnershipViolation[]): Trajectory {
+export function computeTrajectory(spans: SpanRecord[], sessions: string[], violations: OwnershipViolation[], captured: Captured): Trajectory {
   const agents = spans.filter((s) => s.name === "invoke_agent" && typeof attr(s, "longrun.session_key") === "string");
   const keyOf = (s: SpanRecord): string => String(attr(s, "longrun.session_key"));
 
@@ -88,18 +97,12 @@ export function computeTrajectory(spans: SpanRecord[], sessions: string[], viola
     }),
   );
 
-  const evaluatorSpans = spans.filter((s) => attr(s, "longrun.role") === "evaluator" || keyOfOrEmpty(s).startsWith("evaluator:"));
-  const evaluatorNeverSeesWorkerKeys = !evaluatorSpans.some((s) => {
-    const text = JSON.stringify(s.attributes);
-    return workerKeys.some((k) => text.includes(k));
-  });
+  const evaluatorPrompts = captured.requests.filter((r) => r.role === "evaluator").map((r) => `${r.systemPrompt}\n${r.prompt}`);
+  // Nothing captured means nothing was checked, which must not read as clean.
+  const evaluatorPromptClean =
+    evaluatorPrompts.length > 0 && captured.workerTexts.length > 0 && !evaluatorPrompts.some((p) => captured.workerTexts.some((t) => p.includes(t)));
 
-  return { checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys };
-}
-
-function keyOfOrEmpty(s: SpanRecord): string {
-  const k = attr(s, "longrun.session_key");
-  return typeof k === "string" ? k : "";
+  return { checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorPromptClean };
 }
 
 /** Thrown for a scenario name that does not exist, so the CLI can exit 2 rather than 1. */
@@ -142,14 +145,30 @@ async function makeRepo(scenario: Scenario): Promise<{ dir: string; base: string
   return { dir, base: await git(dir, ["rev-parse", "HEAD"]) };
 }
 
-/** Passes every request through and remembers the session keys in call order. */
-function withSessionLog(inner: AgentBackend, keys: string[]): AgentBackend {
+/** The worker's handoff summary, read from its worktree after the session; empty when there is none. */
+async function readHandoffSummary(cwd: string): Promise<string> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(cwd, ".longrun-handoff.json"), "utf8"));
+    const summary = (parsed as { summary?: unknown } | null)?.summary;
+    return typeof summary === "string" ? summary.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Passes every request through, remembering the session keys in call order, each request, and each worker's output text. */
+function withCapture(inner: AgentBackend, keys: string[], captured: Captured): AgentBackend {
   return {
     name: inner.name,
     provider: inner.provider,
-    run(req: AgentRequest): Promise<AgentResult> {
+    async run(req: AgentRequest): Promise<AgentResult> {
       keys.push(req.sessionKey);
-      return inner.run(req);
+      captured.requests.push(req);
+      const result = await inner.run(req);
+      if (req.role === "worker") {
+        for (const text of [result.finalText.trim(), await readHandoffSummary(req.cwd)]) if (text !== "") captured.workerTexts.push(text);
+      }
+      return result;
     },
   };
 }
@@ -158,11 +177,12 @@ async function runOnce(name: string, scenario: Scenario, makeBackend: () => Agen
   const { dir, base } = await makeRepo(scenario);
   try {
     const sessions: string[] = [];
+    const captured: Captured = { requests: [], workerTexts: [] };
     const tracer = createMemoryTracer();
     const summary = await runBuild({
       repoDir: dir,
       contract: scenario.contract,
-      backend: withSessionLog(makeBackend(), sessions),
+      backend: withCapture(makeBackend(), sessions, captured),
       tracer,
       defaultModel: "scripted",
       runId: RUN_ID,
@@ -190,7 +210,7 @@ async function runOnce(name: string, scenario: Scenario, makeBackend: () => Agen
       unownedFileOnIntegration: unowned,
       costUsd: Math.round(summary.totals.costUsd * 1e6) / 1e6,
       trace: { valid: trace.valid, errors: trace.errors, spans: trace.spans, orphans: trace.orphans, invokeAgent: trace.invokeAgent },
-      trajectory: computeTrajectory(tracer.records(), sessions, violations),
+      trajectory: computeTrajectory(tracer.records(), sessions, violations, captured),
     };
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -124,14 +124,14 @@ One line of JSON on stdout:
 
 ## Trajectory
 
-`trajectory` checks how the run unfolded, from the spans:
+`trajectory` checks how the run unfolded. Three fields come from the spans; `evaluatorPromptClean` comes from the requests the backend received:
 
 | Field | True when |
 |---|---|
 | `checksBeforeEvaluator` | In every round, each `acceptance_check` span ends before that round's first evaluator `invoke_agent` span starts. |
 | `oneInvokeAgentPerSession` | Each session key the backend saw has exactly one `invoke_agent` span (matched by `longrun.session_key`), and no span names a key the backend never saw. |
 | `retryFollowsViolation` | Every ownership violation is followed by a later session of the same worker in the same round. True when there are no violations. The violations themselves come from the run summary; the sessions come from the spans. |
-| `evaluatorNeverSeesWorkerKeys` | No attribute of an evaluator session's spans mentions a worker session key. |
+| `evaluatorPromptClean` | The runner wraps the backend and records every `AgentRequest` and every worker session's final text and handoff summary. True only when something was captured and no evaluator prompt (system or user) contains any of those worker texts. Read from the captured requests, not from the spans. |
 
 `markscheme.yml` asserts these in the four `trajectory-*` cases, on `happy-path`, `fix-loop`, `ownership-violation` and `dependency-order`.
 
