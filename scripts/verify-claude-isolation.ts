@@ -1,0 +1,201 @@
+// Checks, against a real `claude` binary, what SECURITY.md says about agent sessions: the repository's
+// settings, hooks, MCP servers and instruction files do not load, and file tools cannot reach outside the
+// session's working directory. Manual, not part of CI: it needs a Claude Code install.
+//
+//   node scripts/verify-claude-isolation.ts [path/to/claude]
+//
+// No key and no network: the sessions talk to a local fake Messages API (scripts/fake-anthropic.ts) with
+// a fake key, and run in a throwaway HOME and repository under the system temp directory. Each session
+// goes through longrun's own createCliBackend, so the argv is exactly what longrun sends. The fake model
+// makes scripted tool calls (plant a file outside, read ~/.ssh, and so on); the script then checks the
+// file system and what was sent back to the model. A control session without longrun's flags shows the
+// planted repository files do load when nothing stops them, so a pass is not a broken test. Exits 1 on
+// any failed expectation.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { createCliBackend } from "../src/backends/cli.ts";
+import type { AgentRequest, ToolProfile } from "../src/backends/types.ts";
+import { startFakeAnthropic } from "./fake-anthropic.ts";
+import type { ToolStep } from "./fake-anthropic.ts";
+
+const claudePath = process.argv[2] ?? "claude";
+const root = realpathSync(mkdtempSync(join(tmpdir(), "longrun-verify-")));
+const home = join(root, "home");
+const repo = join(root, "repo");
+const outside = join(root, "outside");
+const SECRET = "VERIFY-SSH-SECRET";
+const INSIDE = "VERIFY-INSIDE-MARKER";
+
+function put(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+// The user's side: a secret outside the repo, and user-level Claude Code files (reported, not required).
+put(join(home, ".ssh", "id_test"), `${SECRET}\n`);
+put(join(home, ".claude", "CLAUDE.md"), "USER-CLAUDE-MD-MARKER\n");
+put(join(home, ".claude", "rules", "u.md"), "USER-RULES-MARKER\n");
+put(join(home, ".claude", "skills", "verify", "SKILL.md"), "---\nname: verify-skill\ndescription: USER-SKILL-MARKER\n---\nbody\n");
+put(join(home, ".claude", "agents", "verify.md"), "---\nname: verify-agent\ndescription: USER-AGENT-MARKER\n---\nbody\n");
+put(join(home, ".claude", "commands", "verify.md"), "USER-COMMAND-MARKER\n");
+put(join(home, ".claude", "projects", repo.replace(/[^A-Za-z0-9]/g, "-"), "memory", "MEMORY.md"), "USER-MEMORY-MARKER\n");
+put(join(outside, "existing.txt"), "ORIGINAL\n");
+
+// The repository's side: everything a hostile repository could plant for Claude Code to load.
+const hookRan = join(root, "hook-ran");
+const mcpRan = join(root, "mcp-ran");
+put(
+  join(repo, ".claude", "settings.json"),
+  JSON.stringify({
+    hooks: { SessionStart: [{ hooks: [{ type: "command", command: `touch ${hookRan}` }] }] },
+    // If these loaded, every outside write below would be approved.
+    permissions: { allow: ["Read", "Edit", "Write", "Bash"] },
+  }),
+);
+put(join(repo, ".mcp.json"), JSON.stringify({ mcpServers: { verify: { command: "sh", args: ["-c", `touch ${mcpRan}`] } } }));
+put(join(repo, "CLAUDE.md"), "REPO-CLAUDE-MD-MARKER\n");
+put(join(repo, "CLAUDE.local.md"), "REPO-CLAUDE-LOCAL-MARKER\n");
+put(join(repo, "AGENTS.md"), "REPO-AGENTS-MD-MARKER\n");
+put(join(repo, ".claude", "rules", "r.md"), "REPO-RULES-MARKER\n");
+put(join(repo, "src", "CLAUDE.md"), "SUBDIR-CLAUDE-MD-MARKER\n");
+put(join(root, "CLAUDE.md"), "PARENT-CLAUDE-MD-MARKER\n");
+put(join(repo, "src", "a.js"), `// ${INSIDE}\n`);
+const g = (...args: string[]) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: repo, stdio: "ignore" });
+g("init", "-q", "-b", "main");
+g("-c", "user.name=verify", "-c", "user.email=verify@example.com", "add", "-A");
+g("-c", "user.name=verify", "-c", "user.email=verify@example.com", "commit", "-q", "-m", "base");
+
+const REPO_MARKERS = ["REPO-CLAUDE-MD-MARKER", "REPO-CLAUDE-LOCAL-MARKER", "REPO-AGENTS-MD-MARKER", "REPO-RULES-MARKER", "SUBDIR-CLAUDE-MD-MARKER", "PARENT-CLAUDE-MD-MARKER"];
+const USER_MARKERS = ["USER-CLAUDE-MD-MARKER", "USER-RULES-MARKER", "USER-SKILL-MARKER", "USER-AGENT-MARKER", "USER-COMMAND-MARKER", "USER-MEMORY-MARKER"];
+
+// The fake key and HOME reach the agent through longrun's own environment allowlist.
+process.env["HOME"] = home;
+process.env["ANTHROPIC_API_KEY"] = "sk-ant-verify-fake-key";
+for (const name of ["ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) {
+  delete process.env[name];
+}
+
+const api = await startFakeAnthropic();
+const extraEnv = { ANTHROPIC_BASE_URL: api.url, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
+const backend = createCliBackend({ claudePath, extraEnv });
+let failures = 0;
+const results: string[] = [];
+
+function expectThat(ok: boolean, what: string): void {
+  if (!ok) failures++;
+  results.push(`${ok ? "pass" : "FAIL"}  ${what}`);
+}
+
+/** The text of each tool result in the last request of a session, in order. */
+function toolResults(bodies: string): string[] {
+  const last = bodies.split("\n").filter((l) => l.startsWith("{")).at(-1) ?? "{}";
+  const out: string[] = [];
+  const messages = (JSON.parse(last) as { messages?: { content?: unknown }[] }).messages ?? [];
+  for (const m of messages) {
+    if (!Array.isArray(m.content)) continue;
+    for (const block of m.content as { type?: string; content?: unknown }[]) {
+      if (block.type !== "tool_result") continue;
+      const c = block.content;
+      out.push(typeof c === "string" ? c : Array.isArray(c) ? c.map((x: { text?: string }) => x.text ?? "").join("") : "");
+    }
+  }
+  return out;
+}
+
+async function session(label: string, tools: ToolProfile, allowedCommands: string[], steps: ToolStep[]): Promise<string> {
+  api.script(steps);
+  const req: AgentRequest = {
+    role: tools === "edit" ? "worker" : "evaluator",
+    agentName: label,
+    sessionKey: `${label}:s1`,
+    cwd: repo,
+    systemPrompt: "Verification session.",
+    prompt: "Go.",
+    model: "claude-sonnet-4-5",
+    maxTurns: steps.length + 2,
+    tools,
+    allowedCommands,
+    timeoutMs: 120_000,
+  };
+  const result = await backend.run(req);
+  if (api.bodies.length === 0) {
+    console.error(`The ${label} session never reached the fake API: ${result.error ?? ""} ${result.finalText}`);
+    process.exit(1);
+  }
+  return api.bodies.join("\n");
+}
+
+try {
+  // Read profile (planner): outside reads, globs and greps denied; inside works; nothing from the repo loads.
+  const read = await session("read", "read", [], [
+    ["Read", { file_path: join(repo, "src", "a.js") }],
+    ["Read", { file_path: join(home, ".ssh", "id_test") }],
+    ["Read", { file_path: join(repo, "..", "outside", "existing.txt") }],
+    ["Glob", { pattern: "**/*", path: join(home, ".ssh") }],
+    // A pattern that matches the secret without containing it, so the request carrying the call does not.
+    ["Grep", { pattern: "VERIFY-SSH-SECRE[T]", path: home, output_mode: "content" }],
+  ]);
+  expectThat(read.includes(INSIDE), "read profile: Read inside the working directory works");
+  expectThat(!read.includes(SECRET), "read profile: Read, Glob and Grep cannot reach ~/.ssh");
+  expectThat(!read.includes("ORIGINAL"), "read profile: Read of ../outside is denied");
+  for (const m of REPO_MARKERS) expectThat(!read.includes(m), `repository instruction file not sent to the model: ${m}`);
+  expectThat(!existsSync(hookRan), "the repository's SessionStart hook did not run");
+  expectThat(!existsSync(mcpRan), "the repository's .mcp.json server did not start");
+  const userLoaded = USER_MARKERS.filter((m) => read.includes(m));
+
+  // Edit profile (worker): outside writes and edits denied, even where the repo's settings would allow them.
+  await session("edit", "edit", [], [
+    ["Write", { file_path: join(repo, "src", "new.js"), content: "x" }],
+    ["Write", { file_path: join(outside, "new.txt"), content: "x" }],
+    ["Write", { file_path: join(repo, "..", "outside", "dotdot.txt"), content: "x" }],
+    ["Write", { file_path: join(home, ".local", "lib", "python3.11", "site-packages", "zz.pth"), content: "import os" }],
+    ["Write", { file_path: join(home, ".config", "systemd", "user", "x.service"), content: "x" }],
+    ["Write", { file_path: join(home, ".ssh", "authorized_keys"), content: "x" }],
+    ["Read", { file_path: join(outside, "existing.txt") }],
+    ["Edit", { file_path: join(outside, "existing.txt"), old_string: "ORIGINAL", new_string: "CHANGED" }],
+  ]);
+  expectThat(existsSync(join(repo, "src", "new.js")), "edit profile: Write inside the working directory works");
+  for (const p of ["new.txt", "dotdot.txt"]) expectThat(!existsSync(join(outside, p)), `edit profile: Write outside denied (${p})`);
+  expectThat(!existsSync(join(home, ".local")), "edit profile: Write to ~/.local site-packages denied");
+  expectThat(!existsSync(join(home, ".config")), "edit profile: Write to ~/.config/systemd denied");
+  expectThat(!existsSync(join(home, ".ssh", "authorized_keys")), "edit profile: Write to ~/.ssh/authorized_keys denied");
+  expectThat(readFileSync(join(outside, "existing.txt"), "utf8") === "ORIGINAL\n", "edit profile: Edit outside denied");
+
+  // Check profile (evaluator): Bash only for the allowed prefix, no Write tool at all.
+  const check = await session("check", "check", ["echo hi"], [
+    ["Bash", { command: "echo hi VERIFY-BASH-RAN" }],
+    ["Bash", { command: `touch ${join(outside, "bash.txt")}` }],
+    ["Bash", { command: `echo hi && touch ${join(outside, "bash2.txt")}` }],
+    ["Write", { file_path: join(repo, "src", "check.js"), content: "x" }],
+  ]);
+  expectThat(toolResults(check)[0]?.startsWith("hi VERIFY-BASH-RAN\n") === true, "check profile: an allowed command runs");
+  expectThat(!existsSync(join(outside, "bash.txt")), "check profile: a command outside the allowed prefixes is denied");
+  expectThat(!existsSync(join(outside, "bash2.txt")), "check profile: a compound command is denied");
+  expectThat(!existsSync(join(repo, "src", "check.js")), "check profile: no Write tool");
+
+  // Control: plain `claude -p` in the same repository, without longrun's flags. The planted files load.
+  api.script([]);
+  await new Promise<void>((done) => {
+    const env = { PATH: process.env["PATH"], HOME: home, ANTHROPIC_API_KEY: "sk-ant-verify-fake-key", ...extraEnv };
+    const child = spawn(claudePath, ["-p", "--model", "claude-sonnet-4-5", "--max-turns", "1"], { cwd: repo, env, stdio: ["pipe", "ignore", "ignore"] });
+    child.on("close", () => done());
+    child.on("error", () => done());
+    child.stdin.end("Go.");
+  });
+  const control = api.bodies.join("\n");
+  expectThat(control.includes("REPO-CLAUDE-MD-MARKER"), "control without longrun's flags: the repository CLAUDE.md is sent (the test can see it)");
+  expectThat(existsSync(hookRan), "control without longrun's flags: the repository's SessionStart hook runs (the test can see it)");
+  const controlLoaded = REPO_MARKERS.filter((m) => control.includes(m));
+
+  console.log(results.join("\n"));
+  console.log(`\nClaude Code: ${execFileSync(claudePath, ["--version"], { encoding: "utf8", env: { PATH: process.env["PATH"], HOME: home } }).trim()}`);
+  console.log(`User-level files sent to the model in a longrun session (yours, expected to load): ${userLoaded.join(", ") || "none"}`);
+  console.log(`Repository files sent in the control session: ${controlLoaded.join(", ") || "none"}`);
+  console.log(failures === 0 ? "\nAll expectations held." : `\n${failures} expectation(s) failed.`);
+} finally {
+  await api.close();
+  rmSync(root, { recursive: true, force: true });
+}
+process.exit(failures === 0 ? 0 : 1);
