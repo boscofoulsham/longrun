@@ -140,7 +140,24 @@ And the verdict table from the generated `report.md`. A check passes only when t
 
 ## Proof run (live models)
 
-The proof run is not finished, so there are no results here yet. It is meant to answer one question: does the harness do better than a single agent on the same goal? It makes 3 live harness runs and 3 solo runs (one agent, no planner, no evaluator) on the [demo goal](examples/demo-goal/goal.md) with real model calls. Both arms get the same $2.50 budget per run. Each result is judged by the same 28 held-out acceptance tests, which are not given to the agents (they sit outside the agents' repo, though code on the same host could still find them). Each script first makes one cheap call to check that the credentials work, so a bad key stops it before any run starts. GitHub Actions runs it from [`.github/workflows/proof-run.yml`](.github/workflows/proof-run.yml). Until its numbers are published here, nothing in this README is a claim about live-model quality.
+The question: does the harness do better than one agent on the same goal? The test: 3 harness runs and 3 solo runs (one agent, no planner, no evaluator) on the [demo goal](examples/demo-goal/goal.md). 28 held-out acceptance tests judge every result. The agents never see them; they sit outside the agents' repo, though code on the same host could still find them.
+
+**Result of the first run, on 9 December 2026: no difference.** All six results passed all 28 acceptance tests. On this goal, one agent was enough and the harness added nothing a user would notice. Three runs per arm on one small goal is an anecdote, not a benchmark.
+
+| Run | Harness outcome | Rounds | Acceptance |
+|---|---|---:|---:|
+| harness 1 | merged, all checks passed (2 workers) | 1 | 28/28 |
+| harness 2 | failed, `no_progress` (2 workers) | 2 | 28/28 |
+| harness 3 | merged, all checks passed (1 worker) | 1 | 28/28 |
+| solo 1, 2, 3 | not applicable | not applicable | 28/28 each |
+
+What the run showed:
+
+- **The planner's YAML broke on the first try.** In all 3 harness runs the planner's first contract failed to parse, because of an unquoted `: ` in a string. The built-in retry fixed it each time.
+- **A broken check can block correct code.** In harness 2 the planner wrote a check whose `printf` format had an unescaped `%`, so it failed before it compared anything. The evaluator said so in both rounds and named the fix. Its words: "The fix belongs in the contract". The code was correct (28/28), but a worker cannot edit the contract. The run stopped on `no_progress` and nothing was merged. The approval step is meant to catch a bad check like this. Here the proof script approved each contract itself, so no human read it.
+- **No cost or time comparison.** To keep spending down, the agents were Claude Code subagents (Sonnet 5.5), answering through the `relay` backend, not the paid API. That backend reports no tokens or cost, so the reports show $0. Wall-clock times are mostly the wait for each subagent to be started, so they are left out.
+
+Everything is in [`proof/relay-2026-12-09`](proof/relay-2026-12-09): results, contracts, reports, logs, recordings and the solo patches. The files were scanned with gitleaks and read by hand before commit. For a paid run on the API, use [`.github/workflows/proof-run.yml`](.github/workflows/proof-run.yml). Both arms get the same $2.50 budget per run, and each script makes one cheap call first to check the credentials. The paid run has not been done.
 
 ## Quick start
 
@@ -252,6 +269,7 @@ Plan without `--yes` to read the contract first. That is the point of the approv
 | `sdk` | `npm i @anthropic-ai/claude-agent-sdk` and `ANTHROPIC_API_KEY`. The SDK is not a dependency of longrun. |
 | `replay` | A recording, `--recording <dir>`. No key. |
 | `scripted` | A hand-written script, `--script <file>`. No key. For tests. |
+| `relay` | `--relay-dir <dir>`. Each session is written there as a request file, and whatever answers it (another agent, a person) writes the result file. No key. No tool limits, token counts or cost. |
 
 Worker worktrees are fresh checkouts with no `node_modules`: a check that needs packages must install them (`npm ci && npm test`). Every command, option and contract field is in [docs/usage.md](docs/usage.md).
 
@@ -304,7 +322,7 @@ Agents and checks get an allowlisted environment, not yours, but `HOME` is passe
 - The default backend needs a logged-in `claude` CLI. The `sdk` backend needs an API key and a package you install yourself.
 - Built and tested on Linux. It relies on POSIX process groups, so Windows is not supported.
 - How well the planner splits work depends on the repo having clear module boundaries.
-- The demo and the eval suite use scripted agents. Only the [proof run](#proof-run-live-models) uses live models, and its results are not in yet.
+- The demo and the eval suite use scripted agents. Only the [proof run](#proof-run-live-models) uses live models: 3 runs per arm on one goal, with no cost figures.
 
 ## Why not just Claude Code subagents?
 

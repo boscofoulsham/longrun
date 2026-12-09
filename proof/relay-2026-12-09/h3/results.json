@@ -1,0 +1,85 @@
+{
+  "format": "longrun.proof-results/v1",
+  "note": "Anecdotal: a handful of runs on one small goal, not a benchmark.",
+  "kind": "harness",
+  "startedAt": "2026-12-09T19:36:28.805Z",
+  "backend": "relay",
+  "model": "claude-sonnet-5-5",
+  "preflight": null,
+  "maxCostUsdPerRun": 2.5,
+  "runsRequested": 1,
+  "runs": [
+    {
+      "run": 1,
+      "status": "merged",
+      "stopReason": "all_checks_passed",
+      "rounds": 1,
+      "verdicts": [
+        {
+          "round": 1,
+          "checkId": "tests-present-and-pass",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 1,
+          "checkId": "sample-monday",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 1,
+          "checkId": "sunday-weeks",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 1,
+          "checkId": "empty-and-messy-input",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 1,
+          "checkId": "error-handling",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 1,
+          "checkId": "no-dependencies",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        }
+      ],
+      "costUsd": 0,
+      "costByRole": {
+        "planner": 0,
+        "worker": 0,
+        "evaluator": 0
+      },
+      "durationMs": 471765,
+      "acceptance": {
+        "passed": 28,
+        "failed": 0,
+        "total": 28
+      },
+      "acceptanceOn": "result",
+      "merged": true,
+      "error": null
+    }
+  ],
+  "summary": {
+    "runsCompleted": 1,
+    "harnessPassed": 1,
+    "acceptanceAllPassed": 1,
+    "meanCostUsd": 0,
+    "meanDurationMs": 471765
+  }
+}

@@ -1,0 +1,231 @@
+version: 1
+goal: >
+  Build a Node built-ins-only CLI, node src/weekly.mjs <input.csv> [--week-start monday|sunday],
+  that turns a CSV of daily product metrics into a weekly Markdown summary, with node --test tests
+  run by npm test.
+status: approved
+base: HEAD
+deliverables:
+  - id: weekly-tool
+    description: >
+      src/weekly.mjs (entry point, ES module, built-ins only) plus src/summary.mjs (parsing, weekly
+      grouping and Markdown rendering). It prints the exact layout from the goal to stdout (title,
+      one section per non-empty week in date order, signups sum, revenue sum as pounds with two
+      decimals, average active users with one decimal, signed week-on-week revenue change or n/a, No
+      data. for a header-only file, single trailing newline), supports --week-start monday|sunday
+      (default monday), and on any input or usage error prints one stderr line starting with the
+      text error followed by a colon and a space, prints nothing to stdout and exits 2. Exit 0 on
+      success.
+    owner: tool
+  - id: weekly-tests
+    description: >
+      node --test test files under tests/ that cover the spec. The worked example, sunday week
+      start, unsorted rows, duplicate dates, blank and space-only lines, CRLF endings, spaces around
+      values, gaps between weeks (n/a change after a missing week), zero previous revenue, 0.0%
+      rounding, negative change sign, header-only file, and every error class (missing file, bad
+      header, empty file, bad row with the correct line number counting blank lines, impossible date
+      such as 2026-02-30, bad numbers, wrong field count, usage errors) with exit code 2 and empty
+      stdout. npm test passes.
+    owner: tests
+checks:
+  - id: spec-example
+    description: >
+      The two-week example from the goal renders byte for byte (week-on-week +5.3%, n/a for the
+      first week, one decimal average, two decimal revenue), with unsorted rows, blank and
+      space-only lines.
+    run: |
+      f=$(mktemp) && printf 'date,signups,active_users,revenue_gbp\n2026-01-06,22,321,234.50\n2026-01-12,61,322,1300.00\n\n   \n2026-01-05,30,300,1000\n' > "$f" && node src/weekly.mjs "$f" > "$f.out" && printf '# Weekly summary\n\n## Week starting 2026-01-05\n\n- Signups: 52\n- Revenue: £1234.50\n- Average active users: 310.5\n- Revenue change: n/a\n\n## Week starting 2026-01-12\n\n- Signups: 61\n- Revenue: £1300.00\n- Average active users: 322.0\n- Revenue change: +5.3%\n' > "$f.exp" && cmp "$f.out" "$f.exp"
+    deliverables:
+      - weekly-tool
+    timeout_ms: 120000
+  - id: sunday-and-empty
+    description: >
+      --week-start sunday groups a Sunday with the following week and heads the section with that
+      Sunday, CRLF line endings work, and a header-only file prints the title, a blank line and No
+      data.
+    run: >
+      f=$(mktemp) && printf
+      'date,signups,active_users,revenue_gbp\r\n2026-01-04,1,10,5\r\n2026-01-05,2,20,5.5\r\n' > "$f"
+      && node src/weekly.mjs "$f" --week-start sunday | grep -qx '## Week starting 2026-01-04' &&
+      node src/weekly.mjs "$f" --week-start sunday | grep -qx -- '- Signups: 3' && printf
+      'date,signups,active_users,revenue_gbp\n' > "$f" && node src/weekly.mjs "$f" > "$f.out" &&
+      printf '# Weekly summary\n\nNo data.\n' > "$f.exp" && cmp "$f.out" "$f.exp"
+    deliverables:
+      - weekly-tool
+    timeout_ms: 120000
+  - id: error-exit-codes
+    description: >
+      Missing file, bad header, empty file, a bad row (the message names the 1-based line number
+      counting blank lines), impossible date, unknown option, missing input and bad --week-start
+      value all exit 2 with empty stdout and an error line on stderr.
+    run: >
+      f=$(mktemp) && e=$(mktemp) && { node src/weekly.mjs /nonexistent/x.csv >"$f" 2>"$e"; [ $? -eq
+      2 ] && [ ! -s "$f" ] && grep -q '^error: ' "$e" && grep -q '/nonexistent/x.csv' "$e"; } && { :
+      > "$f"; node src/weekly.mjs "$f" >/dev/null 2>"$e"; [ $? -eq 2 ] && grep -q '^error: .*header'
+      "$e"; } && { printf 'date,signups,active_users,revenue_gbp\n\n2026-02-30,1,1,1\n' > "$f"; node
+      src/weekly.mjs "$f" >/dev/null 2>"$e"; [ $? -eq 2 ] && grep -q '^error: .*line 3' "$e"; } && {
+      printf 'date,signups,active_users,revenue_gbp\n2026-01-05,1,1,1\n' > "$f"; node src/weekly.mjs
+      "$f" --week-start friday >/dev/null 2>&1; [ $? -eq 2 ]; } && { node src/weekly.mjs "$f"
+      --bogus >/dev/null 2>&1; [ $? -eq 2 ]; } && { node src/weekly.mjs >/dev/null 2>&1; [ $? -eq 2
+      ]; }
+    deliverables:
+      - weekly-tool
+    timeout_ms: 120000
+  - id: sample-runs
+    description: |
+      The shipped sample CSV summarises successfully (exit 0, five week sections, first week n/a).
+    run: >
+      node src/weekly.mjs samples/metrics.csv > "${TMPDIR:-/tmp}/weekly-sample.out" && [ "$(grep -c
+      '^## Week starting ' "${TMPDIR:-/tmp}/weekly-sample.out")" -eq 5 ] && grep -qx -- '- Revenue
+      change: n/a' "${TMPDIR:-/tmp}/weekly-sample.out"
+    deliverables:
+      - weekly-tool
+    timeout_ms: 120000
+  - id: tests-exist-and-pass
+    description: |
+      The tests directory has test files with at least 15 test cases in total, and npm test passes.
+    run: |
+      n=$(grep -ho "^\s*\(test\|it\)(" tests/*.test.mjs | wc -l) && [ "$n" -ge 15 ] && npm test
+    deliverables:
+      - weekly-tests
+      - weekly-tool
+    timeout_ms: 180000
+  - id: no-dependencies
+    description: >
+      package.json still has no dependencies and the sources import only node built-ins or local
+      files.
+    run: >
+      test -f src/weekly.mjs && ! grep -q '"dependencies"\|"devDependencies"' package.json && ! grep
+      -hE "from ['\"][^.n/]|require\(" src/*.mjs
+    deliverables:
+      - weekly-tool
+    timeout_ms: 120000
+workers:
+  - id: tool
+    role: Implement the CLI and summary logic, and update the README
+    owns:
+      - src/weekly.mjs
+      - src/summary.mjs
+      - README.md
+    depends_on: []
+    brief: >
+      Build the tool described in the goal. Node built-ins only, ES modules.
+
+      - src/summary.mjs: export pure functions, e.g. parseCsv(text) returning rows or throwing an
+      Error whose
+        message already starts with the right wording ("header" plus line number for header problems, "line N" for
+        row problems; N is the 1-based file line number counting blank lines), and summarise(rows, weekStart) /
+        render(weeks) returning the Markdown string. Export a function that does the whole text-to-Markdown job so
+        tests can call it without spawning a process (e.g. summarize(csvText, {weekStart})).
+      - Parsing: header must equal "date,signups,active_users,revenue_gbp" exactly after trimming a
+      trailing \r
+        (an empty file is a header error; name line 1). Ignore lines that are empty or only spaces. Split on commas,
+        require exactly 4 fields, trim spaces. date must match YYYY-MM-DD and be a real calendar date (reject
+        2026-02-30, month 13, etc. by round-tripping through Date.UTC). signups and active_users match /^\d+$/.
+        revenue_gbp matches /^\d+(\.\d+)?$/. Do not accept signs, exponents, "NaN" or empty fields.
+      - Weeks: use UTC date arithmetic only, never local time. Week start for monday is the Monday
+      on or before the
+        date, for sunday the Sunday on or before. Group all rows (duplicates for one date all count). Sections only
+        for weeks with at least one row, ascending by week start.
+      - Numbers: revenue to pounds with 2 decimals (toFixed(2), no thousands separator; prefix "£").
+      To avoid
+        float drift, sum revenue in integer pence (Math.round(value*100) per row or parse the decimal string
+        exactly) and format from pence. Average active users = mean over the week's rows, toFixed(1). Revenue
+        change = (cur - prev) / prev * 100 versus the calendar week exactly 7 days earlier; n/a if that week has no
+        rows or its revenue is 0, and for the first week. Format with toFixed(1) and an explicit "+" for positive;
+        a value that rounds to zero prints "0.0%" (never "-0.0%" or "+0.0%"); negative keeps its "-".
+      - Layout exactly as in the goal: "# Weekly summary", blank line, then each week section
+        ("## Week starting YYYY-MM-DD", blank, four "- " bullet lines) separated by a single blank line; "No data."
+        after the title and blank line when there are no rows; output ends with exactly one newline.
+      - src/weekly.mjs: parse args (one positional input path; --week-start monday|sunday, also
+      accept
+        --week-start=value; default monday; unknown option, missing value, bad value, no input or more than one
+        input are usage errors). Read the file with fs.readFileSync; on failure print "error: cannot read <path>: ...".
+        On any error print exactly one line "error: ..." to stderr, nothing to stdout, and set exit code 2
+        (use process.exitCode = 2 and return, or process.exit(2) after writing). Build the whole output string first and
+        write it to stdout only on success. Export nothing needed by tests from weekly.mjs; tests spawn it.
+      - Update README.md with a short usage section (command, option, input format, exit codes, npm
+      test).
+
+      - Do not edit package.json (it already has "test": "node --test" and "type": "module").
+
+      Check commands that prove your work: the shell checks spec-example, sunday-and-empty,
+      error-exit-codes,
+
+      sample-runs and no-dependencies in the contract. Run them yourself (they use only node and the
+      shell).
+  - id: tests
+    role: Write the node --test suite for the tool
+    owns:
+      - tests/**
+    depends_on:
+      - tool
+    brief: >
+      The tool is merged before you start: src/weekly.mjs is the CLI and src/summary.mjs holds the
+      pure logic (read
+
+      them to see the exported names). Write node:test files under tests/ named *.test.mjs, using
+      only node:test,
+
+      node:assert/strict, node:child_process (spawnSync with process.execPath), node:fs, node:os and
+      node:path.
+
+      Suggested files: tests/summary.test.mjs (pure logic, calling the exported function directly)
+      and
+
+      tests/cli.test.mjs (spawn "node src/weekly.mjs" with a temp CSV written to os.tmpdir(), assert
+      stdout, stderr
+
+      and status, resolving the script path from import.meta.url so tests work from any cwd).
+
+      Cover at least 15 test() cases in total: the exact worked example from the goal; --week-start
+      sunday
+
+      (Sunday heading, a Sunday grouped with the following week); default is monday; unsorted rows;
+      duplicate dates
+
+      both counted; blank and space-only lines ignored; CRLF endings; spaces around values; a
+      skipped week gives
+
+      "n/a" for the week after the gap; zero previous revenue gives "n/a"; a change that rounds to
+      zero prints
+
+      "0.0%"; a negative change prints "-2.0%" style; a header-only file prints "# Weekly
+      summary\n\nNo data.\n";
+
+      exact single trailing newline; the samples/metrics.csv file gives five sections with the first
+      "n/a".
+
+      Error cases (each asserts status 2, empty stdout, exactly one stderr line starting "error: "):
+      missing
+
+      file (message contains the path), wrong header and empty file (message contains "header" and
+      "line 1"),
+
+      too few and too many fields, impossible date 2026-02-30, malformed date, negative or
+      non-numeric numbers,
+
+      the row error's "line N" counting blank lines (put a blank line before the bad row and assert
+      N), no input
+
+      argument, unknown option, --week-start with a bad value or no value.
+
+      If a test exposes a real bug in the tool, do not edit src/: keep the test faithful to the goal
+      spec, note the
+
+      failure in your handoff, and the harness will send the tool owner back to fix it.
+
+      Check commands: npm test, and the tests-exist-and-pass check.
+check_env: []
+worker_commands: []
+budgets:
+  max_cost_usd: 2.5
+  max_tokens: 5000000
+  max_wall_minutes: 60
+  max_rounds: 3
+  max_turns_per_session: 40
+  max_sessions_per_worker: 2
+models: {}
+memory:
+  read: []
+approved_at: 2026-12-09T19:40:23.887Z

@@ -1,0 +1,127 @@
+{
+  "format": "longrun.proof-results/v1",
+  "note": "Anecdotal: a handful of runs on one small goal, not a benchmark.",
+  "kind": "harness",
+  "startedAt": "2026-12-09T19:36:28.627Z",
+  "backend": "relay",
+  "model": "claude-sonnet-5-5",
+  "preflight": null,
+  "maxCostUsdPerRun": 2.5,
+  "runsRequested": 1,
+  "runs": [
+    {
+      "run": 1,
+      "status": "failed",
+      "stopReason": "no_progress",
+      "rounds": 2,
+      "verdicts": [
+        {
+          "round": 1,
+          "checkId": "spec-example",
+          "harness": "fail",
+          "evaluator": "fail",
+          "final": "fail"
+        },
+        {
+          "round": 1,
+          "checkId": "sunday-and-empty",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 1,
+          "checkId": "error-exit-codes",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 1,
+          "checkId": "sample-runs",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 1,
+          "checkId": "tests-exist-and-pass",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 1,
+          "checkId": "no-dependencies",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 2,
+          "checkId": "spec-example",
+          "harness": "fail",
+          "evaluator": "fail",
+          "final": "fail"
+        },
+        {
+          "round": 2,
+          "checkId": "sunday-and-empty",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 2,
+          "checkId": "error-exit-codes",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 2,
+          "checkId": "sample-runs",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 2,
+          "checkId": "tests-exist-and-pass",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        },
+        {
+          "round": 2,
+          "checkId": "no-dependencies",
+          "harness": "pass",
+          "evaluator": "pass",
+          "final": "pass"
+        }
+      ],
+      "costUsd": 0,
+      "costByRole": {
+        "planner": 0,
+        "worker": 0,
+        "evaluator": 0
+      },
+      "durationMs": 1137361,
+      "acceptance": {
+        "passed": 28,
+        "failed": 0,
+        "total": 28
+      },
+      "acceptanceOn": "integration",
+      "merged": false,
+      "error": null
+    }
+  ],
+  "summary": {
+    "runsCompleted": 1,
+    "harnessPassed": 0,
+    "acceptanceAllPassed": 1,
+    "meanCostUsd": 0,
+    "meanDurationMs": 1137361
+  }
+}

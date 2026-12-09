@@ -1,0 +1,22 @@
+{
+  "run": 1,
+  "ok": true,
+  "error": null,
+  "costUsd": null,
+  "costEstimated": false,
+  "durationMs": 77139,
+  "numTurns": 5,
+  "inputTokens": 0,
+  "outputTokens": 0,
+  "toolCalls": 0,
+  "acceptance": {
+    "passed": 28,
+    "failed": 0,
+    "total": 28
+  },
+  "testsInRepo": 19,
+  "stoppedBy": null,
+  "model": "claude-sonnet-5-5 (Claude Code subagent via relay)",
+  "finalText": "Built the weekly metrics summary tool.\n\nFiles added:\n- src/summary.mjs: CSV parsing and validation, week grouping (Monday or Sunday start), and Markdown rendering. Money is kept in integer pence and averages and percentages use exact integer half-up rounding.\n- src/weekly.mjs: the CLI. It handles `--week-start monday|sunday` (also `--week-start=...`), writes errors to stderr as one `error: ...` line with exit code 2 and nothing on stdout, and exits 0 on success.\n- test/summary.test.mjs and test/cli.test.mjs: 19 tests using node:test.\n\nThe tests cover the spec layout, ordering, week-on-week change (n/a cases, +, -, 0.0%), Sunday weeks, duplicate dates, rounding, No data, CRLF and blank lines, header errors, row errors with 1-based line numbers, usage errors, a missing file, and the sample CSV.\n\n`npm test` passes: 19 of 19. `node src/weekly.mjs samples/metrics.csv` prints five weeks.",
+  "toolCallNames": []
+}

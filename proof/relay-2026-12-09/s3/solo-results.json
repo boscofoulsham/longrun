@@ -1,0 +1,45 @@
+{
+  "format": "longrun.proof-results/v1",
+  "note": "Anecdotal: a handful of runs on one small goal, not a benchmark.",
+  "kind": "solo",
+  "startedAt": "2026-12-09T19:36:29.057Z",
+  "backend": "relay",
+  "model": "claude-sonnet-5-5",
+  "preflight": null,
+  "maxBudgetUsdPerRun": null,
+  "systemPrompt": "Build this goal in this repo, with tests.",
+  "maxTurns": 60,
+  "allowedCommands": [
+    "node --test",
+    "npm test",
+    "node src/weekly.mjs"
+  ],
+  "runsRequested": 1,
+  "runs": [
+    {
+      "run": 1,
+      "ok": true,
+      "error": null,
+      "costUsd": null,
+      "costEstimated": false,
+      "durationMs": 73123,
+      "numTurns": 6,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "toolCalls": 0,
+      "acceptance": {
+        "passed": 28,
+        "failed": 0,
+        "total": 28
+      },
+      "testsInRepo": 10,
+      "stoppedBy": null
+    }
+  ],
+  "summary": {
+    "runsCompleted": 1,
+    "acceptanceAllPassed": 1,
+    "meanCostUsd": null,
+    "meanDurationMs": 73123
+  }
+}

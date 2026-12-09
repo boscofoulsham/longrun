@@ -1,0 +1,378 @@
+diff --git a/src/summary.mjs b/src/summary.mjs
+new file mode 100644
+index 0000000..7b1ed88
+--- /dev/null
++++ b/src/summary.mjs
+@@ -0,0 +1,138 @@
++// Core logic: parse daily metrics CSV text and render a weekly Markdown summary.
++// All sums use BigInt so money and counts never suffer floating point drift.
++
++export const HEADER = 'date,signups,active_users,revenue_gbp';
++
++export class UserError extends Error {}
++
++const MONEY_SCALE_DIGITS = 6;
++const MONEY_SCALE = 10n ** BigInt(MONEY_SCALE_DIGITS);
++const DAY_MS = 86400000;
++
++// Days since 1970-01-01 for a real calendar date, or null if impossible.
++export function parseIsoDate(text) {
++  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
++  if (!m) return null;
++  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
++  const dt = new Date(0);
++  dt.setUTCFullYear(y, mo - 1, d);
++  dt.setUTCHours(0, 0, 0, 0);
++  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
++  return Math.round(dt.getTime() / DAY_MS);
++}
++
++export function formatDay(dayNumber) {
++  const dt = new Date(dayNumber * DAY_MS);
++  const y = String(dt.getUTCFullYear()).padStart(4, '0');
++  const mo = String(dt.getUTCMonth() + 1).padStart(2, '0');
++  const d = String(dt.getUTCDate()).padStart(2, '0');
++  return `${y}-${mo}-${d}`;
++}
++
++// 0 = Sunday ... 6 = Saturday
++function weekday(dayNumber) {
++  return new Date(dayNumber * DAY_MS).getUTCDay();
++}
++
++export function weekStartOf(dayNumber, weekStart) {
++  const startDow = weekStart === 'sunday' ? 0 : 1;
++  const back = (weekday(dayNumber) - startDow + 7) % 7;
++  return dayNumber - back;
++}
++
++// "120" / "120.50" -> BigInt scaled by 10^6 (extra digits rounded half up).
++function parseMoney(text) {
++  if (!/^\d+(\.\d+)?$/.test(text)) return null;
++  const [whole, frac = ''] = text.split('.');
++  const padded = frac.padEnd(MONEY_SCALE_DIGITS, '0');
++  let value = BigInt(whole) * MONEY_SCALE + BigInt(padded.slice(0, MONEY_SCALE_DIGITS));
++  if (padded.length > MONEY_SCALE_DIGITS && padded.charCodeAt(MONEY_SCALE_DIGITS) >= 53) value += 1n;
++  return value;
++}
++
++export function parseCsv(text) {
++  const lines = text.split(/\r?\n/);
++  let headerIndex = lines.findIndex((l) => l.trim() !== '');
++  if (headerIndex === -1) {
++    throw new UserError('invalid header at line 1: expected "' + HEADER + '" but the file is empty');
++  }
++  const headerLine = lines[headerIndex].trim();
++  if (headerLine !== HEADER) {
++    throw new UserError(`invalid header at line ${headerIndex + 1}: expected "${HEADER}"`);
++  }
++  const rows = [];
++  for (let i = headerIndex + 1; i < lines.length; i++) {
++    const raw = lines[i];
++    if (raw.trim() === '') continue;
++    const n = i + 1;
++    const fields = raw.split(',').map((f) => f.trim());
++    if (fields.length !== 4) {
++      throw new UserError(`line ${n}: expected 4 fields but found ${fields.length}`);
++    }
++    const [dateText, signupsText, activeText, revenueText] = fields;
++    const day = parseIsoDate(dateText);
++    if (day === null) throw new UserError(`line ${n}: invalid date "${dateText}"`);
++    if (!/^\d+$/.test(signupsText)) throw new UserError(`line ${n}: invalid signups "${signupsText}"`);
++    if (!/^\d+$/.test(activeText)) throw new UserError(`line ${n}: invalid active_users "${activeText}"`);
++    const revenue = parseMoney(revenueText);
++    if (revenue === null) throw new UserError(`line ${n}: invalid revenue_gbp "${revenueText}"`);
++    rows.push({ day, signups: BigInt(signupsText), active: BigInt(activeText), revenue });
++  }
++  return rows;
++}
++
++// Round-half-up division for non-negative BigInts.
++function divRound(num, den) {
++  return (2n * num + den) / (2n * den);
++}
++
++function formatPounds(scaled) {
++  const pence = divRound(scaled, MONEY_SCALE / 100n);
++  const whole = pence / 100n;
++  const frac = String(pence % 100n).padStart(2, '0');
++  return `£${whole}.${frac}`;
++}
++
++function formatTenths(tenths) {
++  return `${tenths / 10n}.${tenths % 10n}`;
++}
++
++function formatChange(current, previous) {
++  if (previous === undefined || previous === 0n) return 'n/a';
++  const diff = current - previous;
++  const negative = diff < 0n;
++  const abs = negative ? -diff : diff;
++  const tenths = divRound(abs * 1000n, previous); // percent with one decimal, half away from zero
++  if (tenths === 0n) return '0.0%';
++  return `${negative ? '-' : '+'}${formatTenths(tenths)}%`;
++}
++
++export function summarize(rows, weekStart = 'monday') {
++  const weeks = new Map();
++  for (const r of rows) {
++    const start = weekStartOf(r.day, weekStart);
++    let w = weeks.get(start);
++    if (!w) {
++      w = { start, signups: 0n, active: 0n, count: 0n, revenue: 0n };
++      weeks.set(start, w);
++    }
++    w.signups += r.signups;
++    w.active += r.active;
++    w.count += 1n;
++    w.revenue += r.revenue;
++  }
++  const ordered = [...weeks.values()].sort((a, b) => a.start - b.start);
++  if (ordered.length === 0) return '# Weekly summary\n\nNo data.\n';
++  const sections = ordered.map((w) => {
++    const prev = weeks.get(w.start - 7);
++    return [
++      `## Week starting ${formatDay(w.start)}`,
++      '',
++      `- Signups: ${w.signups}`,
++      `- Revenue: ${formatPounds(w.revenue)}`,
++      `- Average active users: ${formatTenths(divRound(w.active * 10n, w.count))}`,
++      `- Revenue change: ${formatChange(w.revenue, prev && prev.revenue)}`,
++    ].join('\n');
++  });
++  return `# Weekly summary\n\n${sections.join('\n\n')}\n`;
++}
+diff --git a/src/weekly.mjs b/src/weekly.mjs
+new file mode 100644
+index 0000000..2c93541
+--- /dev/null
++++ b/src/weekly.mjs
+@@ -0,0 +1,54 @@
++#!/usr/bin/env node
++import { readFileSync } from 'node:fs';
++import { parseCsv, summarize, UserError } from './summary.mjs';
++
++const USAGE = 'usage: node src/weekly.mjs <input.csv> [--week-start monday|sunday]';
++
++export function parseArgs(argv) {
++  let file;
++  let weekStart = 'monday';
++  for (let i = 0; i < argv.length; i++) {
++    const arg = argv[i];
++    let value;
++    if (arg === '--week-start' || arg.startsWith('--week-start=')) {
++      if (arg === '--week-start') {
++        if (i + 1 >= argv.length) throw new UserError(`--week-start needs a value (monday or sunday). ${USAGE}`);
++        value = argv[++i];
++      } else {
++        value = arg.slice('--week-start='.length);
++      }
++      if (value !== 'monday' && value !== 'sunday') {
++        throw new UserError(`invalid --week-start value "${value}": use monday or sunday`);
++      }
++      weekStart = value;
++    } else if (arg.startsWith('-') && arg !== '-') {
++      throw new UserError(`unknown option "${arg}". ${USAGE}`);
++    } else if (file === undefined) {
++      file = arg;
++    } else {
++      throw new UserError(`unexpected extra argument "${arg}". ${USAGE}`);
++    }
++  }
++  if (file === undefined) throw new UserError(`no input file given. ${USAGE}`);
++  return { file, weekStart };
++}
++
++function main() {
++  try {
++    const { file, weekStart } = parseArgs(process.argv.slice(2));
++    let text;
++    try {
++      text = readFileSync(file, 'utf8');
++    } catch (err) {
++      throw new UserError(`cannot read input file "${file}": ${err.code || err.message}`);
++    }
++    const output = summarize(parseCsv(text), weekStart);
++    process.stdout.write(output);
++  } catch (err) {
++    if (!(err instanceof UserError)) throw err;
++    process.stderr.write(`error: ${err.message.replace(/\s*\n\s*/g, ' ')}\n`);
++    process.exitCode = 2;
++  }
++}
++
++main();
+diff --git a/test/weekly.test.mjs b/test/weekly.test.mjs
+new file mode 100644
+index 0000000..4087e5d
+--- /dev/null
++++ b/test/weekly.test.mjs
+@@ -0,0 +1,168 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { mkdtempSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join, dirname } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { parseCsv, summarize, parseIsoDate } from '../src/summary.mjs';
++
++const root = join(dirname(fileURLToPath(import.meta.url)), '..');
++const cli = join(root, 'src', 'weekly.mjs');
++const dir = mkdtempSync(join(tmpdir(), 'weekly-test-'));
++let counter = 0;
++
++function run(content, args = []) {
++  let file = [];
++  if (content !== null) {
++    const p = join(dir, `f${counter++}.csv`);
++    writeFileSync(p, content);
++    file = [p];
++  }
++  const r = spawnSync(process.execPath, [cli, ...file, ...args], { encoding: 'utf8' });
++  return { code: r.status, out: r.stdout, err: r.stderr };
++}
++
++const H = 'date,signups,active_users,revenue_gbp\n';
++
++function assertError(res, pattern) {
++  assert.equal(res.code, 2);
++  assert.equal(res.out, '');
++  assert.match(res.err, /^error: [^\n]*\n$/);
++  assert.match(res.err, pattern);
++}
++
++test('spec example layout', () => {
++  const csv = H + [
++    '2026-01-05,20,300,1000',
++    '2026-01-06,32,321,234.50',
++    '2026-01-12,61,322,1300',
++  ].join('\n') + '\n';
++  const res = run(csv);
++  assert.equal(res.code, 0);
++  assert.equal(res.out,
++    '# Weekly summary\n\n## Week starting 2026-01-05\n\n- Signups: 52\n- Revenue: £1234.50\n' +
++    '- Average active users: 310.5\n- Revenue change: n/a\n\n## Week starting 2026-01-12\n\n' +
++    '- Signups: 61\n- Revenue: £1300.00\n- Average active users: 322.0\n- Revenue change: +5.3%\n');
++  assert.equal(res.err, '');
++});
++
++test('sample file runs and has five weeks', () => {
++  const r = spawnSync(process.execPath, [cli, join(root, 'samples', 'metrics.csv')], { encoding: 'utf8' });
++  assert.equal(r.status, 0);
++  assert.equal((r.stdout.match(/^## Week starting/gm) || []).length, 5);
++  assert.match(r.stdout, /## Week starting 2026-01-05\n\n- Signups: 264\n- Revenue: £1120\.14\n/);
++  assert.match(r.stdout, /## Week starting 2026-02-02\n/);
++  assert.ok(r.stdout.endsWith('\n') && !r.stdout.endsWith('\n\n'));
++});
++
++test('sunday week start', () => {
++  const csv = H + '2026-01-04,1,10,10\n2026-01-05,2,20,20\n2026-01-10,3,30,30\n2026-01-11,4,40,40\n';
++  const res = run(csv, ['--week-start', 'sunday']);
++  assert.equal(res.code, 0);
++  assert.match(res.out, /## Week starting 2026-01-04\n\n- Signups: 6\n- Revenue: £60\.00\n- Average active users: 20\.0\n- Revenue change: n\/a\n/);
++  assert.match(res.out, /## Week starting 2026-01-11\n\n- Signups: 4\n- Revenue: £40\.00\n- Average active users: 40\.0\n- Revenue change: -33\.3%\n/);
++  const eq = run(csv, ['--week-start=sunday']);
++  assert.equal(eq.out, res.out);
++  const mon = run(csv, ['--week-start', 'monday']);
++  assert.equal(mon.out, run(csv).out);
++  assert.match(mon.out, /Week starting 2025-12-29/);
++});
++
++test('rows in any order, blank lines, CRLF, spaces, duplicate dates', () => {
++  const csv = 'date,signups,active_users,revenue_gbp\r\n\r\n   \r\n 2026-01-13 , 5 , 11 , 2.5 \r\n2026-01-12,1,10,1\r\n2026-01-12,1,10,1.50\r\n\r\n';
++  const res = run(csv);
++  assert.equal(res.code, 0);
++  assert.equal(res.out,
++    '# Weekly summary\n\n## Week starting 2026-01-12\n\n- Signups: 7\n- Revenue: £5.00\n' +
++    '- Average active users: 10.3\n- Revenue change: n/a\n');
++});
++
++test('weeks without rows are skipped and change is n/a after a gap', () => {
++  const csv = H + '2026-01-05,1,1,100\n2026-01-19,1,1,200\n2026-01-26,1,1,300\n';
++  const res = run(csv);
++  const sections = res.out.split('\n\n## ');
++  assert.equal(sections.length, 4);
++  assert.doesNotMatch(res.out, /2026-01-12/);
++  assert.match(sections[2], /Week starting 2026-01-19[\s\S]*Revenue change: n\/a/);
++  assert.match(sections[3], /Week starting 2026-01-26[\s\S]*Revenue change: \+50\.0%/);
++});
++
++test('revenue change: zero previous revenue, negative, zero', () => {
++  const zeroPrev = summarize(parseCsv(H + '2026-01-05,0,0,0\n2026-01-12,0,0,50\n'));
++  assert.match(zeroPrev, /Week starting 2026-01-12[\s\S]*Revenue change: n\/a/);
++  const neg = summarize(parseCsv(H + '2026-01-05,0,0,100\n2026-01-12,0,0,98\n2026-01-19,0,0,98.01\n2026-01-26,0,0,0\n'));
++  assert.match(neg, /Revenue change: -2\.0%\n\n## Week starting 2026-01-19\n[\s\S]*Revenue change: 0\.0%\n\n## Week starting 2026-01-26\n[\s\S]*Revenue change: -100\.0%\n$/);
++  const tiny = summarize(parseCsv(H + '2026-01-05,0,0,10000\n2026-01-12,0,0,9999.99\n'));
++  assert.match(tiny, /Revenue change: 0\.0%\n$/);
++});
++
++test('rounding is exact half-up', () => {
++  const out = summarize(parseCsv(H + '2026-01-05,0,1,0.005\n2026-01-06,0,2,0.1\n'));
++  assert.match(out, /Revenue: £0\.11\n- Average active users: 1\.5\n/);
++  const sum = summarize(parseCsv(H + '2026-01-05,0,0,0.1\n2026-01-06,0,0,0.2\n'));
++  assert.match(sum, /Revenue: £0\.30\n/);
++  const pct = summarize(parseCsv(H + '2026-01-05,0,0,2000\n2026-01-12,0,0,2001\n'));
++  assert.match(pct, /Revenue change: \+0\.1%\n$/); // 0.05% rounds half up
++});
++
++test('no rows prints No data', () => {
++  const res = run(H);
++  assert.equal(res.code, 0);
++  assert.equal(res.out, '# Weekly summary\n\nNo data.\n');
++  assert.equal(run(H + '\n  \n').out, '# Weekly summary\n\nNo data.\n');
++});
++
++test('calendar date validation', () => {
++  assert.notEqual(parseIsoDate('2024-02-29'), null);
++  assert.equal(parseIsoDate('2025-02-29'), null);
++  assert.equal(parseIsoDate('2026-13-01'), null);
++  assert.equal(parseIsoDate('2026-04-31'), null);
++  assert.equal(parseIsoDate('2026-1-01'), null);
++  assert.equal(parseIsoDate('2026-01-00'), null);
++});
++
++test('header errors', () => {
++  assertError(run(''), /header.*line 1/);
++  assertError(run('\n\n'), /header/);
++  assertError(run('date,signups,active_users\n'), /header.*line 1/);
++  assertError(run('Date,signups,active_users,revenue_gbp\n'), /header.*line 1/);
++  assertError(run('\n\ndate,signups,revenue_gbp,active_users\n'), /header.*line 3/);
++});
++
++test('row errors name the 1-based line number, counting blank lines', () => {
++  assertError(run(H + '2026-01-05,1,1,1\n\n2026-01-06,1,1\n'), /line 4\b/);
++  assertError(run(H + '2026-01-05,1,1,1,9\n'), /line 2\b/);
++  assertError(run(H + '2026-02-30,1,1,1\n'), /line 2\b/);
++  assertError(run(H + '05/01/2026,1,1,1\n'), /line 2\b/);
++  assertError(run(H + '2026-01-05,-1,1,1\n'), /line 2\b/);
++  assertError(run(H + '2026-01-05,1.5,1,1\n'), /line 2\b/);
++  assertError(run(H + '2026-01-05,1,abc,1\n'), /line 2\b/);
++  assertError(run(H + '2026-01-05,1,1,-3\n'), /line 2\b/);
++  assertError(run(H + '2026-01-05,1,1,£3\n'), /line 2\b/);
++  assertError(run(H + '2026-01-05,1,1,1e3\n'), /line 2\b/);
++  assertError(run(H + '2026-01-05,1,1,\n'), /line 2\b/);
++  assertError(run('date,signups,active_users,revenue_gbp\r\n2026-01-05,1,1,1\r\nbad\r\n'), /line 3\b/);
++});
++
++test('missing or unreadable file names the path', () => {
++  const missing = join(dir, 'nope.csv');
++  const r = spawnSync(process.execPath, [cli, missing], { encoding: 'utf8' });
++  assert.equal(r.status, 2);
++  assert.equal(r.stdout, '');
++  assert.ok(r.stderr.startsWith('error: '));
++  assert.ok(r.stderr.includes(missing));
++  assert.equal(r.stderr.trimEnd().split('\n').length, 1);
++  const d = spawnSync(process.execPath, [cli, dir], { encoding: 'utf8' });
++  assert.equal(d.status, 2);
++  assert.ok(d.stderr.includes(dir));
++});
++
++test('usage errors', () => {
++  assertError(run(null), /input file/);
++  assertError(run(H, ['--week-start', 'friday']), /week-start/);
++  assertError(run(H, ['--week-start']), /week-start/);
++  assertError(run(H, ['--week-start=Monday']), /week-start/);
++  assertError(run(H, ['--bogus']), /--bogus/);
++  assertError(run(H, ['extra.csv']), /extra/);
++});

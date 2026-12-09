@@ -144,7 +144,8 @@ Copies the sample repo from `examples/demo-goal` into a fresh directory, commits
 
 | Option | Meaning |
 |---|---|
-| `--backend sdk\|cli\|replay\|scripted` | Agent backend (default `cli`). |
+| `--backend sdk\|cli\|replay\|scripted\|relay` | Agent backend (default `cli`). |
+| `--relay-dir <dir>` | Directory for request and result files. Required with, and only valid with, `--backend relay`. |
 | `--model <id>` | Model id (default `claude-sonnet-5-5`). The contract's `models` section overrides it per role. |
 | `--recording <dir>` | Recording to replay. Required with, and only valid with, `--backend replay`. |
 | `--script <file>` | Scripted session file. Required with, and only valid with, `--backend scripted`. |
@@ -158,6 +159,7 @@ The backends:
 - **sdk** uses `@anthropic-ai/claude-agent-sdk`, passing the spend cap as `maxBudgetUsd`. Install it yourself (`npm i @anthropic-ai/claude-agent-sdk`); it is not a dependency. It needs `ANTHROPIC_API_KEY`.
 - **replay** applies recorded patches and returns recorded results. No key.
 - **scripted** applies hand-written writes from a script file. For tests and demos. No key.
+- **relay** writes each session to `<dir>/<key>.request.json` (system prompt, prompt, working directory, allowed tools and commands) and waits for `<key>.result.json` (`finalText`, optional `ok` and `error`). Whatever answers works in the session's worktree itself. The proof run used it with Claude Code subagents. longrun cannot limit what that agent does: the tool and command lists are passed on in the request as instructions, not enforced. Ownership, checks and the integrity guard still apply to the result. It reports no tokens and no cost, so cost budgets do not bind.
 
 ## Writing a contract by hand
 

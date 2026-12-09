@@ -1,0 +1,169 @@
+version: 1
+goal: Build a Node-built-ins-only CLI (node src/weekly.mjs <input.csv> [--week-start monday|sunday])
+  that turns a CSV of daily product metrics into a weekly Markdown summary on stdout, with node
+  --test tests so that npm test passes.
+status: approved
+base: HEAD
+deliverables:
+  - id: parser
+    description: src/parse.mjs exports parseCsv(text), which returns an array of objects with date,
+      signups, activeUsers and revenuePence for valid input. It ignores blank and space-only lines
+      and accepts LF or CRLF line endings. It throws an Error whose message contains the word header
+      and the line number for a bad header or an empty file. It throws an Error whose message starts
+      with line N (N is the 1-based file line number, counting blank lines) for a wrong field count,
+      an impossible or malformed date, or a bad number.
+    owner: core
+  - id: summary
+    description: src/summary.mjs exports renderSummary(rows, weekStart), which returns the exact
+      Markdown layout from the goal. That means a title, per-week sections in date order, the
+      Signups sum, Revenue with a pound sign and two decimals, average active users with one
+      decimal, and a signed week-on-week revenue change with one decimal. The change is n/a when the
+      previous calendar week has no rows or zero revenue. No rows gives No data. The output has a
+      single trailing newline. Weeks start on Monday or Sunday.
+    owner: core
+  - id: cli
+    description: src/weekly.mjs implements the CLI. It prints the Markdown to stdout with exit code 0 on
+      success. On a missing or unreadable file, a bad header, a bad row, or bad usage (no input,
+      unknown option, --week-start other than monday or sunday) it prints one line starting with
+      error and a colon and space to stderr, prints nothing to stdout, and exits with code 2.
+    owner: cli
+  - id: cli-tests
+    description: tests/cli.test.mjs runs the CLI as a child process against temp files and the sample
+      CSV. It covers the success output, the sunday option, and every error class with exit code 2,
+      empty stdout and a single error line on stderr.
+    owner: cli
+checks:
+  - id: parser-tests
+    description: Unit tests for parseCsv cover valid input, CRLF, blank and space-only lines,
+      surrounding spaces, bad header, empty file, wrong field count, impossible dates such as
+      2026-02-30, bad numbers, and correct line numbers, and they pass.
+    run: node --test tests/parse.test.mjs
+    deliverables:
+      - parser
+    timeout_ms: 120000
+  - id: summary-tests
+    description: Unit tests for renderSummary cover the goal example output, Sunday weeks, duplicate
+      dates, out-of-order rows, weeks missing in the middle (n/a change), zero previous revenue,
+      negative and zero-rounding changes, and no rows, and they pass.
+    run: node --test tests/summary.test.mjs
+    deliverables:
+      - summary
+    timeout_ms: 120000
+  - id: cli-tests-pass
+    description: End-to-end CLI tests pass.
+    run: node --test tests/cli.test.mjs
+    deliverables:
+      - cli
+      - cli-tests
+    timeout_ms: 120000
+  - id: sample-run
+    description: Running the tool on the sample CSV exits 0, prints the first week heading with n/a
+      revenue change, and with --week-start sunday prints a Sunday heading.
+    run: "node src/weekly.mjs samples/metrics.csv | grep -q '^## Week starting 2026-01-05$' && node
+      src/weekly.mjs samples/metrics.csv | grep -q '^- Revenue change: n/a$' && node src/weekly.mjs
+      samples/metrics.csv --week-start sunday | grep -q '^## Week starting 2026-01-04$'"
+    deliverables:
+      - cli
+    timeout_ms: 120000
+  - id: usage-error
+    description: A usage error exits with code 2 and prints nothing to stdout.
+    run: out=$(node src/weekly.mjs 2>/dev/null); code=$?; test "$code" = 2 && test -z "$out"
+    deliverables:
+      - cli
+    timeout_ms: 120000
+  - id: npm-test
+    description: The whole suite passes through npm test.
+    run: npm test
+    deliverables:
+      - parser
+      - summary
+      - cli
+      - cli-tests
+    timeout_ms: 300000
+workers:
+  - id: core
+    role: CSV parser, weekly summary logic and their unit tests
+    owns:
+      - src/parse.mjs
+      - src/summary.mjs
+      - tests/parse.test.mjs
+      - tests/summary.test.mjs
+    depends_on: []
+    brief: >
+      Node built-ins only, ES modules. Write these files.
+
+      src/parse.mjs exports parseCsv(text). Split on /\r?\n/. Line 1 must equal exactly the header
+      date,signups,active_users,revenue_gbp after trimming a trailing CR. An empty file or a
+      different header throws an Error whose message starts with header and names line 1. Skip lines
+      that are empty or only spaces, but keep counting them for line numbers. Split rows on commas
+      and trim each field; the field count must be 4. date must match YYYY-MM-DD and be a real
+      calendar date (build it with Date.UTC and check the round trip, so 2026-02-30 is rejected).
+      signups and active_users must match /^\d+$/. revenue_gbp must match /^\d+(\.\d+)?$/; convert
+      it to integer pence by exact decimal string handling with rounding to the nearest penny (no
+      float sum errors). Return objects with date (YYYY-MM-DD string), signups, activeUsers and
+      revenuePence. Row errors are thrown as Error with a message that always starts with line N,
+      for example line 7 followed by a reason about the invalid date.
+
+      src/summary.mjs exports renderSummary(rows, weekStart) where weekStart is monday or sunday.
+      Group rows by the week start date computed with UTC arithmetic. Output exactly the layout in
+      the goal: the title line, a blank line, then per week the heading Week starting YYYY-MM-DD, a
+      blank line, four bullet lines, with a blank line between weeks and a single final newline. No
+      rows gives the title, a blank line, No data. and a newline. Signups sum; Revenue is the pence
+      sum shown with a pound sign, two decimals and no thousands separator; average active users is
+      the mean over the week's rows with toFixed(1); Revenue change is (this - prev) / prev * 100
+      against the week exactly 7 days earlier, one decimal with explicit + or -, 0.0% when it rounds
+      to zero (never -0.0% or +0.0%), and n/a when the previous calendar week has no rows or zero
+      revenue (so also for the first week).
+
+      Write tests/parse.test.mjs and tests/summary.test.mjs with node:test and node:assert, covering
+      the cases named in the checks. Include the goal's exact example (week 2026-01-05 revenue
+      1234.50 and week 2026-01-12 revenue 1300.00 gives +5.3%). The CLI worker imports parseCsv and
+      renderSummary, so keep these export names and signatures.
+
+      Checks you must pass: node --test tests/parse.test.mjs and node --test tests/summary.test.mjs.
+  - id: cli
+    role: CLI entry point and end-to-end tests
+    owns:
+      - src/weekly.mjs
+      - tests/cli.test.mjs
+    depends_on:
+      - core
+    brief: >
+      Node built-ins only, ES modules. The core worker's work is merged before you start.
+      src/parse.mjs exports parseCsv(text), which throws Error on bad input with a message that
+      already says header or line N. src/summary.mjs exports renderSummary(rows, weekStart), which
+      returns the full Markdown string ending in a newline.
+
+      Write src/weekly.mjs: parse process.argv.slice(2) by hand. Exactly one positional input file;
+      the only option is --week-start with a value monday or sunday (support both the
+      separate-argument form and the --week-start=sunday form), default monday. No input file, more
+      than one input file, an unknown option, a missing value, or a value other than monday or
+      sunday is a usage error. Read the file with fs.readFileSync as utf8; a missing or unreadable
+      file gives an error message naming the path. Collect everything first, then write to stdout
+      only on success. Every error prints a single line starting with error and a colon and space to
+      stderr, writes nothing to stdout, and sets process.exitCode = 2. Success exits 0.
+
+      Write tests/cli.test.mjs with node:test, using child_process.spawnSync(process.execPath,
+      [...]) on src/weekly.mjs with paths resolved from import.meta.url, and temp files from
+      fs.mkdtempSync. Cover: the sample CSV (output starts with the title and shows Revenue change
+      n/a for the first week), the goal's example CSV output byte for byte, --week-start sunday, a
+      header-only file giving No data., and each error class (missing file naming the path, empty
+      file mentioning header and line 1, bad header, bad row mentioning line N with blank lines
+      counted, unknown option, bad --week-start value, no input file), each with status 2, empty
+      stdout and a single error line on stderr.
+
+      Checks you must pass: node --test tests/cli.test.mjs, then npm test, and the sample-run and
+      usage-error checks.
+check_env: []
+worker_commands: []
+budgets:
+  max_cost_usd: 2.5
+  max_tokens: 5000000
+  max_wall_minutes: 60
+  max_rounds: 3
+  max_turns_per_session: 40
+  max_sessions_per_worker: 2
+models: {}
+memory:
+  read: []
+approved_at: 2026-12-09T19:40:12.874Z
