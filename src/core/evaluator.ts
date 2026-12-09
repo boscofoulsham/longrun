@@ -3,7 +3,7 @@
 import type { AgentBackend, AgentRequest, AgentResult } from "../backends/types.ts";
 import type { Contract } from "../contract/schema.ts";
 import type { SpanHandle, Tracer } from "../trace/types.ts";
-import { runAgentSession } from "./session.ts";
+import { nonRetryableFailure, runAgentSession } from "./session.ts";
 import type { SessionHooks } from "./session.ts";
 import { diffText } from "./git.ts";
 import { buildEvaluatorPrompt, evaluatorSystemPrompt, newFenceNonce } from "./prompts.ts";
@@ -160,13 +160,15 @@ export async function evaluate(opts: EvaluateOptions): Promise<{ verdicts: ItemV
       return { verdicts: combineVerdicts(opts.contract, opts.checks, parsed.reply), ok: true, summary: parsed.reply.summary, result };
     }
     problem = result.ok ? parsed.problem : `the session failed (${result.error ?? "unknown error"}) and ${parsed.problem}`;
+    // A missing login, CLI or SDK, an interrupt or a spent cap: a second session would fail the same way.
+    if (nonRetryableFailure(result) !== null) break;
   }
   // The loop always runs at least once, so result is set here.
   const last = result as AgentResult;
   return {
     verdicts: combineVerdicts(opts.contract, opts.checks, null),
     ok: false,
-    summary: `The evaluator gave no valid reply after a retry: ${problem ?? "unknown problem"}`,
+    summary: `The evaluator gave no valid reply${nonRetryableFailure(last) !== null ? " (not retried)" : " after a retry"}: ${problem ?? "unknown problem"}`,
     result: last,
   };
 }

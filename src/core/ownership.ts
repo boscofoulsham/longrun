@@ -127,16 +127,43 @@ function isUnsafePath(path: string): boolean {
   return path.split("/").some((s) => s === "" || s === "." || s === "..");
 }
 
-/** Checks a worker's changes. Rejects: paths not matched by worker.owns ("unowned"); paths under RESERVED_PATHS ("reserved"); any added or modified symlink, mode 120000 ("symlink"); any gitlink, mode 160000 ("submodule"). One violation per reason, listing every offending path. */
-export function checkOwnership(worker: Worker, changes: ChangedPath[], at: { round: number; session: number }): OwnershipViolation[] {
-  const byReason: Record<OwnershipViolation["reason"], string[]> = { unowned: [], reserved: [], symlink: [], submodule: [] };
+/** How a case-insensitive file system (macOS, Windows) compares names: Unicode NFC, then lower case. Best effort: lower-casing is not full Unicode case folding. */
+function foldName(path: string): string {
+  return path.normalize("NFC").toLowerCase();
+}
+
+/**
+ * Checks a worker's changes. Rejects: paths not matched by worker.owns ("unowned"); paths under
+ * RESERVED_PATHS ("reserved"); any added or modified symlink, mode 120000 ("symlink"); any gitlink, mode
+ * 160000 ("submodule"); and, given basePaths (every file path of the tree the changes start from), any
+ * added path that differs from an existing path outside the worker's ownership only by case or Unicode
+ * normalisation ("case_collision"): on a case-insensitive file system both name the same file, so the
+ * worker would be writing an unowned one. One violation per reason, listing every offending path.
+ */
+export function checkOwnership(worker: Worker, changes: ChangedPath[], at: { round: number; session: number }, basePaths?: readonly string[]): OwnershipViolation[] {
+  const byReason: Record<OwnershipViolation["reason"], string[]> = { unowned: [], reserved: [], symlink: [], submodule: [], case_collision: [] };
   const add = (reason: OwnershipViolation["reason"], path: string) => {
     if (!byReason[reason].includes(path)) byReason[reason].push(path);
+  };
+  // Folded name -> existing paths outside the worker's ownership, built only when something was added.
+  let unownedByFold: Map<string, string[]> | null = null;
+  const collisions = (path: string): string[] => {
+    if (basePaths === undefined) return [];
+    if (unownedByFold === null) {
+      unownedByFold = new Map();
+      for (const p of basePaths) {
+        if (matchesAny(p, worker.owns)) continue;
+        const key = foldName(p);
+        unownedByFold.set(key, [...(unownedByFold.get(key) ?? []), p]);
+      }
+    }
+    return (unownedByFold.get(foldName(path)) ?? []).filter((p) => p !== path);
   };
   for (const c of changes) {
     // Paths are compared exactly as git reports them: no normalisation.
     if (isReservedPath(c.path)) add("reserved", c.path);
     else if (isUnsafePath(c.path) || !matchesAny(c.path, worker.owns)) add("unowned", c.path);
+    else if (c.status === "A" && collisions(c.path).length > 0) add("case_collision", c.path);
     // Deleting a symlink or a gitlink is allowed (it removes the risk); adding, modifying or
     // changing a file into one is not, even inside owned paths. A gitlink turned into something
     // else is still a change to a submodule, so it is rejected too.
@@ -145,7 +172,7 @@ export function checkOwnership(worker: Worker, changes: ChangedPath[], at: { rou
       if (c.newMode === GITLINK_MODE || c.oldMode === GITLINK_MODE) add("submodule", c.path);
     }
   }
-  const reasons: OwnershipViolation["reason"][] = ["unowned", "reserved", "symlink", "submodule"];
+  const reasons: OwnershipViolation["reason"][] = ["unowned", "reserved", "symlink", "submodule", "case_collision"];
   return reasons
     .filter((r) => byReason[r].length > 0)
     .map((reason) => ({ workerId: worker.id, round: at.round, session: at.session, paths: byReason[reason], reason }));

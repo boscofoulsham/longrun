@@ -208,6 +208,25 @@ describe("checkOwnership on hand-made changes", () => {
   it("returns no violations for no changes", () => {
     expect(checkOwnership(parser, [], at)).toEqual([]);
   });
+
+  it("round 3, L4: rejects an added path that folds onto an unowned file in the base tree", () => {
+    const w = worker("w", ["src/Foo/**"]);
+    const base = ["src/foo/x.ts", "src/Foo/own.ts", "src/caf\u00e9.ts", "README.md"];
+    const added = (p: string) => c(p, "A", "000000", "100644");
+    expect(checkOwnership(w, [added("src/Foo/x.ts"), added("src/Foo/y.ts")], at, base)).toEqual([
+      { workerId: "w", round: 2, session: 1, paths: ["src/Foo/x.ts"], reason: "case_collision" },
+    ]);
+    // NFC: a decomposed "e" + combining acute folds onto the composed one.
+    const cafe = worker("w", ["src/**"]);
+    expect(checkOwnership(cafe, [added("src/cafe\u0301.ts")], at, base)).toEqual([]);
+    expect(checkOwnership(worker("w", ["src/Caf*"]), [added("src/Cafe\u0301.ts")], at, base)).toEqual([
+      { workerId: "w", round: 2, session: 1, paths: ["src/Cafe\u0301.ts"], reason: "case_collision" },
+    ]);
+    // A collision with a path the worker owns is its own business; modifications are not additions.
+    expect(checkOwnership(w, [added("src/Foo/OWN.ts"), c("src/Foo/own.ts")], at, base)).toEqual([]);
+    // Without the base paths nothing is compared.
+    expect(checkOwnership(w, [added("src/Foo/x.ts")], at)).toEqual([]);
+  });
 });
 
 describe("validateOwnershipLayout", () => {

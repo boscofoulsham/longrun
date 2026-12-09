@@ -1,10 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentResult } from "../../src/backends/types.ts";
-import { HANDOFF_FILE, PROGRESS_FILE, synthesiseHandoff, takeHandoff } from "../../src/core/handoff.ts";
+import { HANDOFF_FILE, PROGRESS_FILE, readSmallRegularFile, synthesiseHandoff, takeHandoff } from "../../src/core/handoff.ts";
 
 let dir: string;
 beforeEach(async () => {
@@ -58,6 +59,57 @@ describe("takeHandoff", () => {
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
+  });
+});
+
+describe("round 3, H1: the progress file swapped for a symlink between check and read", () => {
+  it("reads nothing when a regular file is replaced by a symlink to /proc/self/environ before the open", async () => {
+    process.env.LONGRUN_TEST_HARNESS_SECRET = "ghp_harnessenvironmentvalue0123";
+    try {
+      await writeFile(join(dir, PROGRESS_FILE), "notes\n");
+      // What the old lstat-then-readFile code checked, and passed:
+      expect((await lstat(join(dir, PROGRESS_FILE))).isFile()).toBe(true);
+      // The race, made deterministic: the parallel session renames a symlink over the file now.
+      await symlink("/proc/self/environ", join(dir, "swap"));
+      await rename(join(dir, "swap"), join(dir, PROGRESS_FILE));
+      await writeFile(join(dir, HANDOFF_FILE), JSON.stringify({ status: "partial", summary: "more" }));
+      const out = await takeHandoff(dir);
+      expect(out.progress).toBeNull();
+      expect(out.handoff?.summary).toBe("more");
+      expect(existsSync(join(dir, PROGRESS_FILE))).toBe(false);
+    } finally {
+      delete process.env.LONGRUN_TEST_HARNESS_SECRET;
+    }
+  });
+
+  it("does not block on a FIFO planted as the handoff", async () => {
+    execFileSync("mkfifo", [join(dir, HANDOFF_FILE)]);
+    expect(await readSmallRegularFile(join(dir, HANDOFF_FILE))).toBeNull();
+    expect((await takeHandoff(dir)).handoff).toBeNull();
+  });
+
+  it("refuses a directory and a symlink to a regular file", async () => {
+    const outside = join(dir, "real.md");
+    await writeFile(outside, "fine\n");
+    await symlink(outside, join(dir, "link.md"));
+    expect(await readSmallRegularFile(join(dir, "link.md"))).toBeNull();
+    expect(await readSmallRegularFile(dir)).toBeNull();
+    expect(await readSmallRegularFile(outside)).toBe("fine\n");
+  });
+});
+
+describe("round 3, L2: handoff and progress text is scrubbed", () => {
+  it("replaces anything shaped like a credential before the text is stored or prompted", async () => {
+    const key = `sk-ant-api03-${"Z".repeat(30)}`;
+    await writeFile(
+      join(dir, HANDOFF_FILE),
+      JSON.stringify({ status: "partial", summary: `found ${key}`, remaining: ["use ghp_abcdefghijklmnop"], notes_for_next: "AKIAABCDEFGHIJKLMNOP" }),
+    );
+    await writeFile(join(dir, PROGRESS_FILE), `token Bearer ${"t".repeat(30)}\n`);
+    const out = await takeHandoff(dir);
+    expect(out.handoff).toEqual({ status: "partial", summary: "found [redacted]", remaining: ["use [redacted]"], notes_for_next: "[redacted]" });
+    expect(out.progress).toBe("token [redacted]\n");
+    expect(synthesiseHandoff(result({ finalText: `done ${key}` })).summary).toBe("done [redacted]");
   });
 });
 

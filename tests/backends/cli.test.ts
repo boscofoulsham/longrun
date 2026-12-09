@@ -1,8 +1,21 @@
 import { chmodSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCliBackend } from "../../src/backends/cli.ts";
 import { req, rmDir, tmpDir } from "./helpers.ts";
+
+const tracked = vi.hoisted(() => ({ live: new Set<number>(), everTracked: [] as number[], untrackCalls: [] as number[] }));
+vi.mock("../../src/core/children.ts", () => ({
+  trackGroup: (pid: number) => {
+    tracked.live.add(pid);
+    tracked.everTracked.push(pid);
+  },
+  untrackGroup: (pid: number) => {
+    tracked.live.delete(pid);
+    tracked.untrackCalls.push(pid);
+  },
+  killAllGroups: () => undefined,
+}));
 
 const fake = path.resolve(import.meta.dirname, "../fixtures/backends/fake-claude.mjs");
 
@@ -183,6 +196,31 @@ describe("cli backend", () => {
       // The child sleeps for 60 s and would hold stdout open; the group kill frees it at once.
       expect(Date.now() - started).toBeLessThan(10_000);
       expect(await waitDead(Number(readFileSync(pidfile, "utf8")))).toBe(true);
+    });
+  });
+
+  describe("process group tracking", () => {
+    it("tracks the group while the session runs and untracks it afterwards", async () => {
+      tracked.live.clear();
+      tracked.everTracked.length = 0;
+      const ac = new AbortController();
+      const p = backend("hang").run(req(dir, { signal: ac.signal, timeoutMs: 30_000 }));
+      for (let i = 0; i < 100 && tracked.live.size === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      expect(tracked.live.size).toBe(1);
+      ac.abort();
+      await p;
+      expect(tracked.live.size).toBe(0);
+      expect(tracked.everTracked).toHaveLength(1);
+    });
+
+    it("untracks after a normal finish and after a spawn failure", async () => {
+      tracked.live.clear();
+      tracked.everTracked.length = 0;
+      await backend("success").run(req(dir));
+      expect(tracked.live.size).toBe(0);
+      expect(tracked.everTracked).toHaveLength(1);
+      await expect(createCliBackend({ claudePath: path.join(dir, "missing") }).run(req(dir))).rejects.toThrow();
+      expect(tracked.live.size).toBe(0);
     });
   });
 });

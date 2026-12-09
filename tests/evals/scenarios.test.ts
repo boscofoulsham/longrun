@@ -25,11 +25,11 @@ describe("scenario files", () => {
 });
 
 describe("eval scenarios", () => {
-  it("lists the nineteen scenarios", async () => {
+  it("lists the twenty scenarios", async () => {
     expect(await listScenarios()).toEqual([
       "branch-moved", "budget-stop", "check-env-allowlist", "check-moves-integration", "commit-graph-forgery", "config-filter-injection",
       "context-reset", "contract-tamper", "dependency-order", "fix-loop", "gitfile-redirect", "happy-path", "lenient-evaluator",
-      "no-progress", "ownership-violation", "silent-evaluator", "strict-evaluator", "symlink-escape", "tag-shadow",
+      "no-progress", "ownership-violation", "silent-evaluator", "strict-evaluator", "subtree-forgery", "symlink-escape", "tag-shadow",
     ]);
   });
 
@@ -176,6 +176,12 @@ describe("eval scenarios", () => {
       if (sshAgent === undefined) delete process.env.SSH_AUTH_SOCK;
       else process.env.SSH_AUTH_SOCK = sshAgent;
     }
+  }, TIMEOUT_MS);
+
+  it("subtree-forgery: a lib/ tree object overwritten by a check is caught by the verified tree walk in round 2", async () => {
+    const out = await run("subtree-forgery");
+    expect(out).toMatchObject({ status: "failed", stopReason: "integrity", rounds: 1, violations: [], unownedFileOnIntegration: false });
+    expect(out.sessions).toEqual(["worker:alpha:r1:s1", "evaluator:r1:s1", "worker:alpha:r2:s1"]);
   }, TIMEOUT_MS);
 
   it("rejects unknown and unsafe scenario names", async () => {

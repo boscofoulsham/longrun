@@ -19,6 +19,42 @@ export interface SessionHooks {
   sessionBudgetUsd?: (req: AgentRequest) => number | undefined;
   /** Set as AgentRequest.signal unless the request has one, so an interrupt aborts the session. */
   signal?: AbortSignal;
+  /** Milliseconds left of the wall-clock budget, if there is one: caps the session's timeoutMs. */
+  wallClockLeftMs?: () => number | undefined;
+}
+
+/**
+ * A session was not started because its budget is spent: its spend cap came out at 0 or less (a cap of
+ * 0 must never reach a backend) or no wall-clock time is left. Callers stop with this reason.
+ */
+export class BudgetExhaustedError extends Error {
+  readonly reason: "budget_cost" | "budget_wall_clock";
+  constructor(reason: "budget_cost" | "budget_wall_clock", detail: string) {
+    super(`budget exhausted (${reason}): ${detail}`);
+    this.name = "BudgetExhaustedError";
+    this.reason = reason;
+  }
+}
+
+// Failures a second session cannot fix: no login or key, no claude CLI or SDK, an interrupt, or a spend
+// cap reached. The planner and the evaluator retry once on a bad reply, never on these.
+const NON_RETRYABLE = new Set(["auth", "cli_missing", "sdk_missing", "aborted", "error_max_budget_usd"]);
+
+/** The failure's code when retrying the session cannot help (see NON_RETRYABLE), else null. */
+export function nonRetryableFailure(result: AgentResult): string | null {
+  if (result.ok || result.error === undefined) return null;
+  const code = (result.error.split(":")[0] ?? "").trim();
+  return NON_RETRYABLE.has(code) ? code : null;
+}
+
+/** A session failed in a way a retry cannot fix. `code` is the backend's (auth, cli_missing, ...), for the CLI's hint. */
+export class BackendFailureError extends Error {
+  readonly code: string;
+  constructor(code: string, what: string, detail: string) {
+    super(`${what} failed and was not retried (${code}): ${detail}`);
+    this.name = "BackendFailureError";
+    this.code = code;
+  }
 }
 
 export interface SessionOutcome {
@@ -56,7 +92,9 @@ export function sessionCost(
 /**
  * Runs one agent session and traces it. A backend that throws is turned into a failed result so the
  * caller's control flow (synthesised handoff, evaluator retry) handles it like any other failure.
- * Errors thrown by beforeSession propagate: that is how a budget stop prevents the session.
+ * Errors thrown by beforeSession propagate: that is how a budget stop prevents the session. A spend cap
+ * of 0 or less, or no wall-clock time left, throws BudgetExhaustedError before the backend is called; a
+ * session's timeoutMs is capped at the wall-clock time left.
  */
 export async function runAgentSession(request: AgentRequest, ctx: SessionContext): Promise<SessionOutcome> {
   ctx.beforeSession?.(request.sessionKey);
@@ -64,6 +102,14 @@ export async function runAgentSession(request: AgentRequest, ctx: SessionContext
   if (req.maxBudgetUsd === undefined) {
     const cap = ctx.sessionBudgetUsd?.(req);
     if (cap !== undefined) req.maxBudgetUsd = cap;
+  }
+  if (req.maxBudgetUsd !== undefined && !(req.maxBudgetUsd > 0)) {
+    throw new BudgetExhaustedError("budget_cost", `no cost budget is left for session ${req.sessionKey} (its spend cap would be ${req.maxBudgetUsd})`);
+  }
+  const wallLeft = ctx.wallClockLeftMs?.();
+  if (wallLeft !== undefined) {
+    if (!(wallLeft > 0)) throw new BudgetExhaustedError("budget_wall_clock", `no wall-clock time is left for session ${req.sessionKey}`);
+    req.timeoutMs = Math.max(1, Math.min(req.timeoutMs, Math.floor(wallLeft)));
   }
   if (req.signal === undefined && ctx.signal !== undefined) req.signal = ctx.signal;
   const now = ctx.now ?? Date.now;

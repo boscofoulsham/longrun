@@ -813,7 +813,7 @@ workers:
     await build(backend, makeContract());
     const controller = new AbortController();
     controller.abort();
-    await expect(mergeRun({ repoDir: repo, runId: "run1", signal: controller.signal })).rejects.toThrow(/merge interrupted: longrun\/run1\/result is at [0-9a-f]{40}, but its final checks did not all run/);
+    await expect(mergeRun({ repoDir: repo, runId: "run1", signal: controller.signal })).rejects.toThrow(/merge interrupted: its final checks did not all run, so longrun\/run1\/result was not created/);
     expect(JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8"))).toMatchObject({ status: "passed" });
     expect(worktreeCount()).toBe(1);
   });
@@ -825,5 +825,96 @@ workers:
     const { summary } = await build(backend, makeContract(), { signal: controller.signal });
     expect(summary.stopReason).toBe("interrupted");
     expect(backend.keys()).toEqual([]);
+  });
+});
+
+describe("round 3 review: budgets, conflicts and worker commands", () => {
+  const dfContract = () =>
+    parseContract(`
+version: 1
+goal: g
+status: approved
+deliverables:
+  - { id: a, description: d, owner: a }
+  - { id: b, description: d, owner: b }
+checks:
+  - { id: c, description: d, run: "true", deliverables: [a, b] }
+workers:
+  - { id: a, role: r, owns: ["p/**"], brief: b }
+  - { id: b, role: r, owns: ["p"], brief: b }
+budgets: { max_rounds: 2, max_sessions_per_worker: 1 }
+`);
+
+  it("a merge conflict is a failing item routed back to its worker, which retries on the new integration head", async () => {
+    const backend = new FakeBackend({
+      "worker:a:r1:s1": { writes: { "p/x.txt": "dir\n" } },
+      "worker:b:r1:s1": { writes: { p: "file\n" } },
+      "evaluator:r1:s1": verdicts({ c: "pass" }),
+      "worker:b:r2:s1": {
+        before: (req) => {
+          // The retry starts from the integration head that holds a's work.
+          expect(existsSync(join(req.cwd, "p", "x.txt"))).toBe(true);
+        },
+      },
+      "evaluator:r2:s1": verdicts({ c: "pass" }),
+    });
+    const { summary, lines } = await build(backend, dfContract());
+    const [r1, r2] = summary.rounds;
+    expect(r1?.mergeOrder).toEqual(["a"]);
+    expect(r1?.mergeConflicts).toMatchObject([{ workerId: "b", paths: [expect.stringMatching(/^p~/)] }]);
+    expect(r1?.passed).toBe(false);
+    expect(lines.some((l) => l.includes("could not merge b") && l.includes("goes back to it next round"))).toBe(true);
+    expect(backend.keys()).toContain("worker:b:r2:s1");
+    expect(backend.keys()).not.toContain("worker:a:r2:s1");
+    const prompt = backend.request("worker:b:r2:s1").prompt;
+    expect(prompt).toContain("merge-conflict");
+    expect(prompt).toMatch(/Conflicting paths: p~/);
+    expect(r2?.mergeConflicts).toBeUndefined();
+    // Round 2 has no conflict, and its checks and evaluator decide.
+    expect(summary.stopReason).toBe("all_checks_passed");
+  });
+
+  it("caps every session's and check's timeout at the wall clock left, and stops with budget_wall_clock when none is left", async () => {
+    let t = 0;
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": { ...ok("src/parser.txt"), before: () => void (t += 50_000) },
+      "worker:cli:r1:s1": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "fail", "cli-ok": "pass" }),
+      "worker:parser:r2:s1": { ...ok("src/parser.txt"), before: () => void (t += 20_000) },
+    });
+    const c = makeContract({ budgets: "budgets: { max_rounds: 3, max_sessions_per_worker: 1, max_wall_minutes: 1 }", cliDependsOnParser: true });
+    const { summary } = await build(backend, c, { now: () => t });
+    // parser started with the whole minute; cli started 50 s in, with 10 s left.
+    expect(backend.request("worker:parser:r1:s1").timeoutMs).toBe(60_000);
+    expect(backend.request("worker:cli:r1:s1").timeoutMs).toBe(10_000);
+    expect(backend.request("evaluator:r1:s1").timeoutMs).toBe(10_000);
+    expect(summary).toMatchObject({ status: "budget_exhausted", stopReason: "budget_wall_clock" });
+  });
+
+  it("a computed spend cap of 0 starts no session and stops with budget_cost", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": ok("src/parser.txt"),
+      "worker:cli:r1:s1": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    // The planner already spent the whole budget, so the very first worker cap is 0.
+    const { summary } = await build(backend, makeContract({ budgets: "budgets: { max_rounds: 1, max_cost_usd: 1 }" }), {
+      planner: { costUsd: 1, inputTokens: 0, outputTokens: 0, durationMs: 0, sessions: 1 },
+    });
+    expect(summary).toMatchObject({ status: "budget_exhausted", stopReason: "budget_cost" });
+    expect(backend.keys()).toEqual([]);
+  });
+
+  it("gives every worker the contract's worker_commands after its own check commands", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": ok("src/parser.txt"),
+      "worker:cli:r1:s1": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    await build(backend, makeContract({ budgets: "budgets: { max_rounds: 1 }", extra: 'worker_commands: ["npm install", "grep -q ok src/parser.txt"]' }));
+    expect(backend.request("worker:parser:r1:s1").allowedCommands).toEqual(["grep -q ok src/parser.txt", "npm install"]);
+    expect(backend.request("worker:cli:r1:s1").allowedCommands).toEqual(["grep -q ok src/cli.txt", "npm install", "grep -q ok src/parser.txt"]);
+    expect(backend.request("worker:cli:r1:s1").prompt).toContain("npm install");
+    expect(backend.request("evaluator:r1:s1").allowedCommands).not.toContain("npm install");
   });
 });

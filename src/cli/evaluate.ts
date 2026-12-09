@@ -37,7 +37,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     const backend = await createBackendFor(choice, io, contract.goal);
     const tracer = createFileTracer(join(repo, ".traces", `${runId}.jsonl`));
     out.progress(`evaluating run ${runId} with ${choice.name} backend`);
-    const { interruptOnSignals } = await import("./build.ts");
+    const { interruptOnSignals } = await import("./common.ts");
     const controller = new AbortController();
     const removeHandlers = interruptOnSignals(controller, out);
     let round;

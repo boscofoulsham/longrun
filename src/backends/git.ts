@@ -1,6 +1,6 @@
 // A small hardened git runner for the recorder and replay backends. It applies the same protections as
 // the core's runner (src/core/git.ts) without importing it: hooks and fsmonitor off, no attributes
-// file, filters from config disabled, and an environment with no secrets and no repository redirects.
+// file, filters from config disabled, and an environment with an allowlisted environment and no repository redirects.
 import { execFile } from "node:child_process";
 
 export interface GitRun {
@@ -27,17 +27,38 @@ const BASE_CONFIG = [
   "core.multiPackIndex=false",
 ];
 
-// Only what git needs to find itself and the user's identity. Tokens and GIT_DIR-style redirects are
-// never passed on, because an allowlist cannot forget one.
-const KEEP = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TZ", "SYSTEMROOT"];
+// An allowlist, so a new secret variable cannot be forgotten: git finds itself and the user's identity
+// (PATH, HOME), keeps locale and time zone, and reaches remotes through proxies and custom CAs.
+// Everything else (tokens, SSH_AUTH_SOCK, DATABASE_URL, KUBECONFIG, GIT_DIR-style redirects) is dropped,
+// so a filter or hook that somehow ran would see none of it. Same set as the core's check environment.
+const KEEP = new Set([
+  "PATH",
+  "HOME",
+  "LANG",
+  "TZ",
+  "TMPDIR",
+  "HTTPS_PROXY",
+  "https_proxy",
+  "HTTP_PROXY",
+  "http_proxy",
+  "NO_PROXY",
+  "no_proxy",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+  "GIT_SSL_CAINFO",
+  "GIT_SSL_CAPATH",
+]);
 
 export function hardenedGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const name of KEEP) {
-    const v = base[name];
-    if (v !== undefined) env[name] = v;
+  for (const [name, value] of Object.entries(base)) {
+    if (value !== undefined && (KEEP.has(name) || name.startsWith("LC_"))) env[name] = value;
   }
   env["GIT_TERMINAL_PROMPT"] = "0";
+  // Same as src/core/git.ts: refs/replace must never change what an object id reads as.
+  env["GIT_NO_REPLACE_OBJECTS"] = "1";
+  // Output is parsed (config names, status); a fixed locale keeps it stable whatever LC_* was passed.
   env["LC_ALL"] = "C";
   return env;
 }

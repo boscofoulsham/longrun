@@ -4,7 +4,7 @@ import type { AgentBackend, AgentRequest, AgentResult } from "../backends/types.
 import { ContractError, parseContract } from "../contract/schema.ts";
 import type { Contract } from "../contract/schema.ts";
 import type { SpanHandle, Tracer } from "../trace/types.ts";
-import { runAgentSession } from "./session.ts";
+import { BackendFailureError, nonRetryableFailure, runAgentSession } from "./session.ts";
 import type { SessionHooks } from "./session.ts";
 import { gitOk } from "./git.ts";
 import { ensureExcluded } from "./worktree.ts";
@@ -31,6 +31,11 @@ export interface PlanOptions {
   maxBudgetUsd?: number;
   /** Aborts the planner session; no retry is started after an abort. */
   signal?: AbortSignal;
+  /**
+   * Wall-clock budget for planning, both attempts together, in milliseconds (default: timeoutMs). Each
+   * session's timeout is capped at what is left of it, and no session starts once it is spent.
+   */
+  maxWallMs?: number;
 }
 
 /** The body of the first ```yaml (or ```yml) fenced block, or null if there is none. */
@@ -84,6 +89,7 @@ export async function plan(opts: PlanOptions): Promise<PlanResult> {
   const tracked = (await gitOk(["ls-files", "-z"], { cwd: opts.repoDir })).split("\0").filter(Boolean);
   const files = tracked.slice(0, MAX_LISTED_FILES);
   const now = opts.hooks?.now ?? Date.now;
+  const deadline = now() + (opts.maxWallMs ?? opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
   // A plan run on its own gets its own root span so its trace has the same shape as a build.
   const root = opts.parent ?? opts.tracer.start("invoke_agent", { "gen_ai.agent.name": "longrun", "longrun.role": "run", "gen_ai.provider.name": opts.backend.provider, "longrun.phase": "plan" }, undefined, now());
@@ -94,6 +100,8 @@ export async function plan(opts: PlanOptions): Promise<PlanResult> {
   let durationMs = 0;
   let retry: { issues: string[]; previousReply: string } | undefined;
   let issues: string[] = [];
+  // The last session's failure code, when it failed rather than replied badly.
+  let lastFailure: string | null = null;
   try {
     for (let attempt = 1; attempt <= 2; attempt++) {
       if (opts.signal?.aborted) throw new ContractError("planning was interrupted", ["interrupted before the planner finished"]);
@@ -114,7 +122,7 @@ export async function plan(opts: PlanOptions): Promise<PlanResult> {
         timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(opts.maxBudgetUsd !== undefined ? { maxBudgetUsd: Math.max(0, opts.maxBudgetUsd - costUsd) } : {}),
       };
-      const outcome = await runAgentSession(req, { backend: opts.backend, tracer: opts.tracer, parent: root, ...opts.hooks });
+      const outcome = await runAgentSession(req, { backend: opts.backend, tracer: opts.tracer, parent: root, wallClockLeftMs: () => deadline - now(), ...opts.hooks });
       const { result } = outcome;
       costUsd += outcome.costUsd;
       inputTokens += result.usage.inputTokens;
@@ -127,6 +135,10 @@ export async function plan(opts: PlanOptions): Promise<PlanResult> {
         return { contract: out.contract, attempts: attempt, costUsd, inputTokens, outputTokens, cacheTokens, durationMs, sessions: attempt, result };
       }
       issues = result.ok ? out.issues : [`the planner session failed (${result.error ?? "unknown error"})`, ...out.issues];
+      lastFailure = result.ok ? null : ((result.error ?? "agent_error").split(":")[0] ?? "agent_error").trim();
+      // A missing login, CLI or SDK, an interrupt or a spent cap: a second session would fail the same way.
+      const fatal = nonRetryableFailure(result);
+      if (fatal !== null) throw new BackendFailureError(fatal, `the planner session ${req.sessionKey}`, result.error ?? fatal);
       retry = { issues, previousReply: result.finalText };
     }
   } catch (err) {
@@ -134,5 +146,7 @@ export async function plan(opts: PlanOptions): Promise<PlanResult> {
     throw err;
   }
   if (!opts.parent) opts.tracer.end(root, { "error.type": "invalid_contract", "longrun.cost_usd": costUsd }, now());
+  // Both sessions failed outright: a backend problem, not a contract one.
+  if (lastFailure !== null) throw new BackendFailureError(lastFailure, "both planner sessions", issues.join("; "));
   throw new ContractError("the planner did not produce a valid contract after a retry", issues);
 }

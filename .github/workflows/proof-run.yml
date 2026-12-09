@@ -106,8 +106,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: proof-run
-          # The default token, so the results can be pushed back to this branch.
-          token: ${{ github.token }}
+          # No token is left in .git/config while gitleaks and the other steps run; the push step
+          # passes the token for that one command only.
+          persist-credentials: false
 
       - name: Download proof/
         id: download
@@ -186,4 +187,9 @@ jobs:
             exit 0
           fi
           git commit -m "proof: live harness and solo runs"
-          git push origin HEAD:proof-run
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic $auth" \
+            push "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/proof-run
+        env:
+          GH_TOKEN: ${{ github.token }}

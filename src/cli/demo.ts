@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ManifestSchema, MANIFEST_FILE } from "../recording/format.ts";
-import { CliError, DEFAULT_MODEL, flag, helpText, parseCommandArgs, str, type CommandSpec } from "./args.ts";
+import { CliError, flag, helpText, parseCommandArgs, str, type CommandSpec } from "./args.ts";
 import { executeBuild } from "./build.ts";
 import { reportError, resolveFrom, summariseRun } from "./common.ts";
 import { executeMerge } from "./merge.ts";
@@ -85,7 +85,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     out.line(`Demo repository: ${dir}`);
     out.line();
 
-    const backend = { name: "replay" as const, model: DEFAULT_MODEL, recording };
+    // The model the recording was made with (for a scripted recording, "scripted"), so the progress lines
+    // never name a model that did not run.
+    const backend = { name: "replay" as const, model: manifest.model, recording };
     const planned = await executePlan(
       { repo: dir, goal: manifest.goal, contractPath: join(dir, "contract.yaml"), yes: true, backend },
       io,

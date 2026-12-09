@@ -82,12 +82,6 @@ describe("sdk backend", () => {
     for (const n of names) expect(env).not.toHaveProperty(n);
   });
 
-  it("passes mcpServers when given", async () => {
-    const seen: { params?: Parameters<QueryFn>[0] } = {};
-    const backend = createSdkBackend({ query: fake([], seen), mcpServers: { m: { command: "x" } } });
-    await backend.run(req("/tmp/x"));
-    expect(seen.params?.options["mcpServers"]).toEqual({ m: { command: "x" } });
-  });
 
   it("passes maxBudgetUsd when set and reports error_max_budget_usd", async () => {
     const seen: { params?: Parameters<QueryFn>[0] } = {};

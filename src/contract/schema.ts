@@ -97,6 +97,13 @@ export const ContractSchema = z
       .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, "check_env names are environment variable names: letters, digits and _, not starting with a digit"))
       .max(50)
       .default([]),
+    /**
+     * Command prefixes every worker may run on top of the commands of the checks covering its
+     * deliverables, for ordinary work such as installing dependencies or a one-off script (e.g.
+     * "npm install", "node scripts/gen.mjs"). Like check commands, this is code an agent runs on the
+     * host with the user's permissions, so the same caveats apply. Default none.
+     */
+    worker_commands: z.array(z.string().min(1).max(2000)).max(50).default([]),
     budgets: BudgetsSchema.default(BudgetsSchema.parse({})),
     models: ModelsSchema.default({}),
     /** Optional memory files (mcp-commonplace layout) given to every worker as read-only context. */

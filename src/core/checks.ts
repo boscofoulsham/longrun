@@ -9,6 +9,7 @@ import type { ChildProcess } from "node:child_process";
 import type { Check } from "../contract/schema.ts";
 import type { CheckRun } from "./types.ts";
 import { scrubSecrets } from "../backends/tools.ts";
+import { trackGroup, untrackGroup } from "./children.ts";
 
 const TAIL_CHARS = 4000;
 /** How long to wait for output pipes to close once the shell has exited and its group is killed. */
@@ -41,6 +42,12 @@ const CHECK_ENV_ALLOWLIST = new Set([
 
 /** Values shorter than this are not redacted from output: they would match ordinary words. */
 const MIN_REDACTED_VALUE = 8;
+/**
+ * Output is scrubbed while it streams, a chunk at a time, keeping at least this much unscrubbed text back
+ * (or the longest check_env value, if longer) so that a credential split across two chunks is still seen
+ * whole. Credential patterns longer than this can still be cut: best effort.
+ */
+const SECRET_CARRY_CHARS = 512;
 
 /**
  * The environment of a check: the allowlist above and LC_* from `base`, the variables `extra` names
@@ -70,6 +77,64 @@ function scrubCheckOutput(text: string, env: NodeJS.ProcessEnv, extra: readonly 
   return scrubSecrets(out);
 }
 
+/** Characters that never occur inside a credential pattern: a cut there splits nothing scrubSecrets would match. */
+const BOUNDARY = /[^A-Za-z0-9_.~+/=:-]/g;
+
+/**
+ * Scrubs check output as it streams (best effort). Text is held back until at least `carry` characters
+ * follow it, then scrubbed up to a cut point where scrubbing the two halves apart gives the same result
+ * as scrubbing them together, so no credential or check_env value straddling the cut is missed. Only the
+ * scrubbed tail is kept. Encodings are not caught: a value printed in base64 or reversed passes.
+ */
+class StreamingScrubber {
+  readonly #scrub: (text: string) => string;
+  readonly #carry: number;
+  #pending = "";
+  #done = "";
+
+  constructor(scrub: (text: string) => string, carry: number) {
+    this.#scrub = scrub;
+    this.#carry = carry;
+  }
+
+  push(chunk: string): void {
+    this.#pending += chunk;
+    if (this.#pending.length < this.#carry * 2) return;
+    const cut = this.#safeCut();
+    if (cut <= 0) return;
+    this.#done += this.#scrub(this.#pending.slice(0, cut));
+    this.#pending = this.#pending.slice(cut);
+    if (this.#done.length > TAIL_CHARS * 4) this.#done = this.#done.slice(-TAIL_CHARS);
+  }
+
+  /** Everything, scrubbed, then trimmed to the tail. */
+  finish(note: string): string {
+    return `${this.#done}${this.#scrub(this.#pending)}${note}`.slice(-TAIL_CHARS);
+  }
+
+  /**
+   * A cut at least `carry` characters before the end that splits no match; 0 if none is found yet. Only
+   * a match that crosses the cut matters, and one no longer than the carry lies within `carry` characters
+   * of it, so each candidate is tested on that window alone.
+   */
+  #safeCut(): number {
+    const text = this.#pending;
+    const limit = text.length - this.#carry;
+    const candidates = [limit];
+    for (const m of text.slice(Math.max(0, limit - this.#carry), limit).matchAll(BOUNDARY)) candidates.push(Math.max(0, limit - this.#carry) + m.index + 1);
+    // Latest first; a few tries, then wait for more output (bounded below).
+    const tries = [limit, ...candidates.slice(1).reverse()].slice(0, 16);
+    for (const cut of tries) {
+      const from = Math.max(0, cut - this.#carry);
+      const window = text.slice(from, cut + this.#carry);
+      const k = cut - from;
+      if (this.#scrub(window.slice(0, k)) + this.#scrub(window.slice(k)) === this.#scrub(window)) return cut;
+    }
+    // Nothing safe within reach: hold on, unless the held text has grown far past the carry.
+    return text.length > this.#carry * 8 ? limit : 0;
+  }
+}
+
 export interface RunCheckOptions {
   signal?: AbortSignal;
   /** Extra environment variable names to pass through (the contract's check_env). */
@@ -92,8 +157,9 @@ export function runCheck(check: Check, cwd: string, opts: RunCheckOptions = {}):
   const { signal } = opts;
   const extra = opts.env ?? [];
   const env = checkEnv(process.env, extra);
+  const longestValue = Math.max(0, ...extra.map((name) => env[name]?.length ?? 0));
+  const scrubber = new StreamingScrubber((text) => scrubCheckOutput(text, env, extra), Math.max(SECRET_CARRY_CHARS, longestValue));
   return new Promise<CheckRun>((resolvePromise) => {
-    let output = "";
     let timedOut = false;
     let aborted = false;
     let exited = false;
@@ -101,10 +167,10 @@ export function runCheck(check: Check, cwd: string, opts: RunCheckOptions = {}):
     let settled = false;
     const timers: NodeJS.Timeout[] = [];
 
+    let lastChar = "";
     const append = (chunk: string) => {
-      output += chunk;
-      // Trim now and then rather than on every chunk.
-      if (output.length > TAIL_CHARS * 4) output = output.slice(-TAIL_CHARS);
+      if (chunk.length > 0) lastChar = chunk.slice(-1);
+      scrubber.push(chunk);
     };
 
     const finish = (note?: string) => {
@@ -112,7 +178,7 @@ export function runCheck(check: Check, cwd: string, opts: RunCheckOptions = {}):
       settled = true;
       for (const t of timers) clearTimeout(t);
       signal?.removeEventListener("abort", onAbort);
-      if (note) append(`${output.length > 0 && !output.endsWith("\n") ? "\n" : ""}[longrun] ${note}\n`);
+      if (!(proc instanceof Error) && proc.pid !== undefined) untrackGroup(proc.pid);
       resolvePromise({
         checkId: check.id,
         command: check.run,
@@ -120,8 +186,8 @@ export function runCheck(check: Check, cwd: string, opts: RunCheckOptions = {}):
         passed: !timedOut && !aborted && exitCode === 0,
         timedOut,
         durationMs: Math.round(performance.now() - started),
-        // Scrubbed before trimming, so a value cut in half at the start of the tail is still caught.
-        outputTail: scrubCheckOutput(output, env, extra).slice(-TAIL_CHARS),
+        // Scrubbed as it streamed and before any trimming (StreamingScrubber); the note is the harness's own.
+        outputTail: scrubber.finish(note ? `${lastChar !== "" && lastChar !== "\n" ? "\n" : ""}[longrun] ${note}\n` : ""),
       });
     };
 
@@ -137,6 +203,8 @@ export function runCheck(check: Check, cwd: string, opts: RunCheckOptions = {}):
       return;
     }
     signal?.addEventListener("abort", onAbort, { once: true });
+    // Killed if longrun exits while the check runs (children.ts).
+    if (proc.pid !== undefined) trackGroup(proc.pid);
 
     proc.stdout?.setEncoding("utf8");
     proc.stderr?.setEncoding("utf8");

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, readlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Contract, Worker } from "../contract/schema.ts";
-import { GitError, LONGRUN_EMAIL, LONGRUN_NAME, assertNotOption, assertSha, changedTreePaths, git, gitOk, readCommit, verifiedTree } from "./git.ts";
+import { GitError, LONGRUN_EMAIL, LONGRUN_NAME, ObjectIntegrityError, assertNotOption, assertSha, changedTreePaths, git, gitOk, readCommit, treePaths, verifiedTree } from "./git.ts";
 import { checkOwnership } from "./ownership.ts";
 import { mergeTree } from "./worktree.ts";
 
@@ -67,6 +67,33 @@ async function fingerprint(path: string, depth = 0): Promise<string> {
 }
 
 const EFFECTIVE_CONFIG = "effective git config (git config --list --show-origin)";
+const PACK_LISTING = "objects/pack (names and sizes)";
+
+/**
+ * The names and sizes of the files in objects/pack. A forged pack or index (an .idx that files one
+ * object's id at another object's offset) changes what git reads for an id; the harness's own git never
+ * repacks (gc.auto=0), so any change here during a run is a sign of tampering. Loose objects are not
+ * listed: the verified tree walk and git fsck check them.
+ */
+async function packListing(commonDir: string): Promise<string> {
+  const dir = join(commonDir, "objects", "pack");
+  let names: string[];
+  try {
+    names = (await readdir(dir)).sort();
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable";
+  }
+  const parts: string[] = [];
+  for (const name of names) {
+    try {
+      const st = await lstat(join(dir, name));
+      parts.push(`${name}\0${st.isFile() ? st.size : `not a file:${st.mode.toString(8)}`}`);
+    } catch {
+      parts.push(`${name}\0gone`);
+    }
+  }
+  return `listing:${sha256(parts.join("\0"))}`;
+}
 
 /** The repository's effective config with every include resolved, as git reads it. Reading config runs nothing. */
 async function effectiveConfig(repoDir: string): Promise<string> {
@@ -123,6 +150,7 @@ async function snapshotGitConfig(repoDir: string): Promise<GitConfigSnapshot> {
     entries.set(p, await fingerprint(p));
   }
   entries.set(EFFECTIVE_CONFIG, await effectiveConfig(repoDir));
+  entries.set(PACK_LISTING, await packListing(commonDir));
   return { repoDir, commonDir, entries };
 }
 
@@ -143,10 +171,12 @@ function untrackWorktreeAdmin(snapshot: GitConfigSnapshot, adminDir: string): vo
 async function gitConfigChanges(snapshot: GitConfigSnapshot): Promise<string[]> {
   const problems: string[] = [];
   for (const [key, before] of [...snapshot.entries]) {
-    const now = key === EFFECTIVE_CONFIG ? await effectiveConfig(snapshot.repoDir) : await fingerprint(key);
+    const now = key === EFFECTIVE_CONFIG ? await effectiveConfig(snapshot.repoDir) : key === PACK_LISTING ? await packListing(snapshot.commonDir) : await fingerprint(key);
     if (now !== before) {
       problems.push(
-        key === EFFECTIVE_CONFIG
+        key === PACK_LISTING
+          ? `${join(snapshot.commonDir, "objects", "pack")} changed (a pack or pack index was added, removed or rewritten): a forged pack index makes git read other content for an object id; run git fsck before running git in this repository`
+          : key === EFFECTIVE_CONFIG
           ? `the ${key} changed: inspect your git config files before running git in this repository`
           : `${key} changed${describe(before) === describe(now) ? "" : ` (${describe(before)} -> ${describe(now)})`}: ${
               CACHE_FILES.some((f) => key.endsWith(f))
@@ -175,6 +205,9 @@ async function allRefs(repoDir: string): Promise<Map<string, string>> {
   }
   return refs;
 }
+
+/** What #branches holds for a branch that must not exist. */
+const ABSENT = "absent";
 
 export interface RunGuardOptions {
   /**
@@ -272,14 +305,21 @@ export class RunGuard {
     this.#branches.set(`refs/heads/${branch}`, sha);
   }
 
+  /** From now on refs/heads/<branch> must not exist (a branch the harness will create only later). */
+  expectNoBranch(branch: string): void {
+    assertNotOption("branch", branch);
+    this.#branches.set(`refs/heads/${branch}`, ABSENT);
+  }
+
   /** Stops checking a branch, for example while its own worker session may commit on it. */
   forgetBranch(branch: string): void {
     this.#branches.delete(`refs/heads/${branch}`);
   }
 
-  /** The sha a branch is expected at, or undefined if it is not checked. */
+  /** The sha a branch is expected at, or undefined if it is not checked or expected to be absent. */
   expected(branch: string): string | undefined {
-    return this.#branches.get(`refs/heads/${branch}`);
+    const want = this.#branches.get(`refs/heads/${branch}`);
+    return want === ABSENT ? undefined : want;
   }
 
   /** From now on the file at path must have this sha-256. */
@@ -302,8 +342,9 @@ export class RunGuard {
     const expected = [...this.#branches];
     const refs = await this.#readBranches(expected.map(([ref]) => ref));
     for (const [ref, want] of expected) {
-      const got = refs.get(ref);
-      if (got !== want) problems.push(`${ref} moved: the harness left it at ${want}, it is now ${got ?? "deleted"}`);
+      const got = refs.get(ref) ?? ABSENT;
+      if (got === want) continue;
+      problems.push(want === ABSENT ? `${ref} was created (at ${got}): the harness had not made it yet` : `${ref} moved: the harness left it at ${want}, it is now ${got === ABSENT ? "deleted" : got}`);
     }
     const tree = await verifiedTree(this.repoDir, this.baseCommit).catch(() => null);
     if (tree !== this.#baseTree) problems.push(`the base commit ${this.baseCommit} no longer reads as it did`);
@@ -338,8 +379,12 @@ export class RunGuard {
     const restored: string[] = [];
     for (const [ref, want] of expected) {
       const got = refs.get(ref);
-      if (got === want) continue;
-      const r = await git(["update-ref", "--no-deref", "-m", "longrun: restore after integrity failure", ref, want, got ?? "0".repeat(want.length)], { cwd: this.repoDir });
+      if ((got ?? ABSENT) === want) continue;
+      // A branch that should not exist yet is deleted, if it still points where it was just read.
+      const r =
+        want === ABSENT
+          ? await git(["update-ref", "--no-deref", "-m", "longrun: restore after integrity failure", "-d", ref, got as string], { cwd: this.repoDir })
+          : await git(["update-ref", "--no-deref", "-m", "longrun: restore after integrity failure", ref, want, got ?? "0".repeat(want.length)], { cwd: this.repoDir });
       if (r.code === 0) restored.push(ref);
     }
     return restored;
@@ -403,20 +448,28 @@ const LONGRUN_COMMITTER = `${LONGRUN_NAME} <${LONGRUN_EMAIL}>`;
  * into) is refused. `base` is the pinned merge base. Returns the problems, empty when there are none.
  */
 export async function mergeProblems(repoDir: string, worker: Worker, m: { base: string; ours: string; theirs: string; merged: string }): Promise<string[]> {
-  const [baseTree, oursTree, theirsTree, mergedTree] = await Promise.all([m.base, m.ours, m.theirs, m.merged].map((c) => verifiedTree(repoDir, c)));
-  const work = await changedTreePaths(repoDir, baseTree as string, theirsTree as string);
-  const merge = await changedTreePaths(repoDir, oursTree as string, mergedTree as string);
-  const problems: string[] = [];
-  for (const v of checkOwnership(worker, work, { round: 0, session: 0 })) {
-    problems.push(`worker commit ${m.theirs} in ${m.merged} has ${v.reason} changes for worker ${worker.id}: ${v.paths.join(", ")}`);
+  try {
+    const [baseTree, oursTree, theirsTree, mergedTree] = await Promise.all([m.base, m.ours, m.theirs, m.merged].map((c) => verifiedTree(repoDir, c)));
+    const work = await changedTreePaths(repoDir, baseTree as string, theirsTree as string);
+    const merge = await changedTreePaths(repoDir, oursTree as string, mergedTree as string);
+    const additions = [...work, ...merge].some((c) => c.status === "A");
+    const basePaths = additions ? await treePaths(repoDir, baseTree as string) : undefined;
+    const problems: string[] = [];
+    for (const v of checkOwnership(worker, work, { round: 0, session: 0 }, basePaths)) {
+      problems.push(`worker commit ${m.theirs} in ${m.merged} has ${v.reason} changes for worker ${worker.id}: ${v.paths.join(", ")}`);
+    }
+    for (const v of checkOwnership(worker, merge, { round: 0, session: 0 }, basePaths)) {
+      problems.push(`the merge in ${m.merged} has ${v.reason} changes for worker ${worker.id}: ${v.paths.join(", ")}`);
+    }
+    const accepted = new Set(work.map((c) => c.path));
+    const outside = merge.filter((c) => !accepted.has(c.path)).map((c) => c.path);
+    if (outside.length > 0) problems.push(`the merge in ${m.merged} changes paths worker ${worker.id}'s accepted work did not: ${outside.join(", ")}`);
+    return problems;
+  } catch (err) {
+    // A tree that does not hash to its id: whatever it reads as cannot be checked, so it is a problem.
+    if (err instanceof ObjectIntegrityError) return [`merge ${m.merged} cannot be checked: ${err.message}`];
+    throw err;
   }
-  for (const v of checkOwnership(worker, merge, { round: 0, session: 0 })) {
-    problems.push(`the merge in ${m.merged} has ${v.reason} changes for worker ${worker.id}: ${v.paths.join(", ")}`);
-  }
-  const accepted = new Set(work.map((c) => c.path));
-  const outside = merge.filter((c) => !accepted.has(c.path)).map((c) => c.path);
-  if (outside.length > 0) problems.push(`the merge in ${m.merged} changes paths worker ${worker.id}'s accepted work did not: ${outside.join(", ")}`);
-  return problems;
 }
 
 export interface HistoryRun {

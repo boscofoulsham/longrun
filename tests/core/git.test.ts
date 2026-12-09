@@ -16,10 +16,8 @@ import {
   gitOk,
   headCommit,
   moveBranch,
-  parseRawDiff,
   readCommit,
   resolveRef,
-  withoutSecrets,
 } from "../../src/core/git.ts";
 
 // Test setup uses plain git directly, so the code under test is not also the fixture builder.
@@ -293,25 +291,6 @@ describe("readCommit and tree diffs", () => {
   });
 });
 
-describe("parseRawDiff", () => {
-  it("parses NUL-separated records", () => {
-    const out = ":100644 100644 aaaa bbbb M\0a b\0:000000 120000 0000 cccc A\0x\ny\0";
-    expect(parseRawDiff(out)).toEqual([
-      { path: "a b", status: "M", oldMode: "100644", newMode: "100644" },
-      { path: "x\ny", status: "A", oldMode: "000000", newMode: "120000" },
-    ]);
-    expect(parseRawDiff("")).toEqual([]);
-  });
-
-  it("fails closed on anything unexpected", () => {
-    expect(() => parseRawDiff(":100644 100644 aaaa bbbb R100\0a\0b\0")).toThrow(GitError);
-    expect(() => parseRawDiff(":100644 100644 aaaa bbbb M\0")).toThrow(GitError);
-    expect(() => parseRawDiff(":100644 100644 aaaa bbbb M\0\0")).toThrow(GitError);
-    expect(() => parseRawDiff("garbage\0a\0")).toThrow(GitError);
-    expect(() => parseRawDiff(":100644 100644 aaaa bbbb M\0a\0extra\0")).toThrow(GitError);
-  });
-});
-
 describe("diffText", () => {
   it("returns the whole diff when it fits", async () => {
     const base = sh(repo, "rev-parse", "HEAD");
@@ -346,10 +325,44 @@ describe("diffText", () => {
 });
 
 describe("the harness git environment", () => {
-  it("drops secrets and repository redirects, and turns replace refs off", () => {
-    const env = gitEnv({ PATH: "/bin", ANTHROPIC_API_KEY: "k", GH_TOKEN: "t", AWS_SECRET: "s", GIT_DIR: "/x", GIT_REPLACE_REF_BASE: "refs/x/", HOME: "/h" });
-    expect(env).toEqual({ PATH: "/bin", HOME: "/h", GIT_NO_REPLACE_OBJECTS: "1", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" });
-    expect(withoutSecrets({ A: "1", MY_KEY: "2", B: undefined })).toEqual({ A: "1" });
+  it("is an allowlist: no secrets, no SSH agent, no cloud or database variables, no repository redirects", () => {
+    const env = gitEnv({
+      PATH: "/bin",
+      HOME: "/h",
+      LANG: "en_GB.UTF-8",
+      LC_TIME: "C",
+      TZ: "UTC",
+      TMPDIR: "/t",
+      HTTPS_PROXY: "http://proxy:1",
+      SSL_CERT_FILE: "/ca.pem",
+      ANTHROPIC_API_KEY: "k",
+      GH_TOKEN: "t",
+      AWS_ACCESS_KEY_ID: "AKIA",
+      AWS_SECRET: "s",
+      DATABASE_URL: "postgres://u:p@h/d",
+      KUBECONFIG: "/k",
+      SSH_AUTH_SOCK: "/a.sock",
+      PGPASSWORD: "p",
+      USER: "me",
+      GIT_DIR: "/x",
+      GIT_INDEX_FILE: "/i",
+      GIT_REPLACE_REF_BASE: "refs/x/",
+      GIT_EXTERNAL_DIFF: "x",
+      UNSET: undefined,
+    });
+    expect(env).toEqual({
+      PATH: "/bin",
+      HOME: "/h",
+      LANG: "en_GB.UTF-8",
+      LC_TIME: "C",
+      TZ: "UTC",
+      TMPDIR: "/t",
+      HTTPS_PROXY: "http://proxy:1",
+      SSL_CERT_FILE: "/ca.pem",
+      GIT_NO_REPLACE_OBJECTS: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      LC_ALL: "C",
+    });
   });
 
   it("runs any filter a repository still manages to configure without the user's secrets", async () => {
