@@ -44,6 +44,7 @@ export function formatDuration(ms: number): string {
 }
 
 export function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 }
 
@@ -82,7 +83,9 @@ export class Output {
 
   /** One progress line prefixed with the time since this Output was created, e.g. "[02:14] ...". */
   progress(text: string): void {
-    this.io.stdout(`${this.style("dim", `[${formatElapsed(this.io.now() - this.startedAt)}]`)} ${sanitise(text)}\n`);
+    // The orchestrator stamps its own lines with a wall-clock time; the elapsed prefix replaces it.
+    const body = sanitise(text).replace(/^\d{2}:\d{2}:\d{2} /, "");
+    this.io.stdout(`${this.style("dim", `[${formatElapsed(this.io.now() - this.startedAt)}]`)} ${body}\n`);
   }
 
   warn(text: string): void {

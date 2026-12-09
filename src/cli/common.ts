@@ -90,7 +90,7 @@ export function summariseContract(contract: Contract, out: Output): void {
   out.line(out.style("bold", "Budgets"));
   out.line(
     `  cost <= ${formatCost(b.max_cost_usd)}, tokens <= ${formatTokens(b.max_tokens)}, wall clock <= ${b.max_wall_minutes} min, ` +
-      `${b.max_rounds} rounds, ${b.max_turns_per_session} turns per session, ${b.max_sessions_per_worker} sessions per worker`,
+      `${b.max_rounds} round${b.max_rounds === 1 ? "" : "s"}, ${b.max_turns_per_session} turns per session, ${b.max_sessions_per_worker} sessions per worker`,
   );
   const models = Object.entries(contract.models);
   if (models.length) out.line(`  models: ${models.map(([r, m]) => `${r}=${m}`).join(", ")}`);

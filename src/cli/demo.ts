@@ -36,16 +36,19 @@ async function isDir(path: string): Promise<boolean> {
   return (await stat(path).catch(() => null))?.isDirectory() ?? false;
 }
 
+/** Fails before anything is created when --dir already holds files. */
+async function assertUsable(requested: string | undefined, io: Io): Promise<void> {
+  if (!requested) return;
+  const dir = resolveFrom(io, requested);
+  if ((await isDir(dir)) && (await readdir(dir)).length > 0) {
+    throw new CliError(`${dir} is not empty`, { hint: "Pass an empty or new directory to --dir." });
+  }
+}
+
 async function prepareDir(requested: string | undefined, io: Io): Promise<string> {
   if (!requested) return mkdtemp(join(tmpdir(), "longrun-demo-"));
   const dir = resolveFrom(io, requested);
-  if (await isDir(dir)) {
-    if ((await readdir(dir)).length > 0) {
-      throw new CliError(`${dir} is not empty`, { hint: "Pass an empty or new directory to --dir." });
-    }
-  } else {
-    await mkdir(dir, { recursive: true });
-  }
+  await mkdir(dir, { recursive: true });
   return dir;
 }
 
@@ -57,10 +60,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
       io.stdout(helpText(spec));
       return 0;
     }
+    await assertUsable(str(parsed.values, "dir"), io);
     const root = packageRoot();
     const sampleRepo = join(root, "examples", "demo-goal", "repo");
     const recording = join(root, "examples", "demo-goal", "recording");
-    if (!(await isDir(sampleRepo)) || !(await isDir(recording))) {
+    const haveRecording = await stat(join(recording, MANIFEST_FILE)).then(() => true, () => false);
+    if (!(await isDir(sampleRepo)) || !haveRecording) {
       throw new CliError("the demo files are missing from this install", {
         hint: `Expected ${sampleRepo} and ${recording}. Reinstall longrun or run from a full checkout.`,
       });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { colourEnabled, formatElapsed, formatDuration, oneLine, Output, sanitise } from "../../src/cli/output.ts";
+import { colourEnabled, formatElapsed, formatDuration, formatTokens, oneLine, Output, sanitise } from "../../src/cli/output.ts";
 import { makeIo } from "./helpers.ts";
 
 describe("formatElapsed", () => {
@@ -51,6 +51,12 @@ describe("progress lines", () => {
     expect(c.stdout()).toBe("[02:14] worker:parser r1 s1 done (12.4k in, 2.1k out, $0.05)\n");
   });
 
+  it("replace the orchestrator's own wall-clock stamp", () => {
+    const c = makeIo({ now: () => 0 });
+    new Output(c.io).progress("12:03:45 round 1: checks greeting pass");
+    expect(c.stdout()).toBe("[00:00] round 1: checks greeting pass\n");
+  });
+
   it("strip terminal control sequences from untrusted text", () => {
     const c = makeIo();
     new Output(c.io).progress("evil \u001b[31mred\u001b[0m \u001b]0;title\u0007 text\r");
@@ -72,5 +78,13 @@ describe("sanitise and oneLine", () => {
     expect(sanitise("a\u001b[1mb\u0000c")).toBe("abc");
     expect(oneLine("a\n\n  b\tc", 50)).toBe("a b c");
     expect(oneLine("x".repeat(200), 10)).toHaveLength(10);
+  });
+});
+
+describe("formatTokens", () => {
+  it("abbreviates thousands and millions", () => {
+    expect(formatTokens(950)).toBe("950");
+    expect(formatTokens(12_400)).toBe("12.4k");
+    expect(formatTokens(5_000_000)).toBe("5.0M");
   });
 });
