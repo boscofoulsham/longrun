@@ -3,7 +3,7 @@
 // group so a timeout or abort kills everything it started, not just the shell. A process that leaves
 // the group (setsid) escapes that kill; only a container or cgroup stops it (DESIGN.md section 6).
 // Checks run code the workers wrote, and their output goes into run files and agent prompts, so they
-// get an allowlisted environment and their output is scrubbed of anything shaped like a credential.
+// get an allowlisted environment and their output is scrubbed of credentials (scrubCheckOutput).
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import type { Check } from "../contract/schema.ts";
@@ -44,10 +44,16 @@ const CHECK_ENV_ALLOWLIST = new Set([
 const MIN_REDACTED_VALUE = 8;
 /**
  * Output is scrubbed while it streams, a chunk at a time, keeping at least this much unscrubbed text back
- * (or the longest check_env value, if longer) so that a credential split across two chunks is still seen
+ * (or the longest redacted value, if longer) so that a credential split across two chunks is still seen
  * whole. Credential patterns longer than this can still be cut: best effort.
  */
 const SECRET_CARRY_CHARS = 512;
+
+/** Allowlisted variables whose value can carry a credential (http://user:pass@proxy:3128). */
+const CREDENTIAL_CARRIERS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
+
+/** The user:pass@ (or token@) part of any URL, scheme kept: "https://[redacted]@host". */
+const URL_USERINFO = /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/?#@]+@/g;
 
 /**
  * The environment of a check: the allowlist above and LC_* from `base`, the variables `extra` names
@@ -63,18 +69,63 @@ function checkEnv(base: NodeJS.ProcessEnv = process.env, extra: readonly string[
   return env;
 }
 
+interface Redaction {
+  value: string;
+  label: string;
+}
+
 /**
- * Check output as it may be stored and shown to agents: anything shaped like a credential is replaced
- * (scrubSecrets), and so is the value of every variable the contract passed in with check_env, since
- * check output goes into summary.json, the evaluator's prompt and the workers' feedback.
+ * The literal strings to remove from a check's output: the value of every check_env variable and every
+ * proxy variable the check was given, and the password inside a proxy URL, raw and percent-decoded.
+ * Values under MIN_REDACTED_VALUE characters are left (they would match ordinary words); a short proxy
+ * password is still caught in URL form by URL_USERINFO. Longest first, so a value that contains another
+ * is replaced whole rather than left with a hole in it.
  */
-function scrubCheckOutput(text: string, env: NodeJS.ProcessEnv, extra: readonly string[]): string {
-  let out = text;
-  for (const name of extra) {
+function redactions(env: NodeJS.ProcessEnv, extra: readonly string[]): Redaction[] {
+  const out: Redaction[] = [];
+  const add = (value: string | undefined, label: string) => {
+    if (value !== undefined && value.length >= MIN_REDACTED_VALUE && !out.some((r) => r.value === value)) out.push({ value, label });
+  };
+  for (const name of [...extra, ...CREDENTIAL_CARRIERS]) {
     const value = env[name];
-    if (value !== undefined && value.length >= MIN_REDACTED_VALUE) out = out.split(value).join(`[redacted ${name}]`);
+    if (value === undefined) continue;
+    add(value, `[redacted ${name}]`);
+    const password = proxyPassword(value);
+    if (password !== null) {
+      add(password, `[redacted ${name} password]`);
+      add(safeDecode(password), `[redacted ${name} password]`);
+    }
   }
-  return scrubSecrets(out);
+  return out.sort((a, b) => b.value.length - a.value.length);
+}
+
+/** The raw (still percent-encoded) password in a URL, or null when it has none or does not parse. */
+function proxyPassword(value: string): string | null {
+  try {
+    const password = new URL(value).password;
+    return password === "" ? null : password;
+  } catch {
+    return null;
+  }
+}
+
+function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * Check output as it may be stored and shown to agents: the literal values from `redactions` are
+ * replaced, then URL userinfo, then anything shaped like a credential (scrubSecrets), since check output
+ * goes into summary.json, the evaluator's prompt and the workers' feedback.
+ */
+function scrubCheckOutput(text: string, redact: readonly Redaction[]): string {
+  let out = text;
+  for (const r of redact) out = out.split(r.value).join(r.label);
+  return scrubSecrets(out.replace(URL_USERINFO, "$1[redacted]@"));
 }
 
 /** Characters that never occur inside a credential pattern: a cut there splits nothing scrubSecrets would match. */
@@ -157,8 +208,9 @@ export function runCheck(check: Check, cwd: string, opts: RunCheckOptions = {}):
   const { signal } = opts;
   const extra = opts.env ?? [];
   const env = checkEnv(process.env, extra);
-  const longestValue = Math.max(0, ...extra.map((name) => env[name]?.length ?? 0));
-  const scrubber = new StreamingScrubber((text) => scrubCheckOutput(text, env, extra), Math.max(SECRET_CARRY_CHARS, longestValue));
+  const redact = redactions(env, extra);
+  const longestValue = redact[0]?.value.length ?? 0;
+  const scrubber = new StreamingScrubber((text) => scrubCheckOutput(text, redact), Math.max(SECRET_CARRY_CHARS, longestValue));
   return new Promise<CheckRun>((resolvePromise) => {
     let timedOut = false;
     let aborted = false;
