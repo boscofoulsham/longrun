@@ -2,6 +2,7 @@
 /* global process, setInterval */
 // A stand-in for the `claude` command. It records how it was called and prints canned stream-json.
 // FAKE_CLAUDE_OUT: file to write {argv, env, stdin} to. FAKE_CLAUDE_MODE: which canned output to print.
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
 let stdin = "";
@@ -10,11 +11,17 @@ process.stdin.on("data", (c) => (stdin += c));
 process.stdin.on("end", () => {
   if (process.env.FAKE_CLAUDE_OUT) {
     const env = { ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL ?? null, FAKE_EXTRA: process.env.FAKE_EXTRA ?? null };
-    writeFileSync(process.env.FAKE_CLAUDE_OUT, JSON.stringify({ argv: process.argv.slice(2), env, stdin, cwd: process.cwd() }));
+    writeFileSync(process.env.FAKE_CLAUDE_OUT, JSON.stringify({ argv: process.argv.slice(2), env, envKeys: Object.keys(process.env), stdin, cwd: process.cwd() }));
   }
   const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
   const mode = process.env.FAKE_CLAUDE_MODE ?? "success";
-  if (mode === "hang") {
+  // A tool subprocess that outlives the agent unless its whole process group is killed.
+  if (mode.startsWith("orphan") && process.env.FAKE_CLAUDE_PIDFILE) {
+    const child = spawn("sleep", ["60"], { stdio: "ignore" });
+    child.unref();
+    writeFileSync(process.env.FAKE_CLAUDE_PIDFILE, String(child.pid));
+  }
+  if (mode === "hang" || mode === "orphan_hang") {
     setInterval(() => undefined, 1000);
     return;
   }

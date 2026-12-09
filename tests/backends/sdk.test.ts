@@ -56,14 +56,30 @@ describe("sdk backend", () => {
     expect(seen.params?.prompt).toBe("Do the thing.");
     expect(o["permissionMode"]).toBe("dontAsk");
     expect(JSON.stringify(o)).not.toContain("bypassPermissions");
-    expect(o["tools"]).toEqual(o["allowedTools"]);
+    // `tools` holds built-in tool names only; the Bash(...) rule strings belong in allowedTools.
+    expect(o["tools"]).toEqual(["Read", "Glob", "Grep", "Write", "Edit", "Bash"]);
     expect(o["allowedTools"]).toContain("Bash(npm test:*)");
     expect(o["disallowedTools"]).toContain("Bash(git push:*)");
     expect(o["maxTurns"]).toBe(7);
     expect(o["model"]).toBe("claude-test");
-    expect(o["systemPrompt"]).toBe("You are a worker.");
+    expect(o["systemPrompt"]).toEqual({ type: "preset", preset: "claude_code", append: "You are a worker." });
     expect(o["abortController"]).toBeInstanceOf(AbortController);
     expect(o).not.toHaveProperty("mcpServers");
+  });
+
+  it("passes an allowlisted env to the SDK, without the parent's other secrets", async () => {
+    const seen: { params?: Parameters<QueryFn>[0] } = {};
+    const names = ["GH_TOKEN", "AWS_SECRET_ACCESS_KEY", "FOO_SECRET"];
+    for (const n of names) process.env[n] = "x";
+    try {
+      await createSdkBackend({ query: fake([{ type: "result", subtype: "success", is_error: false, result: "ok", usage, num_turns: 1 }], seen) }).run(req("/tmp/x"));
+    } finally {
+      for (const n of names) delete process.env[n];
+    }
+    const env = seen.params?.options["env"] as Record<string, string>;
+    expect(env["ANTHROPIC_API_KEY"]).toBe("test-key");
+    expect(env["PATH"]).toBeDefined();
+    for (const n of names) expect(env).not.toHaveProperty(n);
   });
 
   it("passes mcpServers when given", async () => {

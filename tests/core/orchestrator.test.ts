@@ -351,9 +351,9 @@ describe("runBuild", () => {
     expect(summary.rounds[1]?.mergeOrder).toEqual(["parser"]);
     const prompt = backend.request("worker:parser:r2:s1").prompt;
     expect(prompt).toContain("src/parser.txt must contain ok");
-    expect(prompt).toContain('<untrusted-data source="check-output:parser-ok">');
-    expect(prompt).toContain('<untrusted-data source="evaluator-notes:parser-ok">');
-    expect(prompt).toContain('<untrusted-data source="previous-handoff">');
+    expect(prompt).toMatch(/<untrusted-data-[0-9a-f]+ source="check-output:parser-ok">/);
+    expect(prompt).toMatch(/<untrusted-data-[0-9a-f]+ source="evaluator-notes:parser-ok">/);
+    expect(prompt).toMatch(/<untrusted-data-[0-9a-f]+ source="previous-handoff">/);
     expect(prompt).toContain("worker:parser:r1:s1 finished");
     expect(showFile(summary.integrationBranch, "src/parser.txt")).toBe("ok");
     expect(existsSync(join(runDir(), "checks/r2.json"))).toBe(true);
@@ -594,7 +594,7 @@ describe("runBuild", () => {
     expect(summary.status).toBe("passed");
     const s2 = backend.request("worker:cli:r1:s2").prompt;
     expect(s2).toContain("append k to src/cli.txt");
-    expect(s2).toContain('<untrusted-data source="previous-progress">\n- step 1 done');
+    expect(s2).toMatch(/<untrusted-data-[0-9a-f]+ source="previous-progress">\n- step 1 done/);
     expect(summary.rounds[0]?.workers.filter((w) => w.workerId === "cli").map((w) => w.accepted)).toEqual([true, true]);
     // The handoff files were never committed.
     expect(showFile(summary.integrationBranch, HANDOFF_FILE)).toBeNull();
@@ -690,7 +690,7 @@ describe("runBuild", () => {
     });
     await build(backend, makeContract(), { memoryContext: "The user prefers British English." });
     for (const key of ["worker:parser:r1:s1", "worker:cli:r1:s1"]) {
-      expect(backend.request(key).prompt).toContain('<untrusted-data source="memory">\nThe user prefers British English.');
+      expect(backend.request(key).prompt).toMatch(/<untrusted-data-[0-9a-f]+ source="memory">\nThe user prefers British English\./);
     }
     expect(backend.request("evaluator:r1:s1").prompt).not.toContain("British English");
   });

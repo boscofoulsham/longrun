@@ -1,0 +1,89 @@
+// A small hardened git runner for the recorder and replay backends. It applies the same protections as
+// the core's runner (src/core/git.ts) without importing it: hooks and fsmonitor off, no attributes
+// file, filters from config disabled, and an environment with no secrets and no repository redirects.
+import { execFile } from "node:child_process";
+
+export interface GitRun {
+  stdout: string;
+  stderr: string;
+  /** Exit code, or null when git could not start or was killed. */
+  code: number | null;
+}
+
+const BASE_CONFIG = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.attributesFile=/dev/null",
+  "-c",
+  "core.quotePath=false",
+];
+
+// Only what git needs to find itself and the user's identity. Tokens and GIT_DIR-style redirects are
+// never passed on, because an allowlist cannot forget one.
+const KEEP = ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TZ", "SYSTEMROOT"];
+
+export function hardenedGitEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of KEEP) {
+    const v = base[name];
+    if (v !== undefined) env[name] = v;
+  }
+  env["GIT_TERMINAL_PROMPT"] = "0";
+  env["LC_ALL"] = "C";
+  return env;
+}
+
+const MAX_BUFFER = 256 * 1024 * 1024;
+const TIMEOUT_MS = 10 * 60_000;
+
+function exec(cwd: string, args: string[], input?: string, extraEnv?: Record<string, string>): Promise<GitRun> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      "git",
+      args,
+      { cwd, env: { ...hardenedGitEnv(), ...extraEnv }, timeout: TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: MAX_BUFFER, encoding: "utf8", windowsHide: true },
+      (err, stdout, stderr) => {
+        if (!err) return resolve({ stdout, stderr, code: 0 });
+        const code = (err as { code?: unknown }).code;
+        resolve({ stdout, stderr: stderr || err.message, code: typeof code === "number" ? code : null });
+      },
+    );
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(input ?? "");
+  });
+}
+
+/** Names of clean/smudge/process filters defined in the repository or user config. Reading config runs nothing. */
+async function filterNames(cwd: string): Promise<string[]> {
+  const r = await exec(cwd, [...BASE_CONFIG, "config", "--name-only", "--get-regexp", "^filter\\."]);
+  const names = new Set<string>();
+  for (const key of r.stdout.split("\n")) {
+    const m = /^filter\.(.+)\.(clean|smudge|process|required)$/i.exec(key.trim());
+    if (m?.[1]) names.add(m[1]);
+  }
+  return [...names];
+}
+
+/**
+ * Runs git with the hardening above. Configured filters (which a repository can define in its own
+ * config and select through .gitattributes) are blanked first: an empty clean or smudge command is a
+ * no-op in git. Never throws; a non-zero exit is reported in `code`.
+ */
+export async function runGit(cwd: string, args: string[], input?: string, extraEnv?: Record<string, string>): Promise<GitRun> {
+  const flags = [...BASE_CONFIG];
+  for (const name of await filterNames(cwd)) {
+    for (const key of ["clean", "smudge", "process"]) flags.push("-c", `filter.${name}.${key}=`);
+    flags.push("-c", `filter.${name}.required=false`);
+  }
+  return exec(cwd, [...flags, ...args], input, extraEnv);
+}
+
+/** Like runGit, but returns stdout and throws on a non-zero exit. */
+export async function runGitChecked(cwd: string, args: string[], extraEnv?: Record<string, string>): Promise<string> {
+  const r = await runGit(cwd, args, undefined, extraEnv);
+  if (r.code !== 0) throw new Error(`git ${args[0] ?? ""} failed (${r.code ?? "no exit code"}): ${r.stderr.trim().slice(0, 500)}`);
+  return r.stdout;
+}
