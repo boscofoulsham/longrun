@@ -34,7 +34,8 @@ const READ_TOOLS = ["Read", "Glob", "Grep"];
 const EDIT_TOOLS = ["Write", "Edit"];
 
 /**
- * The pre-approval rules for file tools, scoped to the session's working directory (its worktree).
+ * The pre-approval rules for file tools, scoped to the session's working directory (a worker's worktree, or
+ * the planner's or evaluator's checkout).
  * A bare `Read` or `Edit` rule would approve any path on the machine. In Claude Code, `Read(...)` rules
  * also govern Glob and Grep, and `Edit(...)` rules govern Write as well as Edit (a `Write(...)` rule
  * matches nothing), so these two rules cover all five tools. Under `--permission-mode dontAsk` anything
@@ -49,7 +50,7 @@ export const EDIT_RULES: readonly string[] = ["Edit(./**)"];
  * user, which can hold what their own login or gateway needs (apiKeyHelper, proxy env). "project" and
  * "local" are files in the repo, which the repo's author or a worker controls: their hooks would run before
  * approval and their `env` could redirect the API key. Claude Code ties project CLAUDE.md discovery to
- * the project source, so leaving it out also stops CLAUDE.md files in the repo reaching any session.
+ * the project source, so leaving it out also stops CLAUDE.md and AGENTS.md files in the repo reaching any session.
  */
 export const SETTING_SOURCES: readonly string[] = ["user"];
 

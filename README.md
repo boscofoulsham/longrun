@@ -213,9 +213,9 @@ npm run check
 Typechecks, lints and runs the unit tests. It took two to three minutes here. The last lines include:
 
 ```text
- Test Files  51 passed (51)
-      Tests  862 passed (862)
-   Duration  130.37s (tests 98%, import 2%)
+ Test Files  52 passed (52)
+      Tests  874 passed (874)
+   Duration  155.82s (tests 98%, import 2%)
 ```
 
 ```sh
