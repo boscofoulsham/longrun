@@ -42,7 +42,13 @@ describe("cli backend", () => {
     const call = JSON.parse(readFileSync(out, "utf8")) as { argv: string[]; env: Record<string, string | null>; stdin: string; cwd: string };
     const { argv } = call;
     expect(call.stdin).toBe("Do the thing.");
-    expect(argv.slice(0, 4)).toEqual(["-p", "--output-format", "stream-json", "--verbose"]);
+    expect(argv[0]).toBe("-p");
+    expect(argv[argv.indexOf("--output-format") + 1]).toBe("stream-json");
+    expect(argv).toContain("--verbose");
+    expect(argv).toContain("--strict-mcp-config");
+    expect(argv).toContain("--no-session-persistence");
+    // --tools restricts the built-in tools that exist at all, not just which are pre-approved.
+    expect(argv[argv.indexOf("--tools") + 1]?.split(",").sort()).toEqual(["Bash", "Edit", "Glob", "Grep", "Read", "Write"]);
     expect(argv[argv.indexOf("--max-turns") + 1]).toBe("7");
     expect(argv[argv.indexOf("--model") + 1]).toBe("claude-test");
     expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("dontAsk");
