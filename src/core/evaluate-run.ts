@@ -19,12 +19,13 @@ function addCost(into: RoleCost, o: SessionOutcome): void {
   into.costUsd += o.costUsd;
   into.inputTokens += o.result.usage.inputTokens;
   into.outputTokens += o.result.usage.outputTokens;
+  into.cacheTokens += o.result.usage.cacheReadTokens + o.result.usage.cacheWriteTokens;
   into.durationMs += o.result.durationMs;
   into.sessions += 1;
 }
 
 /** Runs the harness checks and the evaluator once against an existing run's integration branch, as round N+1 of that run, without any fix loop. Appends the round to summary.json and returns it. */
-export async function evaluateRun(opts: { repoDir: string; runId: string; backend: AgentBackend; tracer: Tracer; defaultModel: string }): Promise<RoundRecord> {
+export async function evaluateRun(opts: { repoDir: string; runId: string; backend: AgentBackend; tracer: Tracer; defaultModel: string; signal?: AbortSignal }): Promise<RoundRecord> {
   const repoDir = resolve(opts.repoDir);
   const { summary, contract, runDir, contractSha256 } = await loadRun(repoDir, opts.runId);
   if (summary.status === "merged" || summary.status === "merge_failed") {
@@ -39,6 +40,7 @@ export async function evaluateRun(opts: { repoDir: string; runId: string; backen
     contract,
     contractSha256,
     recordedMerges: summary.rounds.flatMap((r) => (r.merges ?? []).map((m) => m.commit)),
+    recordedWorkerCommits: summary.rounds.flatMap((r) => (r.merges ?? []).map((m) => m.workerCommit)),
   });
   if (historyProblems.length > 0) {
     throw new Error(`refusing to evaluate run ${opts.runId}: its integration branch is not what the harness built:\n  - ${historyProblems.join("\n  - ")}`);
@@ -54,20 +56,37 @@ export async function evaluateRun(opts: { repoDir: string; runId: string; backen
   );
   const texts: [string, string][] = [];
   const hooks: SessionHooks = {
+    // The evaluator runs alone, so its cap is what is left of the contract's cost budget.
+    sessionBudgetUsd: () => Math.max(0, contract.budgets.max_cost_usd - summary.totals.costUsd),
+    ...(opts.signal ? { signal: opts.signal } : {}),
     afterSession: (o) => {
       addCost(summary.costByRole.evaluator, o);
       addCost(summary.totals, o);
       texts.push([o.req.sessionKey, o.result.finalText]);
     },
   };
-  const guard = await RunGuard.create(repoDir, summary.baseCommit);
+  const guard = await RunGuard.create(repoDir, summary.baseCommit, { runId: opts.runId });
   guard.expectBranch(summary.integrationBranch, head);
   const workDir = await makeWorkDir(opts.runId);
   let evalWt: WorktreeInfo | null = null;
   try {
     await mkdir(join(runDir, "checks"), { recursive: true });
     await mkdir(join(runDir, "evaluator"), { recursive: true });
-    const checks = await runPinnedChecks({ repoDir, commit: head, checks: contract.checks, workDir, label: `r${round}`, guard, tracer: opts.tracer, parent: root, now, round });
+    const checks = await runPinnedChecks({
+      repoDir,
+      commit: head,
+      checks: contract.checks,
+      env: contract.check_env,
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      workDir,
+      label: `r${round}`,
+      guard,
+      tracer: opts.tracer,
+      parent: root,
+      now,
+      round,
+    });
+    if (opts.signal?.aborted) throw new Error("evaluation interrupted before its checks finished; nothing was recorded");
     await writeAtomic(join(runDir, "checks", `r${round}.json`), json(checks));
     evalWt = await addDetachedWorktree(repoDir, { path: join(workDir, `eval-r${round}`), commit: head });
     await guard.trackWorktree(evalWt.gitDir);
@@ -86,6 +105,7 @@ export async function evaluateRun(opts: { repoDir: string; runId: string; backen
       hooks,
     });
     await guard.verify(`the evaluator (round ${round})`);
+    if (opts.signal?.aborted) throw new Error("evaluation interrupted; nothing was recorded");
     await writeAtomic(join(runDir, "evaluator", `r${round}.txt`), formatEvaluatorTexts(texts));
     const record: RoundRecord = {
       round,

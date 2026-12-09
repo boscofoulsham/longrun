@@ -15,6 +15,10 @@ export interface SessionHooks {
   beforeSession?: (sessionKey: string) => void;
   /** Called once per finished session, for budget accounting. */
   afterSession?: (outcome: SessionOutcome) => void;
+  /** The spend cap for a session about to start, set as AgentRequest.maxBudgetUsd unless the request has one. */
+  sessionBudgetUsd?: (req: AgentRequest) => number | undefined;
+  /** Set as AgentRequest.signal unless the request has one, so an interrupt aborts the session. */
+  signal?: AbortSignal;
 }
 
 export interface SessionOutcome {
@@ -54,8 +58,14 @@ export function sessionCost(
  * caller's control flow (synthesised handoff, evaluator retry) handles it like any other failure.
  * Errors thrown by beforeSession propagate: that is how a budget stop prevents the session.
  */
-export async function runAgentSession(req: AgentRequest, ctx: SessionContext): Promise<SessionOutcome> {
-  ctx.beforeSession?.(req.sessionKey);
+export async function runAgentSession(request: AgentRequest, ctx: SessionContext): Promise<SessionOutcome> {
+  ctx.beforeSession?.(request.sessionKey);
+  const req: AgentRequest = { ...request };
+  if (req.maxBudgetUsd === undefined) {
+    const cap = ctx.sessionBudgetUsd?.(req);
+    if (cap !== undefined) req.maxBudgetUsd = cap;
+  }
+  if (req.signal === undefined && ctx.signal !== undefined) req.signal = ctx.signal;
   const now = ctx.now ?? Date.now;
   const startedAtMs = now();
   const base: Omit<SpanAttributes, "gen_ai.operation.name"> = {

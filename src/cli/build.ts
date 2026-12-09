@@ -66,6 +66,30 @@ export interface BuildRun {
   planner?: PlannerSpend;
 }
 
+/**
+ * Turns the first SIGINT or SIGTERM into controller.abort(), so the run stops cleanly (running sessions
+ * and checks are aborted, worktrees removed, summary written); a second one exits at once with 130.
+ * Returns the function that removes the handlers.
+ */
+export function interruptOnSignals(controller: AbortController, out: Output, exit: (code: number) => void = (code) => process.exit(code)): () => void {
+  let received = 0;
+  const handler = (signal: NodeJS.Signals): void => {
+    received += 1;
+    if (received > 1) {
+      exit(130);
+      return;
+    }
+    out.warn(`${signal}: stopping once the running sessions and checks end. Send it again to quit at once.`);
+    controller.abort();
+  };
+  process.on("SIGINT", handler);
+  process.on("SIGTERM", handler);
+  return () => {
+    process.off("SIGINT", handler);
+    process.off("SIGTERM", handler);
+  };
+}
+
 export interface BuildOutcome {
   summary: RunSummary;
   runDir: string;
@@ -94,6 +118,8 @@ export async function executeBuild(opts: BuildRun, io: Io, out: Output): Promise
 
   out.progress(`run ${runId}: ${opts.contract.workers.length} worker(s), backend ${opts.backend.name}, model ${opts.backend.model}`);
   let summary: RunSummary;
+  const controller = new AbortController();
+  const removeHandlers = interruptOnSignals(controller, out);
   try {
     const buildOpts: Parameters<typeof runBuild>[0] & { keepWorktrees?: boolean } = {
       repoDir: opts.repo,
@@ -102,6 +128,7 @@ export async function executeBuild(opts: BuildRun, io: Io, out: Output): Promise
       tracer,
       defaultModel: opts.backend.model,
       runId,
+      signal: controller.signal,
       ...progressReporter(out),
     };
     if (opts.planner) buildOpts.planner = opts.planner;
@@ -110,6 +137,7 @@ export async function executeBuild(opts: BuildRun, io: Io, out: Output): Promise
     if (opts.keepWorktrees) buildOpts.keepWorktrees = true;
     summary = await runBuild(buildOpts);
   } finally {
+    removeHandlers();
     await tracer.flush();
     await backend.finish();
   }
@@ -154,7 +182,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       out.line(`Next: longrun merge --run ${summary.runId}`);
       return 0;
     }
-    return 1;
+    return summary.stopReason === "interrupted" ? 130 : 1;
   } catch (err) {
     return reportError(err, out, io);
   }

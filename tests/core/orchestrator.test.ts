@@ -648,7 +648,11 @@ describe("mergeRun and evaluateRun", () => {
   it("refuses to merge into the branch checked out in the main worktree", async () => {
     await build(passingBackend(), makeContract());
     const head = git("rev-parse", "HEAD");
-    await expect(mergeRun({ repoDir: repo, runId: "run1", into: "main" })).rejects.toThrow(/"main" is checked out in .*merge the result yourself there: git merge longrun\/run1\/integration/i);
+    const integration = git("rev-parse", "longrun/run1/integration");
+    // The advice names the verified commit by its full sha, never by a branch name a tag could shadow.
+    await expect(mergeRun({ repoDir: repo, runId: "run1", into: "main" })).rejects.toThrow(
+      new RegExp(`"main" is checked out in .*The integration commit ${integration} passed history verification; merge it yourself there: git merge --ff-only ${integration}$`),
+    );
     expect(git("rev-parse", "HEAD")).toBe(head);
     expect(git("status", "--porcelain")).toBe("");
   });

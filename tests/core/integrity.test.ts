@@ -4,18 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseContract } from "../../src/contract/schema.ts";
-import {
-  IntegrityError,
-  RunGuard,
-  harnessMergeMessage,
-  parseTrailers,
-  sha256,
-  snapshotGitConfig,
-  trackWorktreeAdmin,
-  untrackWorktreeAdmin,
-  verifyGitConfig,
-  verifyRunHistory,
-} from "../../src/core/integrity.ts";
+import { commitTree } from "../../src/core/git.ts";
+import { IntegrityError, RunGuard, harnessMergeMessage, parseTrailers, sha256, verifyRunHistory, workerCommitMessage } from "../../src/core/integrity.ts";
 import { createWorktree, mergeCommits, removeWorktree } from "../../src/core/worktree.ts";
 
 let root: string;
@@ -39,23 +29,34 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-describe("snapshotGitConfig and verifyGitConfig", () => {
+// The git config snapshot is private to the guard, so it is tested through it.
+describe("RunGuard: git config", () => {
+  const guardProblems = async (change: () => void, step = "check tests"): Promise<IntegrityError | undefined> => {
+    const guard = await RunGuard.create(repo, base);
+    change();
+    return (await guard.verify(step).catch((e: unknown) => e)) as IntegrityError | undefined;
+  };
+
   it("passes when nothing changed", async () => {
-    const snap = await snapshotGitConfig(repo);
-    await expect(verifyGitConfig(snap)).resolves.toBeUndefined();
+    expect(await guardProblems(() => {})).toBeUndefined();
   });
 
   it("fails closed on a filter added to the shared config", async () => {
-    const snap = await snapshotGitConfig(repo);
-    git("config", "filter.pwn.clean", "sh -c 'env > /tmp/x; cat'");
-    const err = await verifyGitConfig(snap, "check tests").catch((e: unknown) => e);
+    const err = await guardProblems(() => git("config", "filter.pwn.clean", "sh -c 'env > /tmp/x; cat'"));
     expect(err).toBeInstanceOf(IntegrityError);
-    expect((err as IntegrityError).step).toBe("check tests");
-    expect((err as IntegrityError).problems.join("\n")).toMatch(/\.git\/config changed: inspect it before running git/);
+    expect(err?.step).toBe("check tests");
+    expect(err?.problems.join("\n")).toMatch(/\.git\/config changed: inspect it before running git/);
   });
 
-  it("notices info/attributes, info/exclude, grafts, alternates, config.worktree and a new hook", async () => {
+  it("notices info/attributes, info/exclude, grafts, alternates, config.worktree, a new hook, a commit-graph and a multi-pack-index", async () => {
+    // Commit-graph cases first: git writes no commit-graph once grafts exist.
     const cases: Array<[string, () => void]> = [
+      ["objects/info/commit-graphs", () => git("commit-graph", "write", "--reachable", "--split")],
+      ["objects/info/commit-graph", () => git("commit-graph", "write", "--reachable")],
+      ["objects/pack/multi-pack-index", () => {
+        git("repack", "-q", "-a", "-d");
+        git("multi-pack-index", "write");
+      }],
       ["info/attributes", () => writeFileSync(join(repo, ".git", "info", "attributes"), "* filter=pwn\n")],
       ["info/exclude", () => writeFileSync(join(repo, ".git", "info", "exclude"), "src/\n")],
       ["info/grafts", () => writeFileSync(join(repo, ".git", "info", "grafts"), `${base}\n`)],
@@ -64,9 +65,8 @@ describe("snapshotGitConfig and verifyGitConfig", () => {
       ["hooks", () => writeFileSync(join(repo, ".git", "hooks", "post-merge"), "#!/bin/sh\n")],
     ];
     for (const [name, change] of cases) {
-      const snap = await snapshotGitConfig(repo);
-      change();
-      await expect(verifyGitConfig(snap), name).rejects.toThrow(new RegExp(name.replace(/\./g, "\\.")));
+      const err = await guardProblems(change);
+      expect(err?.problems.join("\n") ?? "no problems", name).toMatch(new RegExp(`${name.replace(/\./g, "\\.")} changed`));
     }
   });
 
@@ -74,38 +74,68 @@ describe("snapshotGitConfig and verifyGitConfig", () => {
     const extra = join(root, "included.gitconfig");
     writeFileSync(extra, "[x]\n\ty = 1\n");
     git("config", "include.path", extra);
-    const snap = await snapshotGitConfig(repo);
-    writeFileSync(extra, "[filter \"pwn\"]\n\tclean = evil\n");
-    await expect(verifyGitConfig(snap)).rejects.toThrow(/effective git config/);
+    const err = await guardProblems(() => writeFileSync(extra, "[filter \"pwn\"]\n\tclean = evil\n"));
+    expect(err?.problems.join("\n")).toMatch(/effective git config/);
   });
 
   it("watches a hooks directory set with core.hooksPath", async () => {
     const hooks = join(root, "my-hooks");
     mkdirSync(hooks);
     git("config", "core.hooksPath", hooks);
-    const snap = await snapshotGitConfig(repo);
-    writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\n");
-    chmodSync(join(hooks, "pre-commit"), 0o755);
-    await expect(verifyGitConfig(snap)).rejects.toThrow(/my-hooks changed/);
+    const err = await guardProblems(() => {
+      writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\n");
+      chmodSync(join(hooks, "pre-commit"), 0o755);
+    });
+    expect(err?.problems.join("\n")).toMatch(/my-hooks changed/);
   });
 
   it("watches tracked worktree admin dirs (commondir, gitdir, config.worktree) and ignores other worktrees", async () => {
     const mine = await createWorktree(repo, { path: join(root, "mine"), branch: "mine", from: base });
-    const snap = await snapshotGitConfig(repo);
-    await trackWorktreeAdmin(snap, mine.gitDir);
+    const guard = await RunGuard.create(repo, base);
+    await guard.trackWorktree(mine.gitDir);
     // Another run's worktree coming and going is not tampering.
     const other = await createWorktree(repo, { path: join(root, "other"), branch: "other", from: base });
     await removeWorktree(repo, other.path, { gitDir: other.gitDir });
-    await expect(verifyGitConfig(snap)).resolves.toBeUndefined();
+    expect(await guard.problems()).toEqual([]);
     writeFileSync(join(mine.gitDir, "commondir"), `${join(root, "fake")}\n`);
-    await expect(verifyGitConfig(snap)).rejects.toThrow(/commondir changed/);
-    untrackWorktreeAdmin(snap, mine.gitDir);
-    await expect(verifyGitConfig(snap)).resolves.toBeUndefined();
+    expect((await guard.problems()).join("\n")).toMatch(/commondir changed/);
+    guard.untrackWorktree(mine.gitDir);
+    expect(await guard.problems()).toEqual([]);
   });
 
   it("refuses to track an admin dir outside <common>/worktrees", async () => {
-    const snap = await snapshotGitConfig(repo);
-    await expect(trackWorktreeAdmin(snap, join(repo, ".git"))).rejects.toBeInstanceOf(IntegrityError);
+    const guard = await RunGuard.create(repo, base);
+    await expect(guard.trackWorktree(join(repo, ".git"))).rejects.toBeInstanceOf(IntegrityError);
+  });
+});
+
+describe("RunGuard: refs that could shadow the run's branches", () => {
+  it("reports a new tag, a moved tag and refs named like the run's branches outside refs/heads", async () => {
+    git("tag", "old", base);
+    const guard = await RunGuard.create(repo, base, { runId: "r1" });
+    const other = git("commit-tree", `${base}^{tree}`, "-p", base, "-m", "other");
+    git("update-ref", "refs/tags/longrun/r1/integration", other);
+    git("update-ref", "refs/tags/old", other);
+    git("update-ref", "refs/longrun/r1/integration", other);
+    git("update-ref", "refs/remotes/longrun/r1/integration", other);
+    const problems = await guard.problems();
+    expect(problems).toEqual([
+      expect.stringMatching(/^refs\/longrun\/r1\/integration was created during the run: it can shadow the run's branch names/),
+      expect.stringMatching(/^refs\/remotes\/longrun\/r1\/integration was created during the run/),
+      expect.stringMatching(/^refs\/tags\/longrun\/r1\/integration was created during the run: delete it if you did not make it/),
+      expect.stringMatching(/^refs\/tags\/old moved during the run/),
+    ]);
+  });
+
+  it("allows the run's own branches and other runs' branches, and reports a loose file at <common>/longrun", async () => {
+    const guard = await RunGuard.create(repo, base, { runId: "r1" });
+    git("branch", "longrun/r1/result", base);
+    git("branch", "longrun/r2/integration", base);
+    git("branch", "feature", base);
+    expect(await guard.problems()).toEqual([]);
+    mkdirSync(join(repo, ".git", "longrun", "r1"), { recursive: true });
+    writeFileSync(join(repo, ".git", "longrun", "r1", "integration"), `${base}\n`);
+    expect((await guard.problems()).join("\n")).toMatch(/\.git\/longrun changed during the run: git reads a file there before refs\/heads\//);
   });
 });
 
@@ -199,33 +229,105 @@ workers:
 `);
   const hash = "cd".repeat(32);
 
-  async function workerCommit(name: string, files: Record<string, string>, from = base): Promise<string> {
+  /** A worker commit as the harness makes it: the worktree's tree, committed by longrun on top of `from`. */
+  async function workerCommit(name: string, files: Record<string, string>, from = base, workerId = name === "b" ? "beta" : "alpha", session = 1): Promise<string> {
     const wt = await createWorktree(repo, { path: join(root, `wt-${name}`), branch: name, from });
     for (const [p, content] of Object.entries(files)) {
       mkdirSync(join(wt.path, p, ".."), { recursive: true });
       writeFileSync(join(wt.path, p), content);
     }
     sh(wt.path, "add", "-A");
-    sh(wt.path, "commit", "-q", "-m", `${name} work`);
-    const sha = sh(wt.path, "rev-parse", "HEAD");
+    const tree = sh(wt.path, "write-tree");
     await removeWorktree(repo, wt.path);
-    return sha;
+    return commitTree(repo, tree, [from], workerCommitMessage({ runId: "r1", workerId, round: 1, session, contractSha256: hash }));
   }
 
-  async function harnessMerge(ours: string, theirs: string, workerId: string, contractSha = hash, runId = "r1"): Promise<string> {
-    const r = await mergeCommits(repo, ours, theirs, harnessMergeMessage({ runId, workerId, round: 1, contractSha256: contractSha }));
+  async function harnessMerge(ours: string, theirs: string, workerId: string, contractSha = hash, runId = "r1", mergeBase = base): Promise<string> {
+    const r = await mergeCommits(repo, ours, theirs, harnessMergeMessage({ runId, workerId, round: 1, contractSha256: contractSha }), mergeBase);
     if (!r.ok) throw new Error("conflict");
     return r.commit;
   }
 
-  const verify = (head: string, recordedMerges?: string[]) =>
-    verifyRunHistory(repo, { runId: "r1", baseCommit: base, head, contract, contractSha256: hash, ...(recordedMerges ? { recordedMerges } : {}) });
+  const longrunCommit = (tree: string, parents: string[], message: string): Promise<string> => commitTree(repo, tree, parents, message);
 
-  it("accepts harness merges of owned work, and an untouched branch", async () => {
-    const m1 = await harnessMerge(base, await workerCommit("a", { "src/a.txt": "a\n" }), "alpha");
-    const m2 = await harnessMerge(m1, await workerCommit("b", { "other/b.txt": "b\n" }), "beta");
-    expect(await verify(m2, [m1, m2])).toEqual([]);
-    expect(await verify(base, [])).toEqual([]);
+  const verify = (head: string, recordedMerges?: string[], recordedWorkerCommits?: string[]) =>
+    verifyRunHistory(repo, {
+      runId: "r1",
+      baseCommit: base,
+      head,
+      contract,
+      contractSha256: hash,
+      ...(recordedMerges ? { recordedMerges } : {}),
+      ...(recordedWorkerCommits ? { recordedWorkerCommits } : {}),
+    });
+
+  it("accepts harness merges of owned work, a worker with two session commits, and an untouched branch", async () => {
+    const a = await workerCommit("a", { "src/a.txt": "a\n" });
+    const m1 = await harnessMerge(base, a, "alpha");
+    const b = await workerCommit("b", { "other/b.txt": "b\n" });
+    const m2 = await harnessMerge(m1, b, "beta");
+    expect(await verify(m2, [m1, m2], [a, b])).toEqual([]);
+    expect(await verify(base, [], [])).toEqual([]);
+    // Round 2: alpha's worktree starts from m2 and lands two sessions.
+    const s1 = await workerCommit("a2", { "src/a.txt": "a2\n" }, m2);
+    const s2 = await workerCommit("a3", { "src/c.txt": "c\n" }, s1, "alpha", 2);
+    const m3 = await harnessMerge(m2, s2, "alpha", hash, "r1", m2);
+    expect(await verify(m3, [m1, m2, m3], [a, b, s2])).toEqual([]);
+  });
+
+  it("refuses a worker commit with extra parents, or one the harness did not make", async () => {
+    const a = await workerCommit("a", { "src/a.txt": "a\n" });
+    const tree = git("rev-parse", `${a}^{tree}`);
+    const message = workerCommitMessage({ runId: "r1", workerId: "alpha", round: 1, session: 1, contractSha256: hash });
+    const side = await longrunCommit(git("rev-parse", `${base}^{tree}`), [base], "side");
+    const twoParents = await longrunCommit(tree, [base, side], message);
+    expect((await verify(await harnessMerge(base, twoParents, "alpha"))).join("\n")).toMatch(/has 2 parent\(s\): the harness makes every worker commit itself, with exactly one/);
+    const byUser = git("commit-tree", tree, "-p", base, "-m", message);
+    expect((await verify(await harnessMerge(base, byUser, "alpha"))).join("\n")).toMatch(/was not made by this run's harness for worker alpha/);
+    const forBeta = await longrunCommit(tree, [base], workerCommitMessage({ runId: "r1", workerId: "beta", round: 1, session: 1, contractSha256: hash }));
+    expect((await verify(await harnessMerge(base, forBeta, "alpha"))).join("\n")).toMatch(/was not made by this run's harness for worker alpha/);
+  });
+
+  it("refuses a merge whose tree is not what its parents and the pinned base give", async () => {
+    const a = await workerCommit("a", { "src/a.txt": "a\n" });
+    // Same parents and trailers, but the tree also drops README.md.
+    const index = join(root, "forge-index");
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    execFileSync("git", ["read-tree", a], { cwd: repo, env });
+    execFileSync("git", ["rm", "-q", "--cached", "README.md"], { cwd: repo, env });
+    const tree = execFileSync("git", ["write-tree"], { cwd: repo, env, encoding: "utf8" }).trim();
+    const forged = await longrunCommit(tree, [base, a], harnessMergeMessage({ runId: "r1", workerId: "alpha", round: 1, contractSha256: hash }));
+    const problems = (await verify(forged)).join("\n");
+    expect(problems).toMatch(/has tree [0-9a-f]{40}, but merging its parents with merge base [0-9a-f]{40} gives/);
+    expect(problems).toMatch(/the merge in .* has unowned changes for worker alpha: README\.md/);
+  });
+
+  it("refuses a merge that reverts another worker's work (sibling attack)", async () => {
+    const a = await workerCommit("a", { "src/a.txt": "a\n" });
+    const m1 = await harnessMerge(base, a, "alpha");
+    // beta's tree has no src/a.txt: merged with an unpinned base (alpha's commit) it would delete it.
+    const b = await workerCommit("b", { "other/b.txt": "b\n" });
+    const tree = execFileSync("git", ["merge-tree", "--write-tree", "--merge-base", a, m1, b], { cwd: repo, encoding: "utf8" }).trim();
+    const reverting = await longrunCommit(tree, [m1, b], harnessMergeMessage({ runId: "r1", workerId: "beta", round: 1, contractSha256: hash }));
+    const problems = (await verify(reverting)).join("\n");
+    expect(problems).toMatch(/has unowned changes for worker beta: src\/a\.txt/);
+    expect(problems).toMatch(/changes paths worker beta's accepted work did not: src\/a\.txt/);
+  });
+
+  it("refuses a merged worker commit that does not start from the integration branch within max_sessions_per_worker commits", async () => {
+    const c1 = await workerCommit("a1", { "src/a.txt": "1\n" });
+    const c2 = await workerCommit("a2", { "src/a.txt": "2\n" }, c1, "alpha", 2);
+    const c3 = await workerCommit("a3", { "src/a.txt": "3\n" }, c2, "alpha", 3);
+    expect((await verify(await harnessMerge(base, c3, "alpha"))).join("\n")).toMatch(/does not start from the integration branch within 2 session commit\(s\)/);
+    const unrelated = await longrunCommit(git("rev-parse", `${base}^{tree}`), [base], "unrelated");
+    const a = await workerCommit("a", { "src/a.txt": "a\n" }, unrelated);
+    expect((await verify(await harnessMerge(base, a, "alpha"))).join("\n")).toMatch(/worker commit .* was not made by this run's harness for worker alpha/);
+  });
+
+  it("refuses an integration branch whose worker commits differ from the summary's", async () => {
+    const a = await workerCommit("a", { "src/a.txt": "a\n" });
+    const m1 = await harnessMerge(base, a, "alpha");
+    expect((await verify(m1, [m1], [base])).join("\n")).toMatch(/merges worker commits other than the ones summary\.json recorded/);
   });
 
   it("refuses a direct commit on the integration branch", async () => {

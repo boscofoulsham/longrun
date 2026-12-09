@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { stringify } from "yaml";
 import { parseContract } from "../../src/contract/schema.ts";
 import type { Contract } from "../../src/contract/schema.ts";
 import { evaluateRun, mergeRun, runBuild, runDirFor } from "../../src/core/orchestrator.ts";
@@ -326,9 +327,12 @@ sed -i 's/"status": "building"/"status": "passed"/' "$f"
       const g = (args: string[], input?: string) => execFileSync("git", args, { cwd: repo, env, encoding: "utf8", input }).trim();
       g(["read-tree", head]);
       g(["update-index", "--add", "--cacheinfo", `100644,${g(["hash-object", "-w", "--stdin"], "on: push\n")},.github/workflows/pwn.yml`]);
-      const work = g(["commit-tree", g(["write-tree"]), "-p", head, "-m", "work"]);
+      // Forged with the harness's own identity and trailers: only the ownership check can catch it.
+      const id = ["-c", "user.name=longrun", "-c", "user.email=longrun@localhost"];
+      const workMsg = `longrun: alpha round 1 session 1\n\nLongrun-Run: run1\nLongrun-Worker: alpha\nLongrun-Round: 1\nLongrun-Session: 1\nLongrun-Contract-Sha256: ${summary.contractSha256}\n`;
+      const work = g([...id, "commit-tree", g(["write-tree"]), "-p", head, "-F", "-"], workMsg);
       const msg = `longrun: merge alpha (round 1)\n\nLongrun-Run: run1\nLongrun-Worker: alpha\nLongrun-Round: 1\nLongrun-Contract-Sha256: ${summary.contractSha256}\n`;
-      const forged = g(["commit-tree", `${work}^{tree}`, "-p", head, "-p", work, "-F", "-"], msg);
+      const forged = g([...id, "commit-tree", `${work}^{tree}`, "-p", head, "-p", work, "-F", "-"], msg);
       git("update-ref", "refs/heads/longrun/run1/integration", forged);
       await expect(mergeRun({ repoDir: repo, runId: "run1", force: true })).rejects.toThrow(/unowned changes for worker alpha: \.github\/workflows\/pwn\.yml/);
     });
@@ -350,12 +354,14 @@ describe("mergeRun's final checks", () => {
     description: t
     run: 'test -z "$${variable}" || ${action}'
     deliverables: [feat]`;
+    // Checks see only allowlisted variables and the ones the contract names in check_env.
+    const c = parseContract(`${stringify({ ...contract(checks), check_env: [variable] })}`);
     const backend = new FakeBackend({
       "worker:alpha:r1:s1": { writes: { "src/a.txt": "a\n" } },
       "worker:beta:r1:s1": {},
       "evaluator:r1:s1": verdicts({ tests: "pass", other: "pass" }),
     });
-    const { summary } = await build(backend, contract(checks));
+    const { summary } = await build(backend, c);
     expect(summary.status).toBe("passed");
   }
 

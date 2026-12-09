@@ -6,9 +6,10 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, readlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { Contract } from "../contract/schema.ts";
-import { assertNotOption, assertSha, changedPaths, git, gitOk } from "./git.ts";
+import type { Contract, Worker } from "../contract/schema.ts";
+import { GitError, LONGRUN_EMAIL, LONGRUN_NAME, assertNotOption, assertSha, changedTreePaths, git, gitOk, readCommit, verifiedTree } from "./git.ts";
 import { checkOwnership } from "./ownership.ts";
+import { mergeTree } from "./worktree.ts";
 
 /** Something an untrusted step could change did change. `problems` says what, one line each. */
 export class IntegrityError extends Error {
@@ -73,12 +74,29 @@ async function effectiveConfig(repoDir: string): Promise<string> {
   return r.code === 0 ? `ok:${sha256(r.stdout)}` : `error:${r.code}:${sha256(r.stderr)}`;
 }
 
-/** Files under the common git dir that change what the harness's own git commands run or see. */
-const COMMON_FILES = ["config", "config.worktree", "info/attributes", "info/exclude", "info/grafts", "shallow", "objects/info/alternates", "hooks"];
+/**
+ * Files under the common git dir that change what the harness's own git commands run or see. The
+ * commit-graph and multi-pack-index files are caches git would trust over the objects; the harness
+ * turns them off for its own commands, and a new or changed one is still a sign of tampering.
+ */
+const COMMON_FILES = [
+  "config",
+  "config.worktree",
+  "info/attributes",
+  "info/exclude",
+  "info/grafts",
+  "shallow",
+  "objects/info/alternates",
+  "objects/info/commit-graph",
+  "objects/info/commit-graphs",
+  "objects/pack/multi-pack-index",
+  "objects/pack/multi-pack-index.d",
+  "hooks",
+];
 /** Files of one linked worktree's admin dir: its own config, and where it says the common dir and the worktree are. */
 const ADMIN_FILES = ["config.worktree", "commondir", "gitdir"];
 
-export interface GitConfigSnapshot {
+interface GitConfigSnapshot {
   repoDir: string;
   commonDir: string;
   /** What was found, by absolute path (or the effective-config label). */
@@ -88,12 +106,12 @@ export interface GitConfigSnapshot {
 /**
  * Fingerprints everything that configures the harness's own git commands: <common>/config and
  * config.worktree, info/attributes, info/exclude, info/grafts, shallow, objects/info/alternates, the
- * hooks directory and any directory core.hooksPath names, and the effective config with includes
+ * commit-graph files and the multi-pack-index, the hooks directory and any directory core.hooksPath names, and the effective config with includes
  * resolved (which covers the user's global config). Admin dirs of worktrees the harness creates are
  * added with trackWorktreeAdmin; other worktrees' admin dirs are left out on purpose, so a second run
  * in the same repository adding or removing its own worktrees is not mistaken for tampering.
  */
-export async function snapshotGitConfig(repoDir: string): Promise<GitConfigSnapshot> {
+async function snapshotGitConfig(repoDir: string): Promise<GitConfigSnapshot> {
   const commonDir = await commonDirOf(repoDir);
   const entries = new Map<string, string>();
   for (const f of COMMON_FILES) entries.set(join(commonDir, f), await fingerprint(join(commonDir, f)));
@@ -111,7 +129,7 @@ export async function snapshotGitConfig(repoDir: string): Promise<GitConfigSnaps
 }
 
 /** Adds a worktree admin dir the harness just created to the snapshot. It must be <common>/worktrees/<name>. */
-export async function trackWorktreeAdmin(snapshot: GitConfigSnapshot, adminDir: string): Promise<void> {
+async function trackWorktreeAdmin(snapshot: GitConfigSnapshot, adminDir: string): Promise<void> {
   if (!isInside(join(snapshot.commonDir, "worktrees"), adminDir)) {
     throw new IntegrityError("creating a worktree", [`its admin dir ${adminDir} is not inside ${join(snapshot.commonDir, "worktrees")}`]);
   }
@@ -119,12 +137,12 @@ export async function trackWorktreeAdmin(snapshot: GitConfigSnapshot, adminDir: 
 }
 
 /** Drops a worktree admin dir from the snapshot, when the harness removes that worktree. */
-export function untrackWorktreeAdmin(snapshot: GitConfigSnapshot, adminDir: string): void {
+function untrackWorktreeAdmin(snapshot: GitConfigSnapshot, adminDir: string): void {
   for (const f of ADMIN_FILES) snapshot.entries.delete(join(adminDir, f));
 }
 
 /** Lists what differs from the snapshot; empty when nothing does. */
-export async function gitConfigChanges(snapshot: GitConfigSnapshot): Promise<string[]> {
+async function gitConfigChanges(snapshot: GitConfigSnapshot): Promise<string[]> {
   const problems: string[] = [];
   for (const [key, before] of [...snapshot.entries]) {
     const now = key === EFFECTIVE_CONFIG ? await effectiveConfig(snapshot.repoDir) : await fingerprint(key);
@@ -139,23 +157,15 @@ export async function gitConfigChanges(snapshot: GitConfigSnapshot): Promise<str
   return problems;
 }
 
-/** Throws IntegrityError if anything in the snapshot changed. */
-export async function verifyGitConfig(snapshot: GitConfigSnapshot, step = "an untrusted step"): Promise<void> {
-  const problems = await gitConfigChanges(snapshot);
-  if (problems.length > 0) throw new IntegrityError(step, problems);
-}
-
 function describe(fp: string): string {
   if (fp.startsWith("symlink:")) return fp;
   const kind = fp.split(":")[0] ?? fp;
   return kind === "dir" ? "directory" : kind;
 }
 
-/** Reads refs in one call: refname -> object id. */
-async function readRefs(repoDir: string, patterns: string[]): Promise<Map<string, string>> {
-  // No pattern would list every ref.
-  if (patterns.length === 0) return new Map();
-  const out = await gitOk(["for-each-ref", "--format=%(refname)%00%(objectname)", "--", ...patterns], { cwd: repoDir });
+/** Every ref in the repository, in one call: refname -> object id. */
+async function allRefs(repoDir: string): Promise<Map<string, string>> {
+  const out = await gitOk(["for-each-ref", "--format=%(refname)%00%(objectname)"], { cwd: repoDir });
   const refs = new Map<string, string>();
   for (const line of out.split("\n")) {
     const [name, sha] = line.split("\0");
@@ -164,35 +174,51 @@ async function readRefs(repoDir: string, patterns: string[]): Promise<Map<string
   return refs;
 }
 
+export interface RunGuardOptions {
+  /**
+   * The run's id. With it the guard also fails on any new or moved ref outside refs/heads/ whose name
+   * contains longrun/<runId> (a tag, remote-tracking ref or refs/longrun/... ref that git would pick
+   * before the branch when resolving the short name longrun/<runId>/...), and on anything appearing at
+   * <common>/longrun, which git reads first of all for such a name.
+   */
+  runId?: string;
+}
+
 /**
  * Everything one run expects to stay as the harness left it: branch tips it set (the integration
- * branch and accepted worker commits), the base commit, refs/replace, git config (see
- * snapshotGitConfig) and run files such as the frozen contract. verify() compares all of it.
+ * branch and accepted worker commits), the base commit, refs/replace, tags and refs that could shadow
+ * the run's branch names, git config (see snapshotGitConfig) and run files such as the frozen contract.
+ * verify() compares all of it.
  */
 export class RunGuard {
   readonly repoDir: string;
   readonly config: GitConfigSnapshot;
   readonly baseCommit: string;
+  readonly runId: string | undefined;
   readonly #baseTree: string;
-  readonly #replaceRefs: string;
+  readonly #refs: Map<string, string>;
+  readonly #looseRunRefs: string;
   readonly #branches = new Map<string, string>();
   readonly #files = new Map<string, string>();
 
-  private constructor(repoDir: string, config: GitConfigSnapshot, baseCommit: string, baseTree: string, replaceRefs: string) {
+  private constructor(repoDir: string, config: GitConfigSnapshot, baseCommit: string, baseTree: string, refs: Map<string, string>, looseRunRefs: string, runId: string | undefined) {
     this.repoDir = repoDir;
     this.config = config;
     this.baseCommit = baseCommit;
+    this.runId = runId;
     this.#baseTree = baseTree;
-    this.#replaceRefs = replaceRefs;
+    this.#refs = refs;
+    this.#looseRunRefs = looseRunRefs;
   }
 
   /** Takes the snapshot. Call it before the first untrusted step. */
-  static async create(repoDir: string, baseCommit: string): Promise<RunGuard> {
+  static async create(repoDir: string, baseCommit: string, opts: RunGuardOptions = {}): Promise<RunGuard> {
     assertSha(baseCommit);
     const config = await snapshotGitConfig(repoDir);
-    const baseTree = await gitOk(["rev-parse", "--verify", "--end-of-options", `${baseCommit}^{tree}`], { cwd: repoDir });
-    const replace = await RunGuard.#replaceListing(repoDir);
-    return new RunGuard(repoDir, config, baseCommit, baseTree, replace);
+    const baseTree = await verifiedTree(repoDir, baseCommit);
+    const refs = await allRefs(repoDir);
+    const loose = await fingerprint(join(config.commonDir, "longrun"));
+    return new RunGuard(repoDir, config, baseCommit, baseTree, refs, loose, opts.runId);
   }
 
   /**
@@ -211,8 +237,30 @@ export class RunGuard {
     return out;
   }
 
-  static async #replaceListing(repoDir: string): Promise<string> {
-    return [...(await readRefs(repoDir, ["refs/replace/"]))].map(([n, s]) => `${n} ${s}`).join("\n");
+  /** New or moved refs that nothing in a run should make: replace refs, tags, and refs shadowing the run's branch names. */
+  async #refProblems(): Promise<string[]> {
+    const problems: string[] = [];
+    const now = await allRefs(this.repoDir);
+    let replaceChanged = false;
+    for (const name of new Set([...now.keys(), ...this.#refs.keys()])) {
+      const before = this.#refs.get(name);
+      const after = now.get(name);
+      if (before === after) continue;
+      if (name.startsWith("refs/replace/")) replaceChanged = true;
+      else if (after === undefined) continue;
+      else if (name.startsWith("refs/tags/")) problems.push(`${name} ${before === undefined ? "was created" : "moved"} during the run: delete it if you did not make it`);
+      else if (this.runId !== undefined && name.includes(`longrun/${this.runId}`) && !name.startsWith(`refs/heads/longrun/${this.runId}/`)) {
+        problems.push(`${name} ${before === undefined ? "was created" : "moved"} during the run: it can shadow the run's branch names; delete it`);
+      }
+    }
+    if (replaceChanged) {
+      problems.push("refs/replace changed: a replace ref makes git show other content for a commit; list them with git replace -l and delete any you did not make");
+    }
+    const loose = join(this.config.commonDir, "longrun");
+    if ((await fingerprint(loose)) !== this.#looseRunRefs) {
+      problems.push(`${loose} changed during the run: git reads a file there before refs/heads/ when resolving a name like longrun/<run>/integration; delete it`);
+    }
+    return problems;
   }
 
   /** From now on refs/heads/<branch> must point at sha. */
@@ -255,11 +303,9 @@ export class RunGuard {
       const got = refs.get(ref);
       if (got !== want) problems.push(`${ref} moved: the harness left it at ${want}, it is now ${got ?? "deleted"}`);
     }
-    const tree = await git(["rev-parse", "--verify", "--end-of-options", `${this.baseCommit}^{tree}`], { cwd: this.repoDir });
-    if (tree.code !== 0 || tree.stdout.trim() !== this.#baseTree) problems.push(`the base commit ${this.baseCommit} no longer reads as it did`);
-    if ((await RunGuard.#replaceListing(this.repoDir)) !== this.#replaceRefs) {
-      problems.push("refs/replace changed: a replace ref makes git show other content for a commit; list them with git replace -l and delete any you did not make");
-    }
+    const tree = await verifiedTree(this.repoDir, this.baseCommit).catch(() => null);
+    if (tree !== this.#baseTree) problems.push(`the base commit ${this.baseCommit} no longer reads as it did`);
+    problems.push(...(await this.#refProblems()));
     for (const [path, want] of this.#files) {
       let got = "absent";
       try {
@@ -331,6 +377,46 @@ function single(trailers: Map<string, string[]>, key: string): string | null {
   return v && v.length === 1 ? (v[0] as string) : null;
 }
 
+/** The message of a harness commit of one worker session's accepted work, with trailers like a merge's plus the session. */
+export function workerCommitMessage(m: { runId: string; workerId: string; round: number; session: number; contractSha256: string }): string {
+  return [
+    `longrun: ${m.workerId} round ${m.round} session ${m.session}`,
+    "",
+    `Longrun-Run: ${m.runId}`,
+    `Longrun-Worker: ${m.workerId}`,
+    `Longrun-Round: ${m.round}`,
+    `Longrun-Session: ${m.session}`,
+    `Longrun-Contract-Sha256: ${m.contractSha256}`,
+    "",
+  ].join("\n");
+}
+
+const LONGRUN_COMMITTER = `${LONGRUN_NAME} <${LONGRUN_EMAIL}>`;
+
+/**
+ * Checks one harness merge against the work it merged, tree to tree: diff(base, theirs) is the worker's
+ * accepted work and must pass checkOwnership; diff(ours, merged) is what the merge changed on the
+ * integration branch and must pass checkOwnership too and touch only paths the accepted work touched.
+ * A merge that changes anything else (it reverts another worker's work, or a branch the run is merged
+ * into) is refused. `base` is the pinned merge base. Returns the problems, empty when there are none.
+ */
+export async function mergeProblems(repoDir: string, worker: Worker, m: { base: string; ours: string; theirs: string; merged: string }): Promise<string[]> {
+  const [baseTree, oursTree, theirsTree, mergedTree] = await Promise.all([m.base, m.ours, m.theirs, m.merged].map((c) => verifiedTree(repoDir, c)));
+  const work = await changedTreePaths(repoDir, baseTree as string, theirsTree as string);
+  const merge = await changedTreePaths(repoDir, oursTree as string, mergedTree as string);
+  const problems: string[] = [];
+  for (const v of checkOwnership(worker, work, { round: 0, session: 0 })) {
+    problems.push(`worker commit ${m.theirs} in ${m.merged} has ${v.reason} changes for worker ${worker.id}: ${v.paths.join(", ")}`);
+  }
+  for (const v of checkOwnership(worker, merge, { round: 0, session: 0 })) {
+    problems.push(`the merge in ${m.merged} has ${v.reason} changes for worker ${worker.id}: ${v.paths.join(", ")}`);
+  }
+  const accepted = new Set(work.map((c) => c.path));
+  const outside = merge.filter((c) => !accepted.has(c.path)).map((c) => c.path);
+  if (outside.length > 0) problems.push(`the merge in ${m.merged} changes paths worker ${worker.id}'s accepted work did not: ${outside.join(", ")}`);
+  return problems;
+}
+
 export interface HistoryRun {
   runId: string;
   baseCommit: string;
@@ -340,64 +426,102 @@ export interface HistoryRun {
   contractSha256: string;
   /** Merge commits in order as summary.json recorded them, when it did. */
   recordedMerges?: string[];
+  /** The worker commit each recorded merge merged, in the same order, when summary.json recorded them. */
+  recordedWorkerCommits?: string[];
 }
 
 const MAX_HISTORY = 10_000;
 
+function trailersMatch(trailers: Map<string, string[]>, run: HistoryRun): boolean {
+  return single(trailers, "Longrun-Run") === run.runId && single(trailers, "Longrun-Contract-Sha256") === run.contractSha256;
+}
+
+/**
+ * Walks back from a merged worker commit through the harness's single-parent session commits of that
+ * worker until it reaches a commit on the integration branch's first-parent chain: the pinned merge
+ * base. Returns it, or the problem.
+ */
+async function pinnedBase(repoDir: string, run: HistoryRun, worker: Worker, merge: string, theirs: string, chain: ReadonlySet<string>): Promise<{ base: string } | { problem: string }> {
+  let c = theirs;
+  for (let i = 0; i < run.contract.budgets.max_sessions_per_worker; i++) {
+    const commit = await readCommit(repoDir, c);
+    const trailers = parseTrailers(commit.message);
+    const [parent] = commit.parents;
+    if (commit.parents.length !== 1 || parent === undefined) {
+      return { problem: `worker commit ${c} merged in ${merge} has ${commit.parents.length} parent(s): the harness makes every worker commit itself, with exactly one` };
+    }
+    if (commit.committer !== LONGRUN_COMMITTER || !trailersMatch(trailers, run) || single(trailers, "Longrun-Worker") !== worker.id || single(trailers, "Longrun-Session") === null) {
+      return { problem: `worker commit ${c} merged in ${merge} was not made by this run's harness for worker ${worker.id}` };
+    }
+    if (chain.has(parent)) return { base: parent };
+    c = parent;
+  }
+  return { problem: `worker commit ${theirs} merged in ${merge} does not start from the integration branch within ${run.contract.budgets.max_sessions_per_worker} session commit(s)` };
+}
+
 /**
  * Re-verifies an integration branch from git alone, trusting nothing the run wrote to disk except the
- * contract (whose hash the caller has checked): every first-parent commit from head back to the base
- * must be a two-parent longrun merge commit carrying this run's id, a worker id from the contract and
- * the contract's hash; what it changed against its first parent, and what the merged worker commit
- * changed since it branched off, must both pass checkOwnership for that worker (owned paths, no
- * reserved paths, symlinks or submodules). A direct commit, a foreign merge or unowned work is a
- * problem. Returns the problems, empty when there are none.
+ * contract (whose hash the caller has checked). Every commit is read from its hash-checked object.
+ * Every first-parent commit from head back to the base must be a longrun merge commit with exactly two
+ * parents, this run's id, a worker id from the contract and the contract's hash. Its second parent must
+ * be a chain of single-parent longrun commits of that worker starting from a commit on the first-parent
+ * chain at or before the first parent: that commit is the pinned merge base. The merge's tree must equal
+ * what merge-tree makes of the two parents with that base, and mergeProblems must find nothing. A direct
+ * commit, a foreign merge, worker history the harness did not make or unowned work is a problem.
+ * Returns the problems, empty when there are none.
  */
 export async function verifyRunHistory(repoDir: string, run: HistoryRun): Promise<string[]> {
-  const problems: string[] = [];
+  try {
+    return await historyProblems(repoDir, run);
+  } catch (err) {
+    if (err instanceof GitError) return [`the integration branch cannot be read safely: ${err.message}`];
+    throw err;
+  }
+}
+
+async function historyProblems(repoDir: string, run: HistoryRun): Promise<string[]> {
   assertSha(run.head);
   assertSha(run.baseCommit);
   const ancestor = await git(["merge-base", "--is-ancestor", run.baseCommit, run.head], { cwd: repoDir });
   if (ancestor.code !== 0) return [`the integration branch does not descend from the base commit ${run.baseCommit}`];
   const workers = new Map(run.contract.workers.map((w) => [w.id, w]));
-  const chain: string[] = [];
+  const merges: Array<{ sha: string; tree: string; p1: string; p2: string; worker: Worker }> = [];
   let c = run.head;
   for (let steps = 0; c !== run.baseCommit; steps++) {
-    if (steps >= MAX_HISTORY) {
-      problems.push(`the integration branch has more than ${MAX_HISTORY} commits after the base`);
-      break;
+    if (steps >= MAX_HISTORY) return [`the integration branch has more than ${MAX_HISTORY} commits after the base`];
+    const commit = await readCommit(repoDir, c);
+    const [p1, p2] = commit.parents;
+    if (commit.parents.length !== 2 || !p1 || !p2) {
+      return [`commit ${c} on the integration branch is not a longrun merge commit (${commit.parents.length} parent(s)): something committed on the branch directly`];
     }
-    const show = await gitOk(["show", "-s", "--no-show-signature", "--format=%P%x00%B", "--end-of-options", c], { cwd: repoDir });
-    const [parentLine = "", message = ""] = show.split("\0");
-    const parents = parentLine.split(" ").filter((p) => p.length > 0);
-    const [p1, p2] = parents;
-    if (parents.length !== 2 || !p1 || !p2) {
-      problems.push(`commit ${c} on the integration branch is not a longrun merge commit (${parents.length} parent(s)): something committed on the branch directly`);
-      break;
-    }
-    const trailers = parseTrailers(message);
+    const trailers = parseTrailers(commit.message);
     const workerId = single(trailers, "Longrun-Worker");
     const worker = workerId !== null ? workers.get(workerId) : undefined;
-    if (single(trailers, "Longrun-Run") !== run.runId || single(trailers, "Longrun-Contract-Sha256") !== run.contractSha256 || !worker) {
-      problems.push(`merge commit ${c} was not made by this run's harness for a worker in the approved contract (its Longrun-Run, Longrun-Worker or Longrun-Contract-Sha256 trailer does not match)`);
-      break;
+    if (commit.committer !== LONGRUN_COMMITTER || !trailersMatch(trailers, run) || !worker) {
+      return [`merge commit ${c} was not made by this run's harness for a worker in the approved contract (its committer, Longrun-Run, Longrun-Worker or Longrun-Contract-Sha256 trailer does not match)`];
     }
-    const mergeBase = await gitOk(["merge-base", "--end-of-options", p1, p2], { cwd: repoDir });
-    for (const [what, from, to] of [
-      ["the merge", p1, c],
-      [`worker commit ${p2}`, mergeBase, p2],
-    ] as const) {
-      const violations = checkOwnership(worker, await changedPaths(repoDir, from, to), { round: 0, session: 0 });
-      for (const v of violations) problems.push(`${what} in ${c} has ${v.reason} changes for worker ${worker.id}: ${v.paths.join(", ")}`);
-    }
-    chain.push(c);
+    merges.push({ sha: c, tree: commit.tree, p1, p2, worker });
     c = p1;
   }
-  if (problems.length === 0 && run.recordedMerges !== undefined) {
-    const actual = chain.reverse();
-    if (actual.join(",") !== run.recordedMerges.join(",")) {
-      problems.push(`the integration branch's merges (${actual.length}) are not the ones summary.json recorded (${run.recordedMerges.length})`);
-    }
+  merges.reverse();
+
+  const problems: string[] = [];
+  // Commits on the first-parent chain so far, oldest first: the only possible pinned merge bases.
+  const chain = new Set([run.baseCommit]);
+  for (const m of merges) {
+    const pinned = await pinnedBase(repoDir, run, m.worker, m.sha, m.p2, chain);
+    if ("problem" in pinned) return [...problems, pinned.problem];
+    const recomputed = await mergeTree(repoDir, m.p1, m.p2, pinned.base);
+    if (!recomputed.ok) problems.push(`merge commit ${m.sha} merges parents that conflict with merge base ${pinned.base} (${recomputed.conflicts.join(", ")})`);
+    else if (recomputed.tree !== m.tree) problems.push(`merge commit ${m.sha} has tree ${m.tree}, but merging its parents with merge base ${pinned.base} gives ${recomputed.tree}`);
+    problems.push(...(await mergeProblems(repoDir, m.worker, { base: pinned.base, ours: m.p1, theirs: m.p2, merged: m.sha })));
+    chain.add(m.sha);
+  }
+  if (problems.length === 0 && run.recordedMerges !== undefined && merges.map((m) => m.sha).join(",") !== run.recordedMerges.join(",")) {
+    problems.push(`the integration branch's merges (${merges.length}) are not the ones summary.json recorded (${run.recordedMerges.length})`);
+  }
+  if (problems.length === 0 && run.recordedWorkerCommits !== undefined && merges.map((m) => m.p2).join(",") !== run.recordedWorkerCommits.join(",")) {
+    problems.push("the integration branch merges worker commits other than the ones summary.json recorded");
   }
   return problems;
 }

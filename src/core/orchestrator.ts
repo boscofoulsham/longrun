@@ -19,9 +19,9 @@ import { runAgentSession } from "./session.ts";
 import type { SessionHooks, SessionOutcome } from "./session.ts";
 import { evaluate } from "./evaluator.ts";
 import { exists, json, writeAtomic } from "./fs.ts";
-import { changedPaths, commitAll, git, gitOk, headCommit, moveBranch, resolveRef } from "./git.ts";
+import { changedTreePaths, commitTree, git, gitOk, moveBranch, resolveRef, verifiedTree, worktreeTree } from "./git.ts";
 import { synthesiseHandoff, takeHandoff } from "./handoff.ts";
-import { IntegrityError, RunGuard, harnessMergeMessage, sha256 } from "./integrity.ts";
+import { IntegrityError, RunGuard, harnessMergeMessage, mergeProblems, sha256, workerCommitMessage } from "./integrity.ts";
 import { checkOwnership, validateOwnershipLayout } from "./ownership.ts";
 import { buildWorkerPrompt, newFenceNonce, workerSystemPrompt } from "./prompts.ts";
 import type { WorkerFeedbackItem } from "./prompts.ts";
@@ -35,7 +35,7 @@ export { evaluateRun } from "./evaluate-run.ts";
 export { mergeRun } from "./merge-run.ts";
 export type { MergeOptions } from "./merge-run.ts";
 
-export const DEFAULT_SESSION_TIMEOUT_MS = 30 * 60_000;
+const DEFAULT_SESSION_TIMEOUT_MS = 30 * 60_000;
 
 export interface SessionEvent {
   kind: "session";
@@ -67,21 +67,39 @@ export interface BuildOptions {
    * What the planner spent, from plan(). Recorded into the budget tracker as role "planner" before the first
    * worker session, so it shows in costByRole.planner and the totals and counts against max_cost_usd and max_tokens.
    */
-  planner?: { costUsd: number; inputTokens: number; outputTokens: number; durationMs: number; sessions: number };
+  planner?: { costUsd: number; inputTokens: number; outputTokens: number; cacheTokens?: number; durationMs: number; sessions: number };
   /** Structured progress, one event per finished session, for callers that show tokens and cost. `log` is unaffected. */
   onEvent?: (e: SessionEvent) => void;
   /** Cost estimate for backends that report no cost. Defaults to the price table in trace/cost.ts. */
   estimateCost?: (model: string, usage: Usage) => number | undefined;
+  /**
+   * Interrupts the run (Ctrl-C): no new session or check starts, running ones are aborted through their
+   * AgentRequest.signal and runCheck signal, worktrees are cleaned up and the run ends with status
+   * "failed" and stopReason "interrupted".
+   */
+  signal?: AbortSignal;
 }
 
 /** Thrown by the budget check before a session; caught by runBuild, which stops the run. */
-export class BudgetStopError extends Error {
+class BudgetStopError extends Error {
   readonly reason: BudgetStop;
   constructor(reason: BudgetStop) {
     super(`budget exhausted: ${reason}`);
     this.name = "BudgetStopError";
     this.reason = reason;
   }
+}
+
+/** Thrown once the build's signal is aborted, at the next point the run can stop cleanly; caught by runBuild. */
+class InterruptedError extends Error {
+  constructor() {
+    super("the run was interrupted");
+    this.name = "InterruptedError";
+  }
+}
+
+function throwIfInterrupted(ctx: RunContext): void {
+  if (ctx.opts.signal?.aborted) throw new InterruptedError();
 }
 
 /** "20261209-114500-a1b2" style: UTC date-time plus 4 hex. */
@@ -136,7 +154,7 @@ export async function runPool<T>(items: readonly T[], limit: number, fn: (item: 
 }
 
 /** The commands of the checks covering a worker's deliverables, in contract order, without repeats. */
-export function commandsForWorker(contract: Contract, workerId: string): string[] {
+function commandsForWorker(contract: Contract, workerId: string): string[] {
   const mine = new Set(contract.deliverables.filter((d) => d.owner === workerId).map((d) => d.id));
   return [...new Set(contract.checks.filter((c) => c.deliverables.some((d) => mine.has(d))).map((c) => c.run))];
 }
@@ -165,6 +183,8 @@ interface RunContext {
   root: SpanHandle;
   budget: BudgetTracker;
   hooks: SessionHooks;
+  /** Worker sessions that can run at once in the level being built. */
+  concurrency: { workers: number };
   guard: RunGuard;
   summary: RunSummary;
   /** The round in progress, recorded in the summary when it ends (or when the run stops part way). */
@@ -206,20 +226,28 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
   const workDir = await makeWorkDir(runId);
 
   // Snapshot before the first untrusted step: from here on nothing outside the harness may change these.
-  const guard = await RunGuard.create(repoDir, baseCommit);
+  const guard = await RunGuard.create(repoDir, baseCommit, { runId });
   guard.expectBranch(integrationBranch, baseCommit);
   guard.expectFile(contractPath, contractSha256);
 
   const budget = new BudgetTracker(contract.budgets, now, startedAtMs);
-  if (opts.planner) budget.addRole("planner", opts.planner);
+  // cacheTokens is optional at this boundary: plan sidecars written before it existed lack it.
+  if (opts.planner) budget.addRole("planner", { ...opts.planner, cacheTokens: opts.planner.cacheTokens ?? 0 });
   const evaluatorTexts = new Map<string, string>();
+  // Worker sessions that can run at once in the current dependency level, for the per-session spend cap.
+  const concurrency = { workers: 1 };
   const hooks: SessionHooks = {
     now,
     estimateCost: opts.estimateCost ?? estimateCostUsd,
     beforeSession: () => {
+      if (opts.signal?.aborted) throw new InterruptedError();
       const reason = budget.exceeded();
       if (reason) throw new BudgetStopError(reason);
     },
+    // Each session's spend cap: what is left of the run's budget, shared by the sessions that can run at
+    // once (the workers of a level, bounded by parallel; the evaluator runs alone).
+    sessionBudgetUsd: (req) => budget.remainingCostUsd() / (req.role === "worker" ? concurrency.workers : 1),
+    ...(opts.signal ? { signal: opts.signal } : {}),
     afterSession: (o: SessionOutcome) => {
       budget.record(o.req.role, {
         costUsd: o.costUsd,
@@ -272,6 +300,7 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
     root,
     budget,
     hooks,
+    concurrency,
     guard,
     current: null,
     worktrees: new Map(),
@@ -309,6 +338,10 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
     if (err instanceof BudgetStopError) {
       ctx.summary.status = "budget_exhausted";
       ctx.summary.stopReason = err.reason;
+    } else if (err instanceof InterruptedError) {
+      ctx.summary.status = "failed";
+      ctx.summary.stopReason = "interrupted";
+      await progress("interrupted: running sessions and checks were stopped");
     } else if (err instanceof IntegrityError) {
       ctx.summary.status = "failed";
       ctx.summary.stopReason = "integrity";
@@ -442,16 +475,19 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
     for (const level of dependencyLevels(contract.workers, todo)) {
       const from = integrationHead(ctx);
       const accepted = new Map<string, string>();
-      await runPool(level, ctx.opts.parallel ?? contract.workers.length, async (worker) => {
+      const parallel = ctx.opts.parallel ?? contract.workers.length;
+      ctx.concurrency.workers = Math.max(1, Math.min(parallel, level.length));
+      await runPool(level, parallel, async (worker) => {
         const feedback = previous ? feedbackFor(contract, previous, worker.id) : [];
         const out = await runWorkerRound(ctx, rr, worker, round, from, lastHandoffs.get(worker.id) ?? null, feedback);
         if (out.lastHandoff) lastHandoffs.set(worker.id, out.lastHandoff);
         if (out.acceptedCommit) accepted.set(worker.id, out.acceptedCommit);
       });
+      throwIfInterrupted(ctx);
       // Merge in contract order within the level, so the result does not depend on which worker finished first.
       for (const worker of level) {
         const commit = accepted.get(worker.id);
-        if (commit) await mergeAccepted(ctx, rr, worker.id, commit, round);
+        if (commit) await mergeAccepted(ctx, rr, worker, commit, round, from);
       }
     }
     sortRound(contract, rr);
@@ -465,6 +501,8 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
       repoDir: ctx.repoDir,
       commit: head,
       checks: contract.checks,
+      env: contract.check_env,
+      ...(ctx.opts.signal ? { signal: ctx.opts.signal } : {}),
       workDir: ctx.workDir,
       label: `r${round}`,
       guard: ctx.guard,
@@ -474,6 +512,8 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
       round,
       onRun: (run) => rr.checks.push(run),
     });
+    // Checks cut short by an interrupt prove nothing: record what ran, then stop.
+    throwIfInterrupted(ctx);
     await writeAtomic(join(ctx.runDir, "checks", `r${round}.json`), json(rr.checks));
     await ctx.progress(`round ${round}: checks ${rr.checks.map((c) => `${c.checkId} ${c.passed ? "pass" : "fail"}`).join(", ")}`);
 
@@ -497,6 +537,7 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
     });
     await ctx.guard.verify(`the evaluator (round ${round})`);
     await writeEvaluatorText(ctx, round);
+    throwIfInterrupted(ctx);
 
     rr.verdicts = ev.verdicts;
     rr.evaluatorOk = ev.ok;
@@ -519,18 +560,24 @@ async function buildLoop(ctx: RunContext): Promise<{ status: RunSummary["status"
 
 /**
  * Merges one accepted worker commit, by sha, into the integration commit the harness holds in memory,
- * then moves the integration branch with a compare-and-swap. Verifies first that nothing moved the
- * worker's branch since its commit was accepted.
+ * with the merge base pinned to `from`, the integration commit the worker's worktree was created from.
+ * Before moving the integration branch (with a compare-and-swap) it checks the merge tree to tree:
+ * what it changes must be owned by the worker and lie inside the worker's accepted work, so a merge can
+ * never revert another worker's work. Verifies first that nothing moved the worker's branch since its
+ * commit was accepted.
  */
-async function mergeAccepted(ctx: RunContext, rr: RoundRecord, workerId: string, commit: string, round: number): Promise<void> {
+async function mergeAccepted(ctx: RunContext, rr: RoundRecord, worker: Worker, commit: string, round: number, from: string): Promise<void> {
+  const workerId = worker.id;
   await ctx.guard.verify(`the workers' sessions, before merging ${workerId}`);
   const ours = integrationHead(ctx);
   const message = harnessMergeMessage({ runId: ctx.runId, workerId, round, contractSha256: ctx.contractSha256 });
-  const merged = await mergeCommits(ctx.repoDir, ours, commit, message);
+  const merged = await mergeCommits(ctx.repoDir, ours, commit, message, from);
   if (!merged.ok) {
     await ctx.progress(`round ${round}: could not merge ${workerId}, conflicts in ${merged.conflicts.join(", ")}; its work is not merged`);
     return;
   }
+  const problems = await mergeProblems(ctx.repoDir, worker, { base: from, ours, theirs: commit, merged: merged.commit });
+  if (problems.length > 0) throw new IntegrityError(`merging ${workerId}`, problems);
   try {
     await moveBranch(ctx.repoDir, ctx.integrationBranch, merged.commit, ours);
   } catch (err) {
@@ -652,6 +699,8 @@ async function runWorkerRound(
     const { result, costUsd } = await runAgentSession(req, { ...ctx.hooks, backend: opts.backend, tracer: opts.tracer, parent: ctx.root, round });
     // Before any harness git command in the worktree: config, other branches and run files unchanged.
     await ctx.guard.verify(`session ${req.sessionKey}`);
+    // An interrupted session's work is not accepted: the run stops here.
+    throwIfInterrupted(ctx);
 
     const problems: string[] = [];
     if (!result.ok) problems.push(result.error ?? "the session failed");
@@ -661,24 +710,28 @@ async function runWorkerRound(
     const sessionHandoff = taken.handoff ?? synthesiseHandoff(result);
     await writeAtomic(join(ctx.runDir, "handoffs", `${worker.id}-r${round}-s${session}.json`), json(sessionHandoff));
 
-    // Work discarded because the session broke the git rules (left its branch, rewrote history).
-    let discarded = await ensureOnBranch(wt, branch, sessionStart);
-
-    await commitAll(wt.path, `longrun: ${worker.id} round ${round} session ${session}`, wt.gitDir);
-    let head = await headCommit(wt.path, wt.gitDir);
-    if (head !== sessionStart && (await git(["merge-base", "--is-ancestor", sessionStart, head], { cwd: ctx.repoDir })).code !== 0) {
-      await resetWorktree(wt, sessionStart);
-      head = sessionStart;
-      discarded = "the session rewrote history behind its starting commit; its work was discarded";
-    }
+    // Work discarded because the session left its branch.
+    const discarded = await ensureOnBranch(wt, branch, sessionStart);
     if (discarded) problems.push(discarded);
-    const changes = head === sessionStart ? [] : await changedPaths(ctx.repoDir, sessionStart, head);
+
+    // Only the worktree's content counts. Whatever commits the session made, with whatever parents, are
+    // dropped: the harness makes its own commit of the verified tree on top of the session's start.
+    const startTree = await verifiedTree(ctx.repoDir, sessionStart);
+    const tree = await worktreeTree(wt.path, wt.gitDir);
+    const changes = await changedTreePaths(ctx.repoDir, startTree, tree);
     const sessionViolations = checkOwnership(worker, changes, { round, session });
     const rejected = sessionViolations.length > 0;
-    if (rejected) await resetWorktree(wt, sessionStart);
     const acceptedNow = !rejected && changes.length > 0;
-    if (acceptedNow) accepted = true;
-    tip = acceptedNow ? head : sessionStart;
+    let head = sessionStart;
+    if (acceptedNow) {
+      head = await commitTree(ctx.repoDir, tree, [sessionStart], workerCommitMessage({ runId: ctx.runId, workerId: worker.id, round, session, contractSha256: ctx.contractSha256 }));
+      accepted = true;
+    }
+    // reset --hard moves the branch (HEAD is on it, see ensureOnBranch) to the harness's commit, or back
+    // to the start. Ignored files such as installed dependencies stay unless the work was rejected.
+    await gitOk(["reset", "--hard", "--quiet", head], { cwd: wt.path, gitDir: wt.gitDir });
+    if (rejected) await gitOk(["clean", "-ffdx", "--quiet"], { cwd: wt.path, gitDir: wt.gitDir });
+    tip = head;
     ctx.guard.expectBranch(branch, tip);
     opts.onEvent?.({ ...sessionEvent(req.sessionKey, "worker", costUsd, result), accepted: acceptedNow });
 

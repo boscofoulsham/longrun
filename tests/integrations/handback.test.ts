@@ -19,7 +19,7 @@ workers:
   - { id: parser, role: parser, owns: ["src/**"], brief: Build it }
 `);
 
-const zero: RoleCost = { costUsd: 0, inputTokens: 0, outputTokens: 0, sessions: 0, durationMs: 0 };
+const zero: RoleCost = { costUsd: 0, inputTokens: 0, outputTokens: 0, cacheTokens: 0, sessions: 0, durationMs: 0 };
 const run = (checkId: string, command: string, passed: boolean, over: Partial<CheckRun> = {}): CheckRun => ({
   checkId, command, exitCode: passed ? 0 : 1, passed, timedOut: false, durationMs: 1234, outputTail: "", ...over,
 });
