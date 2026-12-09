@@ -1,0 +1,187 @@
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createReplayBackend, loadRecording } from "../../src/backends/replay.ts";
+import { withRecorder } from "../../src/backends/recorder.ts";
+import { createScriptedBackend } from "../../src/backends/scripted.ts";
+import type { AgentBackend, AgentResult } from "../../src/backends/types.ts";
+import { ZERO_USAGE } from "../../src/backends/types.ts";
+import { ScriptSchema } from "../../src/recording/format.ts";
+import { git, makeRepo, req, rmDir, tmpDir } from "./helpers.ts";
+
+const meta = { name: "demo", source: "scripted" as const, model: "scripted", goal: "test goal", longrunVersion: "0.1.0" };
+
+function fixedBackend(result: Partial<AgentResult>, edit?: (cwd: string) => void): AgentBackend {
+  return {
+    name: "fixed",
+    provider: "test",
+    async run(r) {
+      edit?.(r.cwd);
+      return { ok: true, finalText: "", model: "m", usage: { ...ZERO_USAGE }, numTurns: 1, durationMs: 5, toolCalls: [], ...result };
+    },
+  };
+}
+
+describe("recorder and replay", () => {
+  let repo: string;
+  let rec: string;
+  beforeEach(() => {
+    repo = makeRepo();
+    rec = path.join(tmpDir(), "rec");
+  });
+  afterEach(() => {
+    rmDir(repo);
+    rmDir(path.dirname(rec));
+  });
+
+  const script = ScriptSchema.parse({
+    "planner:s1": { finalText: "plan", numTurns: 2, inputTokens: 11, outputTokens: 7, costUsd: 0.02 },
+    "worker:a:r1:s1": {
+      finalText: "built it",
+      writes: { "src/new.txt": "new\n", "seed.txt": "changed\n", "src/old.txt": null },
+      toolCalls: [{ name: "Write", args: '{"file_path":"src/new.txt"}', endOffsetMs: 40 }],
+      durationMs: 1234,
+    },
+  });
+
+  function state(dir: string): Record<string, string | null> {
+    const out: Record<string, string | null> = {};
+    for (const f of ["seed.txt", "src/new.txt", "src/old.txt"]) {
+      const p = path.join(dir, f);
+      out[f] = existsSync(p) ? readFileSync(p, "utf8") : null;
+    }
+    return out;
+  }
+
+  it("round trips: scripted through the recorder, repo reset, replay gives the same files and results", async () => {
+    const recorder = withRecorder(createScriptedBackend(script), rec, meta);
+    const r1 = await recorder.run(req(repo, { role: "planner", sessionKey: "planner:s1", tools: "read" }));
+    const r2 = await recorder.run(req(repo));
+    await recorder.finish();
+    const after = state(repo);
+    expect(after).toEqual({ "seed.txt": "changed\n", "src/new.txt": "new\n", "src/old.txt": null });
+    // The recorder leaves the index as it found it.
+    expect(git(repo, "diff", "--cached", "--name-only")).toBe("");
+
+    const { manifest, sessions } = await loadRecording(rec);
+    expect(manifest).toMatchObject({ format: "longrun.recording/v1", name: "demo", source: "scripted", backend: "scripted", goal: "test goal" });
+    expect([...sessions.keys()]).toEqual(["planner:s1", "worker:a:r1:s1"]);
+    expect(sessions.get("planner:s1")?.patch).toBe("");
+    expect(sessions.get("worker:a:r1:s1")?.patch).toContain("src/new.txt");
+
+    git(repo, "reset", "-q", "--hard");
+    git(repo, "clean", "-fdq");
+    expect(state(repo)).toEqual({ "seed.txt": "seed\n", "src/new.txt": null, "src/old.txt": "old\n" });
+
+    const replay = createReplayBackend(rec);
+    expect(replay).toMatchObject({ name: "replay", provider: "replay" });
+    const p1 = await replay.run(req(repo, { role: "planner", sessionKey: "planner:s1", tools: "read" }));
+    const p2 = await replay.run(req(repo));
+    expect(state(repo)).toEqual(after);
+    expect(p1).toEqual(r1);
+    expect(p2).toEqual(r2);
+  });
+
+  it("replay returns replay_missing for an unknown key", async () => {
+    await withRecorder(createScriptedBackend(script), rec, meta).run(req(repo, { sessionKey: "planner:s1" }));
+    const res = await createReplayBackend(rec).run(req(repo, { sessionKey: "worker:zzz:r1:s1" }));
+    expect(res).toMatchObject({ ok: false, error: "replay_missing" });
+    expect(res.finalText).toContain("worker:zzz:r1:s1");
+  });
+
+  it("replay returns replay_patch_failed when the patch does not apply", async () => {
+    const recorder = withRecorder(createScriptedBackend(script), rec, meta);
+    await recorder.run(req(repo));
+    git(repo, "reset", "-q", "--hard");
+    git(repo, "clean", "-fdq");
+    writeFileSync(path.join(repo, "seed.txt"), "something else entirely\n");
+    const res = await createReplayBackend(rec).run(req(repo));
+    expect(res).toMatchObject({ ok: false, error: "replay_patch_failed" });
+  });
+
+  it("records binary files and replays them byte for byte", async () => {
+    const bytes = Buffer.from([0, 1, 2, 3, 255, 254, 0, 128]);
+    const backend = fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "blob.bin"), bytes));
+    await withRecorder(backend, rec, meta).run(req(repo));
+    git(repo, "reset", "-q", "--hard");
+    git(repo, "clean", "-fdq");
+    const res = await createReplayBackend(rec).run(req(repo));
+    expect(res.ok).toBe(true);
+    expect(readFileSync(path.join(repo, "blob.bin")).equals(bytes)).toBe(true);
+  });
+
+  it("scrubs keys, tokens, the home directory and the cwd from text and tool args", async () => {
+    const home = os.homedir();
+    const backend = fixedBackend({
+      finalText: `key sk-ant-api03-AbC_123-xyz and ghp_abcDEF123 and github_pat_11AAA_bbb and gho_zzz1 in ${repo}/src and ${home}/notes`,
+      toolCalls: [{ name: "Bash", args: JSON.stringify({ command: `cat ${repo}/a ${home}/b sk-ant-zzz` }), ok: true, startOffsetMs: 0, endOffsetMs: 1 }],
+    });
+    const returned = await withRecorder(backend, rec, meta).run(req(repo));
+    expect(returned.finalText).toContain("sk-ant-api03"); // the caller still gets the real result
+    const line = readFileSync(path.join(rec, "sessions.jsonl"), "utf8");
+    expect(line).not.toMatch(/sk-ant-|ghp_|github_pat_|gho_/);
+    expect(line).not.toContain(repo);
+    const { sessions } = await loadRecording(rec);
+    const text = sessions.get("worker:a:r1:s1")?.result.finalText ?? "";
+    expect(text).toContain("[redacted]");
+    expect(text).toContain("./src");
+    if (home.length > 1 && !repo.startsWith(home)) expect(text).toContain("~/notes");
+    expect(sessions.get("worker:a:r1:s1")?.result.toolCalls[0]?.args).toContain("cat ./a ~/b [redacted]");
+  });
+
+  it("refuses to record a patch that contains an Anthropic key", async () => {
+    const backend = fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, ".env"), "KEY=sk-ant-api03-secret\n"));
+    const recorder = withRecorder(backend, rec, meta);
+    await expect(recorder.run(req(repo))).rejects.toThrow(/Anthropic key/);
+    await recorder.finish();
+    expect(readFileSync(path.join(rec, "sessions.jsonl"), "utf8")).toBe("");
+    expect(git(repo, "diff", "--cached", "--name-only")).toBe("");
+  });
+
+  it("refuses a duplicate session key within one recording", async () => {
+    const recorder = withRecorder(fixedBackend({}), rec, meta);
+    await recorder.run(req(repo));
+    await expect(recorder.run(req(repo))).rejects.toMatchObject({ code: "record_duplicate" });
+  });
+
+  it("writes the manifest only on the first run", async () => {
+    const recorder = withRecorder(fixedBackend({}), rec, { ...meta, notes: "n" });
+    expect(existsSync(path.join(rec, "manifest.json"))).toBe(false);
+    await recorder.run(req(repo));
+    expect(JSON.parse(readFileSync(path.join(rec, "manifest.json"), "utf8")).notes).toBe("n");
+  });
+
+  it("serialises appends from parallel sessions", async () => {
+    const recorder = withRecorder(fixedBackend({}), rec, meta);
+    const repo2 = makeRepo();
+    try {
+      await Promise.all([recorder.run(req(repo, { sessionKey: "a" })), recorder.run(req(repo2, { sessionKey: "b" }))]);
+      await recorder.finish();
+      expect((await loadRecording(rec)).sessions.size).toBe(2);
+    } finally {
+      rmDir(repo2);
+    }
+  });
+
+  describe("loadRecording validation", () => {
+    it("rejects duplicate keys, bad lines and missing files", async () => {
+      await withRecorder(fixedBackend({}), rec, meta).run(req(repo));
+      const file = path.join(rec, "sessions.jsonl");
+      const line = readFileSync(file, "utf8");
+      appendFileSync(file, line);
+      await expect(loadRecording(rec)).rejects.toThrow(/Duplicate session key/);
+      writeFileSync(file, '{"key":"x"}\n');
+      await expect(loadRecording(rec)).rejects.toThrow(/Invalid session on line 1/);
+      writeFileSync(file, "not json\n");
+      await expect(loadRecording(rec)).rejects.toThrow(/line 1/);
+      await expect(loadRecording(path.join(rec, "nope"))).rejects.toMatchObject({ code: "replay_unreadable" });
+    });
+
+    it("rejects a bad manifest", async () => {
+      await withRecorder(fixedBackend({}), rec, meta).run(req(repo));
+      writeFileSync(path.join(rec, "manifest.json"), '{"format":"other"}');
+      await expect(loadRecording(rec)).rejects.toMatchObject({ code: "replay_invalid" });
+    });
+  });
+});

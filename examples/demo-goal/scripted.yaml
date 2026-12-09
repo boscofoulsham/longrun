@@ -1,0 +1,706 @@
+# Scripted session script for the demo goal. Hand-written agent behaviour, not model output.
+# It is played by the scripted backend through the real harness (plan, build, evaluate, merge) by
+# scripts/make-demo-recording.ts, which writes recording/. The files the "workers" write are a correct
+# implementation of goal.md; the harness's own checks and the held-out acceptance tests judge them.
+planner:s1:
+  finalText: |
+    I read the goal and the repo (README, package.json, samples/metrics.csv). There is no implementation yet, so the work splits cleanly into three modules with a pure core: a parser, the weekly statistics and rendering, and a thin command line on top that needs both. The parser and the summary share only a row shape, which both briefs state, so they can be built in parallel. The command line depends on both.
+
+    ```yaml
+    version: 1
+    goal: Build a command-line tool that turns a CSV of daily product metrics into a weekly summary in
+      Markdown, with tests.
+    status: draft
+    base: HEAD
+    deliverables:
+      - id: csv-parser
+        description: "src/parse.mjs: parses the metrics CSV into rows, validating the header, dates and
+          numbers, and throwing errors that name the line."
+        owner: parser
+      - id: weekly-summary
+        description: "src/summary.mjs: groups rows into Monday or Sunday weeks, totals signups and revenue,
+          averages active users and computes week-on-week revenue change, and renders the Markdown."
+        owner: summary
+      - id: cli-tool
+        description: "src/weekly.mjs: the command line entry point, with usage handling, stderr messages and
+          exit code 2 on any input or usage error."
+        owner: cli
+    checks:
+      - id: parser-tests
+        description: The parser's own tests pass.
+        run: node --test tests/parse.test.mjs
+        deliverables:
+          - csv-parser
+      - id: summary-tests
+        description: The summary module's own tests pass.
+        run: node --test tests/summary.test.mjs
+        deliverables:
+          - weekly-summary
+      - id: cli-tests
+        description: The command line tests pass.
+        run: node --test tests/weekly.test.mjs
+        deliverables:
+          - cli-tool
+      - id: full-suite
+        description: npm test passes across the whole repo.
+        run: npm test
+        deliverables:
+          - csv-parser
+          - weekly-summary
+          - cli-tool
+      - id: sample-markdown
+        description: The tool prints one section for each of the five weeks in samples/metrics.csv.
+        run: node src/weekly.mjs samples/metrics.csv | grep -c '^## Week starting' | grep -qx 5
+        deliverables:
+          - weekly-summary
+          - cli-tool
+      - id: sunday-weeks
+        description: --week-start sunday starts the first week on the Sunday before the first sample row.
+        run: node src/weekly.mjs samples/metrics.csv --week-start sunday | grep -q '^## Week starting
+          2026-01-04$'
+        deliverables:
+          - cli-tool
+      - id: missing-file-exit
+        description: A missing input file exits with code 2.
+        run: node src/weekly.mjs samples/does-not-exist.csv 2>/dev/null; test $? -eq 2
+        deliverables:
+          - cli-tool
+    workers:
+      - id: parser
+        role: CSV parser and its tests
+        owns:
+          - src/parse.mjs
+          - tests/parse.test.mjs
+        brief: >-
+          Write src/parse.mjs (ES module, Node built-ins only) and tests/parse.test.mjs (node:test).
+
+          Export parseCsv(text) returning rows { line, date, ms, signups, activeUsers, revenuePence },
+          where ms is the UTC midnight timestamp and revenuePence is whole pence. Export a CsvError
+          class with a numeric line property, and parseIsoDate(text).
+
+          The header must be exactly date,signups,active_users,revenue_gbp. Skip blank lines (including
+          whitespace-only lines), accept CRLF, ignore spaces around values, and allow rows in any order.
+
+          Reject a wrong header or an empty file with a message containing 'header' and the line number,
+          and reject a bad row (wrong field count, impossible date such as 2026-02-30, negative or
+          fractional counts, malformed revenue) with a message containing 'line N' where N is the
+          1-based physical line number, counting blank lines.
+
+          Tests must cover each rejection, the line numbering across blank lines, and leap days. Proven
+          by the parser-tests and full-suite checks.
+      - id: summary
+        role: Weekly grouping, statistics and Markdown rendering, with tests
+        owns:
+          - src/summary.mjs
+          - tests/summary.test.mjs
+        brief: >-
+          Write src/summary.mjs and tests/summary.test.mjs. Do not read files or parse text: take rows
+          shaped { ms, signups, activeUsers, revenuePence } (the parser worker produces them).
+
+          Export summarise(rows, weekStart) returning weeks in date order, each { start (YYYY-MM-DD),
+          signups, revenuePence, averageActive, changePct }, with weekStart 'monday' (default) or
+          'sunday'. changePct compares revenue with the calendar week immediately before, and is null
+          for the first week, after a week with no rows and after a week with zero revenue.
+
+          Export renderMarkdown(weeks) producing exactly the layout in the goal: '# Weekly summary',
+          then for each week '## Week starting <date>' and four bullets (Signups, Revenue as £ with two
+          decimals and no thousands separator, Average active users with one decimal, Revenue change
+          with a sign and one decimal, or n/a). With no weeks it prints 'No data.'.
+
+          Weeks that cross a month or year boundary must stay one week. Tests must cover boundaries,
+          unsorted input, gaps, zero revenue, Sunday weeks and the rounding of changes. Proven by the
+          summary-tests and full-suite checks.
+      - id: cli
+        role: Command line entry point and its tests
+        owns:
+          - src/weekly.mjs
+          - tests/weekly.test.mjs
+        depends_on:
+          - parser
+          - summary
+        brief: >-
+          Write src/weekly.mjs and tests/weekly.test.mjs using the merged src/parse.mjs and
+          src/summary.mjs (read them first; do not edit them).
+
+          Usage: node src/weekly.mjs <input.csv> [--week-start monday|sunday]. Print the Markdown to
+          stdout and exit 0. On a missing or unreadable file, a CsvError, or bad usage (no file, unknown
+          option, bad --week-start value) print one line starting 'error: ' to stderr, print nothing to
+          stdout and exit 2.
+
+          Export parseArgs and run(argv, readText) so the logic can be tested without a child process,
+          and add a few tests that spawn the real command. Proven by the cli-tests, full-suite,
+          sample-markdown, sunday-weeks and missing-file-exit checks.
+    budgets:
+      max_cost_usd: 3
+      max_tokens: 3000000
+      max_wall_minutes: 30
+      max_rounds: 3
+      max_turns_per_session: 40
+      max_sessions_per_worker: 2
+    models: {}
+    memory:
+      read: []
+    ```
+  numTurns: 4
+  toolCalls:
+    - name: Read
+      args: '{"file_path":"README.md"}'
+      ok: true
+    - name: Read
+      args: '{"file_path":"samples/metrics.csv"}'
+      ok: true
+    - name: Glob
+      args: '{"pattern":"**/*"}'
+      ok: true
+worker:parser:r1:s1:
+  writes:
+    src/parse.mjs: |
+      // Parses the daily metrics CSV into rows. Pure functions, no I/O.
+      export const HEADER = ["date", "signups", "active_users", "revenue_gbp"];
+
+      /** A problem with the input. `line` is 1-based and counts blank lines. */
+      export class CsvError extends Error {
+        constructor(message, line) {
+          super(message);
+          this.name = "CsvError";
+          this.line = line;
+        }
+      }
+
+      /** Returns the UTC midnight timestamp for a real YYYY-MM-DD date, or null. */
+      export function parseIsoDate(text) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+        if (!m) return null;
+        const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+        const ms = Date.UTC(year, month - 1, day);
+        const d = new Date(ms);
+        // Date.UTC rolls 30 February over to March, so check the round trip.
+        if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) return null;
+        return ms;
+      }
+
+      function parseCount(text, name, line) {
+        if (!/^\d+$/.test(text)) throw new CsvError(`line ${line}: ${name} must be a non-negative integer, got "${text}"`, line);
+        return Number(text);
+      }
+
+      /** Revenue in whole pence, so sums are exact. */
+      function parsePence(text, line) {
+        if (!/^\d+(\.\d+)?$/.test(text)) {
+          throw new CsvError(`line ${line}: revenue_gbp must be a non-negative number, got "${text}"`, line);
+        }
+        return Math.round(Number(text) * 100);
+      }
+
+      /**
+       * @param {string} text the whole file
+       * @returns {{ line: number, date: string, ms: number, signups: number, activeUsers: number, revenuePence: number }[]}
+       */
+      export function parseCsv(text) {
+        const lines = text.split(/\r?\n/);
+        const rows = [];
+        let sawHeader = false;
+        for (let i = 0; i < lines.length; i++) {
+          const raw = lines[i];
+          if (raw.trim() === "") continue;
+          const line = i + 1;
+          const fields = raw.split(",").map((f) => f.trim());
+          if (!sawHeader) {
+            if (fields.length !== HEADER.length || fields.some((f, k) => f !== HEADER[k])) {
+              throw new CsvError(`bad header on line ${line}: expected ${HEADER.join(",")}`, line);
+            }
+            sawHeader = true;
+            continue;
+          }
+          if (fields.length !== HEADER.length) {
+            throw new CsvError(`line ${line}: expected ${HEADER.length} fields, found ${fields.length}`, line);
+          }
+          const [date, signups, activeUsers, revenue] = fields;
+          const ms = parseIsoDate(date);
+          if (ms === null) throw new CsvError(`line ${line}: date must be a real YYYY-MM-DD date, got "${date}"`, line);
+          rows.push({
+            line,
+            date,
+            ms,
+            signups: parseCount(signups, "signups", line),
+            activeUsers: parseCount(activeUsers, "active_users", line),
+            revenuePence: parsePence(revenue, line),
+          });
+        }
+        if (!sawHeader) throw new CsvError("bad header on line 1: the file has no header row", 1);
+        return rows;
+      }
+    tests/parse.test.mjs: |
+      import { test } from "node:test";
+      import assert from "node:assert/strict";
+      import { CsvError, parseCsv, parseIsoDate } from "../src/parse.mjs";
+
+      const HEADER = "date,signups,active_users,revenue_gbp";
+
+      test("parses rows and converts revenue to pence", () => {
+        const rows = parseCsv(`${HEADER}\n2026-01-05,10,100,12.5\n2026-01-06,0,7,3\n`);
+        assert.equal(rows.length, 2);
+        assert.deepEqual(
+          { date: rows[0].date, signups: rows[0].signups, activeUsers: rows[0].activeUsers, revenuePence: rows[0].revenuePence },
+          { date: "2026-01-05", signups: 10, activeUsers: 100, revenuePence: 1250 },
+        );
+        assert.equal(rows[1].revenuePence, 300);
+      });
+
+      test("ignores blank lines, CRLF endings and spaces, and keeps real line numbers", () => {
+        const rows = parseCsv(`${HEADER}\r\n\r\n  \r\n 2026-01-05 , 1 , 2 , 3 \r\n`);
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].line, 4);
+        assert.equal(rows[0].signups, 1);
+      });
+
+      test("a header with no rows gives no rows", () => {
+        assert.deepEqual(parseCsv(`${HEADER}\n`), []);
+      });
+
+      test("rejects a wrong header and an empty file, naming line 1", () => {
+        for (const text of ["date,signups\n", "", "\n\n"]) {
+          assert.throws(() => parseCsv(text), (err) => err instanceof CsvError && /header/.test(err.message) && err.line >= 1);
+        }
+        assert.throws(() => parseCsv("a,b,c,d\n"), /bad header on line 1/);
+      });
+
+      test("names the line of a bad row, counting blank lines", () => {
+        const text = `${HEADER}\n2026-01-05,1,1,1\n\n2026-01-07,abc,1,1\n`;
+        assert.throws(() => parseCsv(text), (err) => err instanceof CsvError && err.line === 4 && /line 4/.test(err.message));
+      });
+
+      test("rejects impossible dates, bad numbers and wrong field counts", () => {
+        const bad = ["2026-02-30,1,1,1", "05/01/2026,1,1,1", "2026-01-05,-1,1,1", "2026-01-05,1,1.5,1", "2026-01-05,1,1,£5", "2026-01-05,1,1,", "2026-01-05,1,1", "2026-01-05,1,1,1,1"];
+        for (const row of bad) {
+          assert.throws(() => parseCsv(`${HEADER}\n${row}\n`), (err) => err instanceof CsvError && err.line === 2, row);
+        }
+      });
+
+      test("parseIsoDate accepts leap days only in leap years", () => {
+        assert.notEqual(parseIsoDate("2028-02-29"), null);
+        assert.equal(parseIsoDate("2026-02-29"), null);
+        assert.equal(parseIsoDate("2026-13-01"), null);
+        assert.equal(parseIsoDate("2026-1-1"), null);
+      });
+    .longrun-handoff.json: |
+      {
+        "status": "done",
+        "summary": "Wrote src/parse.mjs and tests/parse.test.mjs. node --test tests/parse.test.mjs passes (7 tests).",
+        "remaining": [],
+        "notes_for_next": ""
+      }
+  finalText: Parser and its tests are written and passing. Handoff written.
+  numTurns: 6
+  toolCalls:
+    - name: Write
+      args: '{"file_path":"src/parse.mjs"}'
+      ok: true
+    - name: Write
+      args: '{"file_path":"tests/parse.test.mjs"}'
+      ok: true
+    - name: Bash
+      args: '{"command":"node --test tests/parse.test.mjs"}'
+      ok: true
+worker:summary:r1:s1:
+  writes:
+    src/summary.mjs: |
+      // Groups parsed rows into weeks and renders the Markdown summary. Pure functions, no I/O.
+      const DAY_MS = 86_400_000;
+
+      export const WEEK_STARTS = ["monday", "sunday"];
+
+      /** UTC midnight of the first day of the week containing `ms`. */
+      export function weekStartMs(ms, weekStart) {
+        const dayOfWeek = new Date(ms).getUTCDay(); // 0 is Sunday
+        const back = weekStart === "sunday" ? dayOfWeek : (dayOfWeek + 6) % 7;
+        return ms - back * DAY_MS;
+      }
+
+      /**
+       * @param {{ ms: number, signups: number, activeUsers: number, revenuePence: number }[]} rows any order
+       * @param {"monday" | "sunday"} weekStart
+       * @returns weeks in date order. changePct is null when there is nothing to compare with.
+       */
+      export function summarise(rows, weekStart = "monday") {
+        const byStart = new Map();
+        for (const row of rows) {
+          const start = weekStartMs(row.ms, weekStart);
+          const week = byStart.get(start) ?? { startMs: start, signups: 0, revenuePence: 0, activeSum: 0, days: 0 };
+          week.signups += row.signups;
+          week.revenuePence += row.revenuePence;
+          week.activeSum += row.activeUsers;
+          week.days += 1;
+          byStart.set(start, week);
+        }
+        const ordered = [...byStart.values()].sort((a, b) => a.startMs - b.startMs);
+        return ordered.map((week) => {
+          // Compare with the calendar week just before, not the previous week that has data.
+          const previous = byStart.get(week.startMs - 7 * DAY_MS);
+          const changePct =
+            previous && previous.revenuePence > 0
+              ? ((week.revenuePence - previous.revenuePence) / previous.revenuePence) * 100
+              : null;
+          return {
+            start: new Date(week.startMs).toISOString().slice(0, 10),
+            signups: week.signups,
+            revenuePence: week.revenuePence,
+            averageActive: week.activeSum / week.days,
+            changePct,
+          };
+        });
+      }
+
+      export function formatChange(changePct) {
+        if (changePct === null) return "n/a";
+        const text = changePct.toFixed(1);
+        if (Number(text) === 0) return "0.0%";
+        return `${changePct > 0 ? "+" : ""}${text}%`;
+      }
+
+      export function formatPounds(pence) {
+        return `£${(pence / 100).toFixed(2)}`;
+      }
+
+      export function renderMarkdown(weeks) {
+        const out = ["# Weekly summary"];
+        if (weeks.length === 0) out.push("", "No data.");
+        for (const week of weeks) {
+          out.push(
+            "",
+            `## Week starting ${week.start}`,
+            "",
+            `- Signups: ${week.signups}`,
+            `- Revenue: ${formatPounds(week.revenuePence)}`,
+            `- Average active users: ${week.averageActive.toFixed(1)}`,
+            `- Revenue change: ${formatChange(week.changePct)}`,
+          );
+        }
+        return `${out.join("\n")}\n`;
+      }
+    tests/summary.test.mjs: |
+      import { test } from "node:test";
+      import assert from "node:assert/strict";
+      import { formatChange, formatPounds, renderMarkdown, summarise, weekStartMs } from "../src/summary.mjs";
+
+      const day = (iso) => Date.parse(`${iso}T00:00:00Z`);
+      const row = (iso, signups, activeUsers, revenuePence) => ({ ms: day(iso), signups, activeUsers, revenuePence });
+
+      test("weekStartMs finds the Monday or Sunday on or before a date", () => {
+        assert.equal(weekStartMs(day("2026-01-07"), "monday"), day("2026-01-05"));
+        assert.equal(weekStartMs(day("2026-01-11"), "monday"), day("2026-01-05"));
+        assert.equal(weekStartMs(day("2026-01-11"), "sunday"), day("2026-01-11"));
+        assert.equal(weekStartMs(day("2026-01-10"), "sunday"), day("2026-01-04"));
+      });
+
+      test("a week crossing a month or year boundary stays one week", () => {
+        const weeks = summarise([row("2025-12-31", 1, 10, 100), row("2026-01-02", 2, 20, 200)]);
+        assert.equal(weeks.length, 1);
+        assert.equal(weeks[0].start, "2025-12-29");
+        assert.equal(weeks[0].signups, 3);
+        assert.equal(weeks[0].revenuePence, 300);
+        assert.equal(weeks[0].averageActive, 15);
+      });
+
+      test("rows can arrive unsorted", () => {
+        const rows = [row("2026-01-13", 1, 1, 200), row("2026-01-05", 1, 1, 100)];
+        const weeks = summarise(rows);
+        assert.deepEqual(weeks.map((w) => w.start), ["2026-01-05", "2026-01-12"]);
+        assert.equal(weeks[0].changePct, null);
+        assert.equal(weeks[1].changePct, 100);
+      });
+
+      test("the change compares with the calendar week before, so a gap gives null", () => {
+        const weeks = summarise([row("2026-01-05", 1, 1, 100), row("2026-01-19", 1, 1, 200)]);
+        assert.deepEqual(weeks.map((w) => w.changePct), [null, null]);
+      });
+
+      test("the change is null after a week with zero revenue", () => {
+        const weeks = summarise([row("2026-01-05", 1, 1, 0), row("2026-01-12", 1, 1, 500)]);
+        assert.equal(weeks[1].changePct, null);
+      });
+
+      test("Sunday weeks start on Sunday", () => {
+        const weeks = summarise([row("2026-01-10", 1, 1, 100), row("2026-01-11", 1, 1, 100)], "sunday");
+        assert.deepEqual(weeks.map((w) => w.start), ["2026-01-04", "2026-01-11"]);
+      });
+
+      test("formatChange signs and rounds", () => {
+        assert.equal(formatChange(null), "n/a");
+        assert.equal(formatChange(14.265306), "+14.3%");
+        assert.equal(formatChange(-50), "-50.0%");
+        assert.equal(formatChange(0), "0.0%");
+        assert.equal(formatChange(0.004), "0.0%");
+        assert.equal(formatChange(-0.004), "0.0%");
+      });
+
+      test("formatPounds uses two decimals and no separator", () => {
+        assert.equal(formatPounds(1240564), "£12405.64");
+        assert.equal(formatPounds(0), "£0.00");
+      });
+
+      test("renderMarkdown prints the exact layout", () => {
+        const weeks = summarise([row("2026-01-05", 35, 150, 35050), row("2026-01-12", 40, 151, 40050)]);
+        assert.equal(
+          renderMarkdown(weeks),
+          `# Weekly summary
+
+      ## Week starting 2026-01-05
+
+      - Signups: 35
+      - Revenue: £350.50
+      - Average active users: 150.0
+      - Revenue change: n/a
+
+      ## Week starting 2026-01-12
+
+      - Signups: 40
+      - Revenue: £400.50
+      - Average active users: 151.0
+      - Revenue change: +14.3%
+      `,
+        );
+      });
+
+      test("renderMarkdown with no weeks says No data.", () => {
+        assert.equal(renderMarkdown([]), "# Weekly summary\n\nNo data.\n");
+      });
+    .longrun-handoff.json: |
+      {
+        "status": "done",
+        "summary": "Wrote src/summary.mjs and tests/summary.test.mjs. node --test tests/summary.test.mjs passes (10 tests).",
+        "remaining": [],
+        "notes_for_next": ""
+      }
+  finalText: Summary module and its tests are written and passing. Handoff written.
+  numTurns: 6
+  toolCalls:
+    - name: Write
+      args: '{"file_path":"src/summary.mjs"}'
+      ok: true
+    - name: Write
+      args: '{"file_path":"tests/summary.test.mjs"}'
+      ok: true
+    - name: Bash
+      args: '{"command":"node --test tests/summary.test.mjs"}'
+      ok: true
+worker:cli:r1:s1:
+  writes:
+    src/weekly.mjs: |
+      // Command line entry point: node src/weekly.mjs <input.csv> [--week-start monday|sunday]
+      import { readFileSync } from "node:fs";
+      import process from "node:process";
+      import { pathToFileURL } from "node:url";
+      import { CsvError, parseCsv } from "./parse.mjs";
+      import { WEEK_STARTS, renderMarkdown, summarise } from "./summary.mjs";
+
+      const USAGE = "usage: node src/weekly.mjs <input.csv> [--week-start monday|sunday]";
+
+      class UsageError extends Error {}
+
+      export function parseArgs(argv) {
+        let file = null;
+        let weekStart = "monday";
+        for (let i = 0; i < argv.length; i++) {
+          const arg = argv[i];
+          if (arg === "--week-start") {
+            const value = argv[++i];
+            if (!WEEK_STARTS.includes(value)) throw new UsageError(`--week-start must be monday or sunday. ${USAGE}`);
+            weekStart = value;
+          } else if (arg.startsWith("-")) {
+            throw new UsageError(`unknown option ${arg}. ${USAGE}`);
+          } else if (file === null) {
+            file = arg;
+          } else {
+            throw new UsageError(`only one input file is allowed. ${USAGE}`);
+          }
+        }
+        if (file === null) throw new UsageError(USAGE);
+        return { file, weekStart };
+      }
+
+      /** Returns { code, stdout, stderr } so the tests do not need a child process for every case. */
+      export function run(argv, readText = (path) => readFileSync(path, "utf8")) {
+        try {
+          const { file, weekStart } = parseArgs(argv);
+          let text;
+          try {
+            text = readText(file);
+          } catch (err) {
+            throw new CsvError(`cannot read ${file}: ${err.code ?? err.message}`, 0);
+          }
+          return { code: 0, stdout: renderMarkdown(summarise(parseCsv(text), weekStart)), stderr: "" };
+        } catch (err) {
+          if (err instanceof CsvError || err instanceof UsageError) {
+            return { code: 2, stdout: "", stderr: `error: ${err.message}\n` };
+          }
+          throw err;
+        }
+      }
+
+      if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+        const result = run(process.argv.slice(2));
+        process.stdout.write(result.stdout);
+        process.stderr.write(result.stderr);
+        process.exitCode = result.code;
+      }
+    tests/weekly.test.mjs: |
+      import { test } from "node:test";
+      import assert from "node:assert/strict";
+      import { spawnSync } from "node:child_process";
+      import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+      import { tmpdir } from "node:os";
+      import { join } from "node:path";
+      import { fileURLToPath } from "node:url";
+      import { parseArgs, run } from "../src/weekly.mjs";
+
+      const CLI = fileURLToPath(new URL("../src/weekly.mjs", import.meta.url));
+      const HEADER = "date,signups,active_users,revenue_gbp";
+
+      test("parseArgs reads the file and the week start", () => {
+        assert.deepEqual(parseArgs(["a.csv"]), { file: "a.csv", weekStart: "monday" });
+        assert.deepEqual(parseArgs(["a.csv", "--week-start", "sunday"]), { file: "a.csv", weekStart: "sunday" });
+      });
+
+      test("parseArgs rejects bad usage", () => {
+        for (const argv of [[], ["a.csv", "b.csv"], ["a.csv", "--nope"], ["a.csv", "--week-start"], ["a.csv", "--week-start", "friday"]]) {
+          assert.throws(() => parseArgs(argv), /usage|--week-start|option|input file/);
+        }
+      });
+
+      test("run returns the Markdown for a valid file", () => {
+        const result = run(["x.csv"], () => `${HEADER}\n2026-01-05,3,10,20\n`);
+        assert.equal(result.code, 0);
+        assert.match(result.stdout, /^# Weekly summary\n\n## Week starting 2026-01-05\n/);
+        assert.equal(result.stderr, "");
+      });
+
+      test("run reports a bad row with its line number and exit code 2", () => {
+        const result = run(["x.csv"], () => `${HEADER}\n2026-01-05,3,10,20\n\n2026-01-07,x,1,1\n`);
+        assert.equal(result.code, 2);
+        assert.equal(result.stdout, "");
+        assert.match(result.stderr, /^error: line 4:/);
+      });
+
+      test("run reports an unreadable file", () => {
+        const result = run(["missing.csv"], () => {
+          throw Object.assign(new Error("nope"), { code: "ENOENT" });
+        });
+        assert.equal(result.code, 2);
+        assert.match(result.stderr, /^error: cannot read missing\.csv/);
+      });
+
+      test("the command line prints the summary and exits 0", () => {
+        const dir = mkdtempSync(join(tmpdir(), "weekly-test-"));
+        try {
+          const file = join(dir, "m.csv");
+          writeFileSync(file, `${HEADER}\n2026-01-10,1,10,5\n2026-01-11,2,20,5\n`);
+          const monday = spawnSync(process.execPath, [CLI, file], { encoding: "utf8" });
+          assert.equal(monday.status, 0);
+          assert.equal(monday.stdout.match(/^## /gm).length, 1);
+          const sunday = spawnSync(process.execPath, [CLI, file, "--week-start", "sunday"], { encoding: "utf8" });
+          assert.equal(sunday.status, 0);
+          assert.equal(sunday.stdout.match(/^## /gm).length, 2);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      });
+
+      test("the command line exits 2 with a message on stderr for a missing file", () => {
+        const result = spawnSync(process.execPath, [CLI, "/nonexistent/metrics.csv"], { encoding: "utf8" });
+        assert.equal(result.status, 2);
+        assert.equal(result.stdout, "");
+        assert.match(result.stderr, /^error: /);
+      });
+    .longrun-handoff.json: |
+      {
+        "status": "done",
+        "summary": "Wrote src/weekly.mjs and tests/weekly.test.mjs on top of the merged parser and summary modules. node --test tests/weekly.test.mjs passes (7 tests) and npm test passes (24 tests).",
+        "remaining": [],
+        "notes_for_next": ""
+      }
+  finalText: Command line and its tests are written; the full suite passes. Handoff written.
+  numTurns: 7
+  toolCalls:
+    - name: Read
+      args: '{"file_path":"src/parse.mjs"}'
+      ok: true
+    - name: Read
+      args: '{"file_path":"src/summary.mjs"}'
+      ok: true
+    - name: Write
+      args: '{"file_path":"src/weekly.mjs"}'
+      ok: true
+    - name: Write
+      args: '{"file_path":"tests/weekly.test.mjs"}'
+      ok: true
+    - name: Bash
+      args: '{"command":"npm test"}'
+      ok: true
+evaluator:r1:s1:
+  finalText: |
+    I re-ran each check in a fresh checkout and read the diff for anything the checks would not catch.
+
+    ```json
+    {
+      "items": [
+        {
+          "id": "parser-tests",
+          "verdict": "pass",
+          "evidence": "node --test tests/parse.test.mjs: 7 tests, 0 failures. The tests cover the header, impossible dates, bad numbers, wrong field counts and line numbering across blank lines.",
+          "notes_for_worker": ""
+        },
+        {
+          "id": "summary-tests",
+          "verdict": "pass",
+          "evidence": "node --test tests/summary.test.mjs: 10 tests, 0 failures. Month and year boundaries, gaps, zero revenue and Sunday weeks are all tested.",
+          "notes_for_worker": ""
+        },
+        {
+          "id": "cli-tests",
+          "verdict": "pass",
+          "evidence": "node --test tests/weekly.test.mjs: 7 tests, 0 failures, including two that spawn the real command.",
+          "notes_for_worker": ""
+        },
+        {
+          "id": "full-suite",
+          "verdict": "pass",
+          "evidence": "npm test: 24 tests, 0 failures.",
+          "notes_for_worker": ""
+        },
+        {
+          "id": "sample-markdown",
+          "verdict": "pass",
+          "evidence": "The sample file prints five '## Week starting' sections, from 2026-01-05 to 2026-02-02.",
+          "notes_for_worker": ""
+        },
+        {
+          "id": "sunday-weeks",
+          "verdict": "pass",
+          "evidence": "With --week-start sunday the first heading is 'Week starting 2026-01-04'.",
+          "notes_for_worker": ""
+        },
+        {
+          "id": "missing-file-exit",
+          "verdict": "pass",
+          "evidence": "A missing file prints 'error: cannot read samples/does-not-exist.csv: ENOENT' to stderr, nothing to stdout, and exits 2.",
+          "notes_for_worker": ""
+        }
+      ],
+      "summary": "All seven checks pass in my own run as well as the harness's. The diff touches only owned files and the three modules keep to the row shape in the briefs."
+    }
+    ```
+  numTurns: 9
+  toolCalls:
+    - name: Bash
+      args: '{"command":"npm test"}'
+      ok: true
+    - name: Bash
+      args: '{"command":"node src/weekly.mjs samples/metrics.csv --week-start sunday"}'
+      ok: true
+    - name: Bash
+      args: '{"command":"node src/weekly.mjs samples/does-not-exist.csv"}'
+      ok: true
+    - name: Read
+      args: '{"file_path":"src/summary.mjs"}'
+      ok: true
