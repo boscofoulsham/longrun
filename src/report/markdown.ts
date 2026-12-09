@@ -77,7 +77,7 @@ export function formatTokens(n: number): string {
 
 /** Agent-written text is untrusted: one line, no em dashes. */
 export function oneLine(text: string): string {
-  return text.replace(/—/g, "-").replace(/\s+/g, " ").trim();
+  return text.replace(/\u2014/g, "-").replace(/\s+/g, " ").trim();
 }
 
 function cell(text: string): string {

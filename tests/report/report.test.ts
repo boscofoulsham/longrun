@@ -89,13 +89,13 @@ describe("renderMarkdown", () => {
     const { summary, spans } = await loaded();
     const plain = spans.map((s) => ({ ...s, attributes: { ...s.attributes, "longrun.cost_estimated": undefined } }));
     const md = renderMarkdown(summary, plain);
-    expect(md).not.toContain("—");
+    expect(md).not.toContain("\u2014");
     expect(md).not.toContain("(est.)");
   });
 
   it("strips em dashes from agent text and copes with no spans or merge", async () => {
     const { summary } = await loaded();
-    const s: RunSummary = { ...summary, goal: "a — b", merge: undefined };
+    const s: RunSummary = { ...summary, goal: "a \u2014 b", merge: undefined };
     const md = renderMarkdown(s, []);
     expect(md).toContain("Goal: a - b");
     expect(md).toContain("No trace spans were found");
