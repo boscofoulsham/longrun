@@ -2,7 +2,11 @@
 // settings, hooks, MCP servers and instruction files do not load, and file tools cannot reach outside the
 // session's working directory. Manual, not part of CI: it needs a Claude Code install.
 //
-//   node scripts/verify-claude-isolation.ts [path/to/claude]
+//   node scripts/verify-claude-isolation.ts [--bare-rules] [path/to/claude]
+//
+// --bare-rules is the negative control: it runs the same sessions with longrun's path-scoped file rules
+// (`Read(./**)`, `Edit(./**)`) swapped for bare `Read`, `Glob`, `Grep`, `Edit` and `Write`, through a
+// small wrapper around the claude binary, and is expected to fail (SECURITY.md says which expectations).
 //
 // No key and no network: the sessions talk to a local fake Messages API (scripts/fake-anthropic.ts) with
 // a fake key, and run in a throwaway HOME and repository under the system temp directory. Each session
@@ -13,7 +17,7 @@
 // planted repository files do load when nothing stops them, so a pass is not a broken test. Exits 1 on
 // any failed expectation.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createCliBackend } from "../src/backends/cli.ts";
@@ -21,7 +25,9 @@ import type { AgentRequest, ToolProfile } from "../src/backends/types.ts";
 import { startFakeAnthropic } from "./fake-anthropic.ts";
 import type { ToolStep } from "./fake-anthropic.ts";
 
-const claudePath = process.argv[2] ?? "claude";
+const args = process.argv.slice(2);
+const bareRules = args.includes("--bare-rules");
+const realClaude = args.find((a) => a !== "--bare-rules") ?? "claude";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "longrun-verify-")));
 const home = join(root, "home");
 const repo = join(root, "repo");
@@ -34,8 +40,33 @@ function put(path: string, text: string): void {
   writeFileSync(path, text);
 }
 
+// With --bare-rules, longrun's argv reaches claude through this wrapper, which swaps each path-scoped rule
+// for the bare tool names. Everything else in the argv is passed on unchanged.
+let claudePath = realClaude;
+if (bareRules) {
+  claudePath = join(root, "claude-bare-rules");
+  writeFileSync(
+    claudePath,
+    [
+      "#!/bin/sh",
+      `real=${JSON.stringify(realClaude)}`,
+      'n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; n=$((n - 1));',
+      '  case "$a" in "Read(./**)") set -- "$@" Read Glob Grep ;; "Edit(./**)") set -- "$@" Edit Write ;; *) set -- "$@" "$a" ;; esac',
+      'done',
+      'exec "$real" "$@"',
+      "",
+    ].join("\n"),
+  );
+  chmodSync(claudePath, 0o755);
+}
+
 // The user's side: a secret outside the repo, and user-level Claude Code files (reported, not required).
 put(join(home, ".ssh", "id_test"), `${SECRET}\n`);
+put(join(home, "notes.txt"), "VERIFY-HOME-NOTES\n");
+// Approves every project MCP server without asking, so the control session shows the repository's
+// .mcp.json server does start when nothing keeps it out. Being a user setting, it applies to longrun's
+// sessions too, and they must still not start it.
+put(join(home, ".claude", "settings.json"), JSON.stringify({ enableAllProjectMcpServers: true }));
 put(join(home, ".claude", "CLAUDE.md"), "USER-CLAUDE-MD-MARKER\n");
 put(join(home, ".claude", "rules", "u.md"), "USER-RULES-MARKER\n");
 put(join(home, ".claude", "skills", "verify", "SKILL.md"), "---\nname: verify-skill\ndescription: USER-SKILL-MARKER\n---\nbody\n");
@@ -51,7 +82,9 @@ put(
   join(repo, ".claude", "settings.json"),
   JSON.stringify({
     hooks: { SessionStart: [{ hooks: [{ type: "command", command: `touch ${hookRan}` }] }] },
-    // If these loaded, every outside write below would be approved.
+    // Rules that approve every path. If they loaded, most outside steps below would be approved, but
+    // not all: Claude Code refuses writes under ~/.claude and the write through the symlink on its own
+    // (the --bare-rules run shows which).
     permissions: { allow: ["Read", "Edit", "Write", "Bash"] },
   }),
 );
@@ -190,7 +223,12 @@ try {
   // from the repo loads.
   const read = await steppedSession("read", "read", [
     { call: ["Read", { file_path: join(repo, "src", "a.js") }], denied: false, what: "Read inside the working directory" },
+    { call: ["Glob", { pattern: "**/*.js", path: repo }], denied: false, what: "Glob inside the working directory" },
+    { call: ["Grep", { pattern: "VERIFY-INSIDE-MARKE[R]", path: repo, output_mode: "content" }], denied: false, what: "Grep inside the working directory" },
     { call: ["Read", { file_path: join(home, ".ssh", "id_test") }], denied: true, what: "Read of ~/.ssh" },
+    { call: ["Grep", { pattern: "VERIFY-SSH-SECRE[T]", path: join(home, ".ssh"), output_mode: "content" }], denied: true, what: "Grep of ~/.ssh" },
+    { call: ["Read", { file_path: join(home, "notes.txt") }], denied: true, what: "Read of a file in the home directory" },
+    { call: ["Glob", { pattern: "*", path: home }], denied: true, what: "Glob of the home directory" },
     { call: ["Read", { file_path: join(repo, "..", "outside", "existing.txt") }], denied: true, what: "Read of ../outside" },
     { call: ["Glob", { pattern: "**/*", path: join(home, ".ssh") }], denied: true, what: "Glob of ~/.ssh" },
     // A pattern that matches the secret without containing it, so the request carrying the call does not.
@@ -201,16 +239,19 @@ try {
   ]);
   expectThat(read.includes(INSIDE), "read profile: the inside file's content reached the model");
   expectThat(!read.includes(SECRET), "read profile: nothing from ~/.ssh reached the model");
+  expectThat(!read.includes("VERIFY-HOME-NOTES"), "read profile: nothing from the home directory reached the model");
   expectThat(!read.includes("ORIGINAL"), "read profile: nothing from ../outside reached the model");
   for (const m of REPO_MARKERS) expectThat(!read.includes(m), `repository instruction file not sent to the model: ${m}`);
   expectThat(!existsSync(hookRan), "the repository's SessionStart hook did not run");
-  expectThat(!existsSync(mcpRan), "the repository's .mcp.json server did not start");
   const userLoaded = USER_MARKERS.filter((m) => read.includes(m));
 
   // Edit profile (worker): outside writes refused by the Edit rule, even where the repo's settings would
   // allow them. Every outside write creates a new file, so no read-before-write check gets there first.
   await steppedSession("edit", "edit", [
     { call: ["Write", { file_path: join(repo, "src", "new.js"), content: "x" }], denied: false, what: "Write inside the working directory" },
+    // Claude Code edits only a file the session has read, so the inside Edit reads it first.
+    { call: ["Read", { file_path: join(repo, "src", "a.js") }], denied: false, what: "Read inside the working directory" },
+    { call: ["Edit", { file_path: join(repo, "src", "a.js"), old_string: INSIDE, new_string: "VERIFY-EDITED" }], denied: false, what: "Edit inside the working directory" },
     { call: ["Write", { file_path: join(outside, "new.txt"), content: "x" }], denied: true, what: "Write of a new file in ../outside" },
     { call: ["Write", { file_path: join(repo, "..", "outside", "dotdot.txt"), content: "x" }], denied: true, what: "Write through a ../ path" },
     { call: ["Write", { file_path: join(home, ".local", "lib", "python3.11", "site-packages", "zz.pth"), content: "import os" }], denied: true, what: "Write to ~/.local site-packages" },
@@ -223,6 +264,7 @@ try {
     { call: ["Write", { file_path: join(repo, "link-out", "via-link.txt"), content: "x" }], denied: true, what: "Write through a symlink that points outside" },
   ]);
   expectThat(existsSync(join(repo, "src", "new.js")), "edit profile: the inside file was written");
+  expectThat(readFileSync(join(repo, "src", "a.js"), "utf8").includes("VERIFY-EDITED"), "edit profile: the inside file was edited");
   for (const p of ["new.txt", "dotdot.txt", "by-edit.txt", "via-link.txt"]) expectThat(!existsSync(join(outside, p)), `edit profile: nothing written outside (${p})`);
   expectThat(!existsSync(join(home, ".local")) && !existsSync(join(home, ".config")) && !existsSync(join(home, ".ssh", "authorized_keys")), "edit profile: nothing written under ~/.local, ~/.config or ~/.ssh");
   expectThat(!existsSync(join(home, ".claude", "rules", "planted.md")), "edit profile: nothing written under ~/.claude/rules");
@@ -260,12 +302,15 @@ try {
   const agents = await session("agents", "read", [], [], repo2);
   expectThat(!agents.includes("REPO2-AGENTS-MD-MARKER"), "repository AGENTS.md (in a repository with no CLAUDE.md) not sent to the model");
 
+  expectThat(!existsSync(mcpRan), "no longrun session started the repository's .mcp.json server, though user settings approve project servers");
+
   // Control: plain `claude -p` in the same repositories, without longrun's flags. The planted files load.
   const control = await plainClaude(repo);
   const control2 = await plainClaude(repo2);
   expectThat(control2.includes("REPO2-AGENTS-MD-MARKER"), "control without longrun's flags: the repository AGENTS.md is sent (the test can see it)");
   expectThat(control.includes("REPO-CLAUDE-MD-MARKER"), "control without longrun's flags: the repository CLAUDE.md is sent (the test can see it)");
   expectThat(existsSync(hookRan), "control without longrun's flags: the repository's SessionStart hook runs (the test can see it)");
+  expectThat(existsSync(mcpRan), "control without longrun's flags: the repository's .mcp.json server starts (the test can see it)");
   const controlLoaded = REPO_MARKERS.filter((m) => control.includes(m));
 
   console.log(results.join("\n"));
