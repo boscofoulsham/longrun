@@ -28,7 +28,7 @@ It also writes `<contract>.plan.json` beside the contract: what planning cost (t
 | `--goal-file <path>` | Read the goal from a file. Give exactly one of the two. |
 | `--out <path>` | Where to write the contract (default `<repo>/contract.yaml`). |
 | `--workers <n>` | Most workers the planner may use, 1 to 16. |
-| `--max-cost-usd <usd>` | Spend cap for planning (default 1, above 0 and at most 100). Each planner session, the retry included, is capped at what is left of it, passed to Claude Code as `--max-budget-usd` (`cli`) or `maxBudgetUsd` (`sdk`). It is separate from the contract's `max_cost_usd`: the planner's actual spend is recorded in the plan sidecar and counts against the contract's budgets at `build`. |
+| `--max-cost-usd <usd>` | Spend cap for planning (default 1, above 0 and at most 100). Each planner session, the retry included, is capped at what is left of it, passed to Claude Code as `--max-budget-usd` (`cli`) or `maxBudgetUsd` (`sdk`). It is separate from the contract's `max_cost_usd`: the planner's actual spend is recorded in the plan sidecar and counts against the contract's budgets at `build`. Ctrl-C aborts the planner session and starts no retry. |
 | `--yes` | Approve without asking. |
 | `--strict` | Refuse approval when any check already passes on the base commit. |
 | `--skip-baseline` | Do not run the checks on the base commit first. Use it when they are slow, need services, or the base cannot be checked out. |

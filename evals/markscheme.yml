@@ -1,4 +1,4 @@
-# longrun's own eval suite, run in CI by markscheme (boscofoulsham/markscheme@v1).
+# longrun's own eval suite, run in CI by markscheme v1 (boscofoulsham/markscheme, pinned by commit SHA).
 #
 # Each case runs one scenario from examples/scenarios/ through the real orchestrator: real git, real
 # worktrees, real acceptance checks, real ownership enforcement. Only the agents are scripted: their

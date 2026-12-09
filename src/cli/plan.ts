@@ -97,7 +97,15 @@ export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<P
     };
     if (opts.maxWorkers !== undefined) planOpts.maxWorkers = opts.maxWorkers;
     planOpts.maxBudgetUsd = opts.maxCostUsd ?? DEFAULT_PLAN_BUDGET_USD;
-    planned = await plan(planOpts);
+    const { interruptOnSignals } = await import("./build.ts");
+    const controller = new AbortController();
+    planOpts.signal = controller.signal;
+    const removeHandlers = interruptOnSignals(controller, out);
+    try {
+      planned = await plan(planOpts);
+    } finally {
+      removeHandlers();
+    }
   } finally {
     await tracer.flush();
     await backend.finish();

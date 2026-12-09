@@ -135,6 +135,15 @@ describe("plan", () => {
     expect(tracer.spans.every((s) => s.ended)).toBe(true);
   });
 
+  it("passes the abort signal to the planner and starts no retry once aborted", async () => {
+    const controller = new AbortController();
+    const base = fakePlanner([yamlReply(OVERLAPPING), yamlReply(EXAMPLE_CONTRACT)]);
+    const backend = { ...base, run: async (req: AgentRequest) => { controller.abort(); return base.run(req); } };
+    await expect(plan({ repoDir: repo, goal: "g", backend, tracer: recordingTracer(), model: "m", signal: controller.signal })).rejects.toThrow(/interrupted/);
+    expect(base.requests).toHaveLength(1);
+    expect(base.requests[0]?.signal).toBe(controller.signal);
+  });
+
   it("retries once with the validation errors when the first contract is invalid", async () => {
     const backend = fakePlanner([yamlReply(OVERLAPPING), yamlReply(EXAMPLE_CONTRACT)]);
     const out = await plan({ repoDir: repo, goal: "g", backend, tracer: recordingTracer(), model: "m", maxBudgetUsd: 1 });

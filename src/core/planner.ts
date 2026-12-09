@@ -29,6 +29,8 @@ export interface PlanOptions {
   hooks?: SessionHooks;
   /** Budget for planning in US dollars. The planner runs one session at a time, so each session's cap (AgentRequest.maxBudgetUsd) is what is left of it. */
   maxBudgetUsd?: number;
+  /** Aborts the planner session; no retry is started after an abort. */
+  signal?: AbortSignal;
 }
 
 /** The body of the first ```yaml (or ```yml) fenced block, or null if there is none. */
@@ -94,12 +96,14 @@ export async function plan(opts: PlanOptions): Promise<PlanResult> {
   let issues: string[] = [];
   try {
     for (let attempt = 1; attempt <= 2; attempt++) {
+      if (opts.signal?.aborted) throw new ContractError("planning was interrupted", ["interrupted before the planner finished"]);
       // A fresh fence tag per prompt, so text in the repo cannot know how to close it.
       const nonce = newFenceNonce();
       const req: AgentRequest = {
         role: "planner",
         agentName: "planner",
         sessionKey: `planner:s${attempt}`,
+        ...(opts.signal ? { signal: opts.signal } : {}),
         cwd: opts.repoDir,
         systemPrompt: plannerSystemPrompt(nonce),
         prompt: buildPlannerPrompt({ goal: opts.goal, files, totalFiles: tracked.length, maxWorkers, retry, nonce }),
