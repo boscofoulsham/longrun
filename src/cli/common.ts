@@ -113,7 +113,9 @@ export function summariseRun(summary: RunSummary, out: Output, title = "Result")
   out.line(`  status:   ${ok ? out.pass(summary.status) : out.fail(summary.status)} (${summary.stopReason})`);
   out.line(`  rounds:   ${summary.rounds.length}`);
   out.line(
-    `  cost:     ${formatCost(summary.totals.costUsd)} (${formatTokens(summary.totals.inputTokens)} in, ${formatTokens(summary.totals.outputTokens)} out)`,
+    summary.backend === "relay"
+      ? "  cost:     unreported (relay: the answering agents report no usage)"
+      : `  cost:     ${formatCost(summary.totals.costUsd)} (${formatTokens(summary.totals.inputTokens)} in, ${formatTokens(summary.totals.outputTokens)} out)`,
   );
   out.line(`  duration: ${formatDuration(summary.durationMs)}`);
   out.line(`  branch:   ${summary.integrationBranch}`);
