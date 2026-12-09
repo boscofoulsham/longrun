@@ -1,7 +1,7 @@
 // Backend over the Claude Agent SDK. The SDK is not a dependency of longrun: it is imported only on first use.
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
 import { BackendError } from "./types.ts";
-import { SessionAccumulator, toolsFor } from "./tools.ts";
+import { SessionAccumulator, agentEnv, builtInTools, toolsFor } from "./tools.ts";
 
 export type QueryFn = (params: { prompt: string; options: Record<string, unknown> }) => AsyncIterable<unknown>;
 
@@ -22,7 +22,7 @@ async function loadQuery(): Promise<QueryFn> {
   return query as QueryFn;
 }
 
-export function createSdkBackend(opts: { query?: QueryFn; mcpServers?: Record<string, unknown> } = {}): AgentBackend {
+export function createSdkBackend(opts: { query?: QueryFn; mcpServers?: Record<string, unknown>; extraEnv?: Record<string, string> } = {}): AgentBackend {
   let query: QueryFn | undefined = opts.query;
   return {
     name: "sdk",
@@ -51,12 +51,16 @@ export function createSdkBackend(opts: { query?: QueryFn; mcpServers?: Record<st
         cwd: req.cwd,
         model: req.model,
         maxTurns: req.maxTurns,
-        systemPrompt: req.systemPrompt,
-        tools: allowed,
+        // Append to Claude Code's own prompt, as the CLI backend's --append-system-prompt does.
+        systemPrompt: { type: "preset", preset: "claude_code", append: req.systemPrompt },
+        // `tools` names the built-in tools that exist; the rule strings (Bash(cmd:*)) only pre-approve.
+        tools: builtInTools(allowed),
         allowedTools: allowed,
         disallowedTools: disallowed,
         permissionMode: "dontAsk",
         abortController: controller,
+        // An allowlisted environment: no GitHub tokens, cloud keys or other secrets.
+        env: agentEnv(process.env, opts.extraEnv),
       };
       if (opts.mcpServers) options["mcpServers"] = opts.mcpServers;
 

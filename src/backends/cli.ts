@@ -2,7 +2,7 @@
 import { spawn } from "node:child_process";
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
 import { BackendError } from "./types.ts";
-import { SessionAccumulator, looksLikeAuthFailure, toolsFor } from "./tools.ts";
+import { SessionAccumulator, agentEnv, builtInTools, looksLikeAuthFailure, toolsFor } from "./tools.ts";
 
 export interface CliBackendOptions {
   claudePath?: string;
@@ -19,7 +19,7 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
     run(req: AgentRequest): Promise<AgentResult> {
       const { allowed, disallowed } = toolsFor(req.tools, req.allowedCommands);
       // --tools limits which built-in tools exist at all; --allowedTools only pre-approves them.
-      const builtIns = [...new Set(allowed.map((t) => t.replace(/\(.*$/s, "")))];
+      const builtIns = builtInTools(allowed);
       const args = [
         "-p",
         "--tools",
@@ -45,22 +45,30 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
       ];
       if (opts.mcpConfig) args.push("--mcp-config", opts.mcpConfig);
 
-      // The dev container sets a base URL for its own use; a child must not inherit it unless asked to.
-      const env: NodeJS.ProcessEnv = { ...process.env };
-      delete env["ANTHROPIC_BASE_URL"];
-      Object.assign(env, opts.extraEnv);
+      // An allowlisted environment: no GitHub tokens, cloud keys or other secrets, and no base URL unless asked for.
+      const env = agentEnv(process.env, opts.extraEnv);
 
       return new Promise<AgentResult>((resolve, reject) => {
         const started = Date.now();
         const acc = new SessionAccumulator(started);
-        const child = spawn(opts.claudePath ?? "claude", args, { cwd: req.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+        // detached makes claude a process group leader, so the whole group can be killed with it.
+        const child = spawn(opts.claudePath ?? "claude", args, { cwd: req.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
         let timedOut = false;
         let aborted = false;
         let settled = false;
         let buffer = "";
         let stderr = "";
 
-        const kill = () => child.kill("SIGKILL");
+        // Kills claude and everything it started in its group. A process that called setsid has left the
+        // group and survives; only a container or cgroup gives a real guarantee (see SECURITY.md).
+        const kill = () => {
+          try {
+            if (child.pid !== undefined && process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
+            else child.kill("SIGKILL");
+          } catch {
+            // The group is already gone.
+          }
+        };
         const onAbort = () => {
           aborted = true;
           kill();
@@ -114,6 +122,9 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
             }
           });
         });
+        // Reap strays when the session ends normally too. This also frees stdout, which a surviving child
+        // would hold open and so delay "close".
+        child.on("exit", kill);
         child.on("close", (code) => {
           settle(() => {
             if (buffer !== "") feed(buffer);

@@ -1,4 +1,4 @@
-import { chmodSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createCliBackend } from "../../src/backends/cli.ts";
@@ -68,6 +68,25 @@ describe("cli backend", () => {
     expect(JSON.parse(readFileSync(out, "utf8")).env.ANTHROPIC_BASE_URL).toBe("http://proxy.invalid");
   });
 
+  it("gives the agent an allowlisted environment, not the parent's secrets", async () => {
+    const names = ["GH_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY", "FOO_SECRET", "ANTHROPIC_API_KEY"];
+    const saved = names.map((n) => process.env[n]);
+    for (const n of names) process.env[n] = `value-of-${n}`;
+    try {
+      await backend("success").run(req(dir));
+    } finally {
+      names.forEach((n, i) => {
+        const v = saved[i];
+        if (v === undefined) delete process.env[n];
+        else process.env[n] = v;
+      });
+    }
+    const { envKeys } = JSON.parse(readFileSync(out, "utf8")) as { envKeys: string[] };
+    for (const n of ["GH_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY", "FOO_SECRET"]) expect(envKeys).not.toContain(n);
+    expect(envKeys).toContain("PATH");
+    expect(envKeys).toContain("ANTHROPIC_API_KEY");
+  });
+
   it("maps a non-success subtype to its error", async () => {
     const res = await backend("max_turns").run(req(dir));
     expect(res).toMatchObject({ ok: false, error: "error_max_turns" });
@@ -104,5 +123,52 @@ describe("cli backend", () => {
 
   it("throws cli_missing when the executable does not exist", async () => {
     await expect(createCliBackend({ claudePath: path.join(dir, "nope") }).run(req(dir))).rejects.toMatchObject({ code: "cli_missing" });
+  });
+
+  describe("process groups", () => {
+    const alive = (pid: number): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const waitDead = async (pid: number): Promise<boolean> => {
+      for (let i = 0; i < 40; i++) {
+        if (!alive(pid)) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return false;
+    };
+
+    it("kills a tool subprocess left behind when the session times out", async () => {
+      const pidfile = path.join(dir, "child.pid");
+      const res = await backend("orphan_hang", { FAKE_CLAUDE_PIDFILE: pidfile }).run(req(dir, { timeoutMs: 500 }));
+      expect(res.error).toBe("timeout");
+      const pid = Number(readFileSync(pidfile, "utf8"));
+      expect(pid).toBeGreaterThan(1);
+      expect(await waitDead(pid)).toBe(true);
+    });
+
+    it("kills a tool subprocess left behind when the session is aborted", async () => {
+      const pidfile = path.join(dir, "child.pid");
+      const ac = new AbortController();
+      const p = backend("orphan_hang", { FAKE_CLAUDE_PIDFILE: pidfile }).run(req(dir, { signal: ac.signal, timeoutMs: 30_000 }));
+      for (let i = 0; i < 100 && !existsSync(pidfile); i++) await new Promise((r) => setTimeout(r, 50));
+      ac.abort();
+      expect((await p).error).toBe("aborted");
+      expect(await waitDead(Number(readFileSync(pidfile, "utf8")))).toBe(true);
+    });
+
+    it("reaps a stray child when the session ends normally, and does not wait for it", async () => {
+      const pidfile = path.join(dir, "child.pid");
+      const started = Date.now();
+      const res = await backend("orphan_exit", { FAKE_CLAUDE_PIDFILE: pidfile }).run(req(dir));
+      expect(res.ok).toBe(true);
+      // The child sleeps for 60 s and would hold stdout open; the group kill frees it at once.
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(await waitDead(Number(readFileSync(pidfile, "utf8")))).toBe(true);
+    });
   });
 });

@@ -114,13 +114,13 @@ describe("recorder and replay", () => {
   it("scrubs keys, tokens, the home directory and the cwd from text and tool args", async () => {
     const home = os.homedir();
     const backend = fixedBackend({
-      finalText: `key sk-ant-api03-AbC_123-xyz and ghp_abcDEF123 and github_pat_11AAA_bbb and gho_zzz1 in ${repo}/src and ${home}/notes`,
+      finalText: `key sk-ant-api03-AbC_123-xyz and ghp_abcDEF123456 and github_pat_11AAA0123456789_bbbCCC and gho_zzz1234567 and ghs_Install0987654 ghu_User01234567 ghr_Refresh01234 sk-proj-AbCdEf0123456789xyz AKIAABCDEFGHIJKLMNOP aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abc.def in ${repo}/src and ${home}/notes`,
       toolCalls: [{ name: "Bash", args: JSON.stringify({ command: `cat ${repo}/a ${home}/b sk-ant-zzz` }), ok: true, startOffsetMs: 0, endOffsetMs: 1 }],
     });
     const returned = await withRecorder(backend, rec, meta).run(req(repo));
     expect(returned.finalText).toContain("sk-ant-api03"); // the caller still gets the real result
     const line = readFileSync(path.join(rec, "sessions.jsonl"), "utf8");
-    expect(line).not.toMatch(/sk-ant-|ghp_|github_pat_|gho_/);
+    expect(line).not.toMatch(/sk-ant-|sk-proj|ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|AKIA|wJalr|eyJhbGci/);
     expect(line).not.toContain(repo);
     const { sessions } = await loadRecording(rec);
     const text = sessions.get("worker:a:r1:s1")?.result.finalText ?? "";
@@ -149,13 +149,83 @@ describe("recorder and replay", () => {
     expect(patch).not.toContain(".longrun");
   });
 
-  it("refuses to record a patch that contains an Anthropic key", async () => {
-    const backend = fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, ".env"), "KEY=sk-ant-api03-secret\n"));
+  it.each([
+    ["an Anthropic key", "KEY=sk-ant-api03-secret1234"],
+    ["an OpenAI key", "OPENAI=sk-proj-AbCdEf0123456789xyzABC"],
+    ["an old-style OpenAI key", "OPENAI=sk-AbCdEf0123456789xyzABCDEF"],
+    ["a GitHub personal token", "T=ghp_abcDEF1234567890abcdef"],
+    ["a GitHub server token", "T=ghs_abcDEF1234567890abcdef"],
+    ["a GitHub user token", "T=ghu_abcDEF1234567890abcdef"],
+    ["a GitHub refresh token", "T=ghr_abcDEF1234567890abcdef"],
+    ["a fine-grained GitHub token", "T=github_pat_11AAAA0123456789_abcdefghij"],
+    ["an AWS access key id", "id=AKIAABCDEFGHIJKLMNOP"],
+    ["an AWS secret", "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"],
+    ["a bearer token", "Authorization: Bearer abcdefghij0123456789.xyz"],
+  ])("refuses to record a patch that contains %s", async (_name, content) => {
+    const backend = fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, ".env"), `${content}\n`));
     const recorder = withRecorder(backend, rec, meta);
-    await expect(recorder.run(req(repo))).rejects.toThrow(/Anthropic key/);
+    await expect(recorder.run(req(repo))).rejects.toMatchObject({ code: "record_secret" });
     await recorder.finish();
     expect(readFileSync(path.join(rec, "sessions.jsonl"), "utf8")).toBe("");
     expect(git(repo, "diff", "--cached", "--name-only")).toBe("");
+  });
+
+  it("does not refuse ordinary text that merely mentions tokens", async () => {
+    const backend = fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "notes.md"), "Use a task-runner. Send `Authorization: Bearer <token>`. See sk-learn and ghp docs.\n"));
+    await withRecorder(backend, rec, meta).run(req(repo));
+  });
+
+  describe("the user's own checkout (planner and evaluator sessions)", () => {
+    const status = () => git(repo, "status", "--porcelain=v2");
+    const arrange = () => {
+      writeFileSync(path.join(repo, "staged.txt"), "staged\n");
+      git(repo, "add", "staged.txt");
+      writeFileSync(path.join(repo, ".env"), "TOKEN=hunter2\n");
+      writeFileSync(path.join(repo, "wip.txt"), "unfinished\n");
+    };
+
+    it("records a read session with an empty patch and leaves index and status exactly as they were", async () => {
+      arrange();
+      const beforeStatus = status();
+      const beforeIndex = git(repo, "diff", "--cached", "--name-only");
+      const recorder = withRecorder(fixedBackend({}), rec, meta);
+      await recorder.run(req(repo, { role: "planner", sessionKey: "planner:s1", tools: "read" }));
+      await recorder.finish();
+      expect(status()).toBe(beforeStatus);
+      expect(git(repo, "diff", "--cached", "--name-only")).toBe(beforeIndex);
+      const text = readFileSync(path.join(rec, "sessions.jsonl"), "utf8");
+      expect(text).not.toContain("hunter2");
+      expect(text).not.toContain("unfinished");
+      expect((await loadRecording(rec)).sessions.get("planner:s1")?.patch).toBe("");
+    });
+
+    it("does the same for a check (evaluator) session", async () => {
+      arrange();
+      const beforeStatus = status();
+      const recorder = withRecorder(fixedBackend({}), rec, meta);
+      await recorder.run(req(repo, { role: "evaluator", sessionKey: "evaluator:r1", tools: "check" }));
+      expect(status()).toBe(beforeStatus);
+    });
+
+    it("fails loudly when a read-only session changes a file", async () => {
+      const recorder = withRecorder(fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "seed.txt"), "tampered\n")), rec, meta);
+      await expect(recorder.run(req(repo, { tools: "read" }))).rejects.toMatchObject({ code: "record_readonly_changed" });
+    });
+
+    it("an edit session in a checkout with staged and untracked files records only its own change, and keeps the user's index", async () => {
+      arrange();
+      const beforeStatus = status();
+      const recorder = withRecorder(fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "seed.txt"), "edited\n")), rec, meta);
+      await recorder.run(req(repo));
+      await recorder.finish();
+      const patch = [...(await loadRecording(rec)).sessions.values()][0]?.patch ?? "";
+      expect(patch).toContain("seed.txt");
+      // The session's own file change shows in the patch; the user's staged and untracked files are in it too,
+      // because an edit session's whole working tree is its output, but the real index is untouched.
+      expect(git(repo, "diff", "--cached", "--name-only").trim()).toBe("staged.txt");
+      expect(status()).not.toBe("");
+      expect(beforeStatus).toContain("staged.txt");
+    });
   });
 
   it("refuses a duplicate session key within one recording", async () => {

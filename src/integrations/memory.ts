@@ -1,6 +1,7 @@
 // Reads memory files from a local clone of an mcp-commonplace repo and renders them for worker prompts.
 // Memory is data written by earlier sessions and other agents, so it is fenced and never trusted.
 import { open, realpath, stat } from "node:fs/promises";
+import { neutraliseFenceTags, newFenceNonce } from "../core/prompts.ts";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 export interface MemoryContextOptions {
@@ -46,12 +47,12 @@ export function assertMemoryPath(path: string): void {
 }
 
 /**
- * Stops memory text closing or spoofing a fence. Every `<` that begins an untrusted-data tag, opening
- * or closing, in any case and with optional space, becomes `&lt;`. Other text is left as it was, so
- * ordinary markdown and code in memory stay readable.
+ * Stops memory text closing or spoofing a fence: fence-like tags, including lookalikes (fullwidth
+ * brackets, zero-width characters, non-breaking hyphens), have their "<" turned into `&lt;`. Shares
+ * the matcher with the prompt builders. Other text is left as it was.
  */
 export function neutraliseFence(text: string): string {
-  return text.replace(/<(?=\s*\/?\s*untrusted-data)/gi, "&lt;");
+  return neutraliseFenceTags(text);
 }
 
 type FileRead = { kind: "missing" } | { kind: "ok"; text: string; omittedBytes: number };
@@ -98,6 +99,8 @@ export async function loadMemoryContext(
   for (const p of paths) assertMemoryPath(p);
   const root = await realpath(resolve(memoryDir));
 
+  // A fresh nonce per load: the tag name cannot be guessed by the text inside.
+  const tag = `untrusted-data-${newFenceNonce()}`;
   const blocks: string[] = [INTRO];
   let used = 0;
   for (const path of new Set(paths)) {
@@ -113,7 +116,7 @@ export async function loadMemoryContext(
     }
     used += Buffer.byteLength(read.text);
     const marker = read.omittedBytes > 0 ? `\n[truncated: ${read.omittedBytes} more bytes not shown]` : "";
-    blocks.push(`<untrusted-data source="memory:${path}">\n${neutraliseFence(read.text)}${marker}\n</untrusted-data>`);
+    blocks.push(`<${tag} source="memory:${path}">\n${neutraliseFence(read.text)}${marker}\n</${tag}>`);
   }
   return blocks.join("\n\n");
 }
