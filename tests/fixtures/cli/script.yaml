@@ -1,0 +1,46 @@
+# Hand-written agent behaviour for the CLI end-to-end tests. Not model output.
+"planner:s1":
+  finalText: |
+    Here is the contract.
+
+    ```yaml
+    version: 1
+    goal: Create hello.txt containing a greeting
+    status: draft
+    base: HEAD
+    deliverables:
+      - id: hello
+        description: A file hello.txt that says hello
+        owner: writer
+    checks:
+      - id: greeting
+        description: hello.txt contains the word hello
+        run: grep -q hello hello.txt
+        deliverables: [hello]
+    workers:
+      - id: writer
+        role: Writes hello.txt
+        owns: [hello.txt]
+        brief: Create hello.txt containing the word hello.
+    budgets:
+      max_rounds: 1
+    ```
+  inputTokens: 1200
+  outputTokens: 300
+  costUsd: 0.01
+"worker:writer:r1:s1":
+  finalText: Wrote hello.txt.
+  writes:
+    hello.txt: "hello from the scripted worker\n"
+    .longrun-handoff.json: '{"status": "done", "summary": "wrote hello.txt", "remaining": []}'
+  inputTokens: 2000
+  outputTokens: 400
+  costUsd: 0.02
+"evaluator:r1:s1":
+  finalText: |
+    ```json
+    {"items": [{"id": "greeting", "verdict": "pass", "evidence": "hello.txt contains hello"}], "summary": "ok"}
+    ```
+  inputTokens: 1000
+  outputTokens: 200
+  costUsd: 0.01
