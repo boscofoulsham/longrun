@@ -89,7 +89,7 @@ Result
   run:      20261209-161648-31e0
   status:   passed (all_checks_passed)
   rounds:   1
-  cost:     $0.00 (0 in, 0 out)
+  cost:     n/a (replay: no model was called)
   duration: 2s
   branch:   longrun/20261209-161648-31e0/integration
 ...
@@ -142,7 +142,7 @@ And the verdict table from the generated `report.md`. A check passes only when t
 
 The question: does the harness do better than one agent on the same goal? The test: 3 harness runs and 3 solo runs (one agent, no planner, no evaluator) on the [demo goal](examples/demo-goal/goal.md). 28 held-out acceptance tests judge every result. The agents never see them; they sit outside the agents' repo, though code on the same host could still find them.
 
-**Result of the first run, on 9 December 2026: no difference.** All six results passed all 28 acceptance tests. On this goal, one agent was enough and the harness added nothing a user would notice. Three runs per arm on one small goal is an anecdote, not a benchmark.
+**Result of the first run, on 9 December 2026: no difference.** All six results passed all 28 acceptance tests. On this goal, one agent was enough and the harness added nothing a user would notice. Both arms hit the ceiling, so this goal cannot separate them; a harder goal is needed. Three runs per arm on one small goal is an anecdote, not a benchmark.
 
 | Run | Harness outcome | Rounds | Acceptance |
 |---|---|---:|---:|
@@ -155,6 +155,8 @@ What the run showed:
 
 - **The planner's YAML broke on the first try.** In all 3 harness runs the planner's first contract failed to parse, because of an unquoted `: ` in a string. The built-in retry fixed it each time.
 - **A broken check can block correct code.** In harness 2 the planner wrote a check whose `printf` format had an unescaped `%`, so it failed before it compared anything. The evaluator said so in both rounds and named the fix. Its words: "The fix belongs in the contract". The code was correct (28/28), but a worker cannot edit the contract. The run stopped on `no_progress` and nothing was merged. The approval step is meant to catch a bad check like this. Here the proof script approved each contract itself, so no human read it.
+- **Workers never see the full goal.** The solo agent got all of `goal.md`. Harness workers get only the planner's one-sentence `goal` and their own brief from the contract, and two workers said in their handoffs that the worked example was missing. Spec detail the planner leaves out is lost.
+- **The rules were instructions, not limits.** The subagents had ordinary Claude Code tools on this host. Staying in their worktree, keeping to the allowed commands and not reading the acceptance tests or the demo's scripted reference solution were in their brief, not enforced. [`proof/relay-2026-12-09/README.md`](proof/relay-2026-12-09/README.md) has the brief and how sessions were dispatched.
 - **No cost or time comparison.** To keep spending down, the agents were Claude Code subagents (Sonnet 5.5), answering through the `relay` backend, not the paid API. That backend reports no tokens or cost. The reports committed here predate the fix that marks this as unreported, so they show $0; reports from the current code say "unreported". Wall-clock times are mostly the wait for each subagent to be started, so they are left out.
 
 Everything is in [`proof/relay-2026-12-09`](proof/relay-2026-12-09): results, contracts, reports, logs, recordings and the solo patches. The files were scanned with gitleaks and read by hand before commit. For a paid run on the API, use [`.github/workflows/proof-run.yml`](.github/workflows/proof-run.yml). Both arms get the same $2.50 budget per run, and each script makes one cheap call first to check the credentials. The paid run has not been done.
@@ -211,9 +213,9 @@ npm run check
 Typechecks, lints and runs the unit tests. It took about three minutes here. The last lines include:
 
 ```text
- Test Files  46 passed (46)
-      Tests  803 passed (803)
-   Duration  138.85s (tests 97%, import 2%, transform 1%)
+ Test Files  49 passed (49)
+      Tests  841 passed (841)
+   Duration  136.73s (tests 98%, import 2%)
 ```
 
 ```sh

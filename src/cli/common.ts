@@ -2,6 +2,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import type { AgentBackend } from "../backends/types.ts";
+import { costNotApplicable } from "../report/markdown.ts";
 import type { Contract } from "../contract/schema.ts";
 import { ContractError, loadContract } from "../contract/schema.ts";
 import type { BuildOptions, SessionEvent } from "../core/orchestrator.ts";
@@ -115,7 +116,9 @@ export function summariseRun(summary: RunSummary, out: Output, title = "Result")
   out.line(
     summary.backend === "relay"
       ? "  cost:     unreported (relay: the answering agents report no usage)"
-      : `  cost:     ${formatCost(summary.totals.costUsd)} (${formatTokens(summary.totals.inputTokens)} in, ${formatTokens(summary.totals.outputTokens)} out)`,
+      : costNotApplicable(summary)
+        ? `  cost:     n/a (${summary.backend}: no model was called)`
+        : `  cost:     ${formatCost(summary.totals.costUsd)} (${formatTokens(summary.totals.inputTokens)} in, ${formatTokens(summary.totals.outputTokens)} out)`,
   );
   out.line(`  duration: ${formatDuration(summary.durationMs)}`);
   out.line(`  branch:   ${summary.integrationBranch}`);

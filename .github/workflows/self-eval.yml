@@ -110,6 +110,7 @@ jobs:
               if (typeof j[k] !== "string" || j[k].length > 60 || /[^\x20-\x7e]/.test(j[k])) throw new Error("bad " + k);
               out[k] = j[k];
             }
+            out.label = "longrun eval";
             fs.writeFileSync("/tmp/score.json", JSON.stringify(out) + "\n");
           ' "$file"
           tmp="$(mktemp -d)"

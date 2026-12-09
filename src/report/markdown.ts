@@ -99,7 +99,12 @@ export function roleTimeMs(summary: RunSummary, model: ReportModel, role: string
   if (model.timeline.length === 0) {
     return role === "total" ? summary.totals.durationMs : (summary.costByRole[role as "planner" | "worker" | "evaluator"]?.durationMs ?? 0);
   }
-  return model.timeline.filter((t) => role === "total" || t.role === role).reduce((a, t) => a + t.durationMs, 0);
+  const spans = (r: string): number => model.timeline.filter((t) => t.role === r).reduce((a, t) => a + t.durationMs, 0);
+  // Planning has its own trace file, so the run trace usually holds no planner spans: use the summary's time then.
+  const planner = model.timeline.some((t) => t.role === "planner") ? spans("planner") : (summary.costByRole.planner?.durationMs ?? 0);
+  if (role === "planner") return planner;
+  if (role === "total") return planner + model.timeline.filter((t) => t.role !== "planner").reduce((a, t) => a + t.durationMs, 0);
+  return spans(role);
 }
 
 /** Evidence and worker notes are agent text: collapsed to one line and cut to a few lines' worth. */

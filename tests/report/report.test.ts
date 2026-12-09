@@ -288,4 +288,13 @@ describe("review round 3 additions", () => {
     expect(renderMarkdown(summary, quick)).toMatch(/\| planner .* \| <1 ms \|/);
     expect(renderMarkdown(lying, [])).toMatch(/\| planner .* \| 16m 39s \|/);
   });
+
+  it("takes the planner's time from the summary when the run trace has no planner spans", async () => {
+    const { summary, spans } = await loaded();
+    const plannerIds = new Set(spans.filter((s) => s.attributes["gen_ai.agent.name"] === "planner" || s.attributes["longrun.role"] === "planner").map((s) => s.span_id));
+    const noPlanner = spans.filter((s) => !plannerIds.has(s.span_id) && !(s.parent_span_id !== null && plannerIds.has(s.parent_span_id)));
+    expect(noPlanner.length).toBeLessThan(spans.length);
+    const slow: RunSummary = { ...summary, costByRole: { ...summary.costByRole, planner: { ...summary.costByRole.planner, durationMs: 125_000 } } };
+    expect(renderMarkdown(slow, noPlanner)).toMatch(/\| planner .* \| 2m 5s \|/);
+  });
 });
