@@ -75,7 +75,7 @@ describe("renderMarkdown", () => {
     expect(md).toContain("cli (session 1, unowned): package.json, src/parser.ts");
     expect(md).toContain("Merge order: parser, cli");
     expect(md).toContain("## Cost by role");
-    expect(md).toMatch(/\| worker \| 2 \| 80,000 \| 20,000 \| \$0\.3600 \(est\.\) \| 4m 30s \|/);
+    expect(md).toMatch(/\| worker \| 2 \| 80,000 \| 20,000 \| 0 \| \$0\.3600 \(est\.\) \| 4m 30s \|/);
     expect(md).toContain("| total | 4 |");
     expect(md).toContain("## Timeline");
     expect(md).toContain("- +500ms: planner (planner), 40s");
@@ -166,5 +166,115 @@ describe("provenance and legends", () => {
     const html = renderHtml(summary, spans);
     expect(html).toContain(legend.replace("'", "&#39;"));
     expect(html).toContain("the evaluator does not run at merge; the harness re-runs every check");
+  });
+
+  it("puts a blank line between the merge table and the n/a note", async () => {
+    const { summary, spans } = await loaded();
+    const lines = renderMarkdown(summary, spans).split("\n");
+    const note = lines.findIndex((l) => l.startsWith("_n/a in the evaluator column"));
+    expect(note).toBeGreaterThan(1);
+    expect(lines[note - 1]).toBe("");
+    expect(lines[note - 2]?.startsWith("|")).toBe(true);
+  });
+
+  it("shows cache tokens per role, treating a missing value as 0", async () => {
+    const { summary, spans } = await loaded();
+    const s: RunSummary = {
+      ...summary,
+      costByRole: { ...summary.costByRole, worker: { ...summary.costByRole.worker, cacheTokens: 1_234_567 } },
+    };
+    const md = renderMarkdown(s, spans);
+    expect(md).toContain("| Cache tokens |");
+    expect(md).toMatch(/\| worker \| 2 \| 80,000 \| 20,000 \| 1,234,567 \|/);
+    expect(md).toMatch(/\| planner \| \d+ \| [\d,]+ \| [\d,]+ \| 0 \|/);
+    const html = renderHtml(s, spans);
+    expect(html).toContain('<th class="num">Cache tokens</th>');
+    expect(html).toContain('<td class="num">1,234,567</td>');
+  });
+
+  it("shows sub-millisecond sessions as <1 ms rather than 0ms", async () => {
+    const { summary, spans } = await loaded();
+    const quick = spans.map((s) => (s.name === "invoke_agent" && s.parent_span_id !== null ? { ...s, end_time_unix_nano: s.start_time_unix_nano } : s));
+    const md = renderMarkdown(summary, quick);
+    expect(md).toContain("(planner), <1 ms");
+    expect(md).not.toMatch(/, 0ms/);
+    expect(renderHtml(summary, quick)).toContain(", &lt;1 ms");
+  });
+});
+
+describe("review round 3 additions", () => {
+  async function failing() {
+    const { summary, spans } = await loaded();
+    const bad: RunSummary = {
+      ...summary,
+      rounds: summary.rounds.map((r) => ({
+        ...r,
+        passed: false,
+        verdicts: [
+          { checkId: "unit", harness: "fail", evaluator: "pass", final: "fail", evidence: `line one\nline two <b>x</b> ${"y".repeat(900)}`, notesForWorker: "fix the | parser", owners: ["parser"] },
+          ...r.verdicts.slice(1),
+        ],
+      })),
+    };
+    return { bad, spans };
+  }
+
+  it("shows evidence and worker notes for non-passing verdicts only, trimmed", async () => {
+    const { bad, spans } = await failing();
+    const md = renderMarkdown(bad, spans);
+    expect(md).toContain("Not passing:");
+    expect(md).toContain("- unit: evidence: line one line two <b>x</b> yyy");
+    expect(md).toContain("notes for the worker: fix the | parser");
+    expect(md).not.toContain("y".repeat(500));
+    expect(md).not.toContain("- cli-help: evidence");
+    const html = renderHtml(bad, spans);
+    expect(html).toContain("line one line two &lt;b&gt;x&lt;/b&gt;");
+    expect(html).not.toContain("<b>x</b>");
+    expect(html).toContain("notes for the worker: fix the | parser");
+    expect(renderMarkdown((await loaded()).summary, spans)).not.toContain("Not passing:");
+  });
+
+  it("renders an integrity failure near the top with a plain warning", async () => {
+    const { summary, spans } = await loaded();
+    const s: RunSummary = {
+      ...summary,
+      stopReason: "integrity",
+      integrity: { step: "worker round 1", problems: ["branch main moved", "<script>x</script>"], restored: ["main"] },
+    };
+    const md = renderMarkdown(s, spans);
+    expect(md).toContain("## Integrity failure");
+    expect(md).toContain("Stopped after step: worker round 1");
+    expect(md).toContain("Branches restored: main");
+    expect(md).toContain("  - branch main moved");
+    expect(md.indexOf("## Integrity failure")).toBeLessThan(md.indexOf("## Rounds"));
+    const html = renderHtml(s, spans);
+    expect(html).toContain("<h2>Integrity failure</h2>");
+    expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
+    expect(html).not.toContain("<script>");
+    expect(renderMarkdown({ ...s, integrity: { step: "x", problems: [], restored: [] } }, spans)).toContain("Branches restored: none");
+    expect(renderMarkdown(summary, spans)).not.toContain("Integrity failure");
+  });
+
+  it("shows n/a for cost on replay and scripted runs that reported none, but not otherwise", async () => {
+    const { summary, spans } = await loaded();
+    const zero = { costUsd: 0, inputTokens: 0, outputTokens: 0, cacheTokens: 0, sessions: 1, durationMs: 0 };
+    const free: RunSummary = { ...summary, backend: "replay", costByRole: { planner: zero, worker: zero, evaluator: zero }, totals: zero };
+    const md = renderMarkdown(free, spans);
+    expect(md).toContain("Total cost: n/a (replay)");
+    expect(md).not.toContain("$0.0000");
+    expect(renderHtml(free, spans)).toContain("n/a (replay)");
+    expect(renderMarkdown({ ...free, backend: "scripted" }, spans)).toContain("Total cost: n/a (scripted)");
+    expect(renderMarkdown({ ...free, backend: "cli" }, spans)).toContain("Total cost: $0.0000");
+    expect(renderMarkdown({ ...summary, backend: "replay" }, spans)).toContain("Total cost: $0.5180");
+  });
+
+  it("takes the cost table time from the trace, formatted like the timeline", async () => {
+    const { summary, spans } = await loaded();
+    const lying: RunSummary = { ...summary, costByRole: { ...summary.costByRole, planner: { ...summary.costByRole.planner, durationMs: 999_000 } } };
+    const md = renderMarkdown(lying, spans);
+    expect(md).toMatch(/\| planner \| 1 \| 12,000 \| 3,000 \| 0 \| \$0\.1080 \(est\.\) \| 40s \|/);
+    const quick = spans.map((s) => (s.name === "invoke_agent" && s.parent_span_id !== null ? { ...s, end_time_unix_nano: s.start_time_unix_nano } : s));
+    expect(renderMarkdown(summary, quick)).toMatch(/\| planner .* \| <1 ms \|/);
+    expect(renderMarkdown(lying, [])).toMatch(/\| planner .* \| 16m 39s \|/);
   });
 });

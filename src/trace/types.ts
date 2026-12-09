@@ -1,4 +1,5 @@
-// Trace contract: OpenTelemetry GenAI-style spans as OTLP/JSON lines in .traces/*.jsonl.
+// Trace contract: JSON lines in .traces/*.jsonl, one span per line, using OpenTelemetry GenAI semantic-convention
+// span and attribute names (invoke_agent, chat, execute_tool; gen_ai.*). Not the OTLP envelope.
 // The field list is frozen across the portfolio (markscheme ingests exactly this shape).
 // Shared contract file: builders import it and never edit it.
 

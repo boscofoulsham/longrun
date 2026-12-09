@@ -7,7 +7,7 @@ import { ContractSchema } from "../../src/contract/schema.ts";
 import type { Contract, Worker } from "../../src/contract/schema.ts";
 import { changedPaths, commitAll } from "../../src/core/git.ts";
 import type { ChangedPath } from "../../src/core/git.ts";
-import { checkOwnership, isReservedPath, validateOwnershipLayout } from "../../src/core/ownership.ts";
+import { checkOwnership, validateOwnershipLayout } from "../../src/core/ownership.ts";
 
 function sh(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -190,8 +190,7 @@ describe("checkOwnership on hand-made changes", () => {
     const greedy = worker("w", ["src/**"]);
     const v = checkOwnership(greedy, [c("src/.git/config"), c(".GIT/hooks/pre-commit"), c(".Longrun/x"), c("src/.gitignore")], at);
     expect(v).toEqual([{ workerId: "w", round: 2, session: 1, paths: ["src/.git/config", ".GIT/hooks/pre-commit", ".Longrun/x"], reason: "reserved" }]);
-    expect(isReservedPath(".gitignore")).toBe(false);
-    expect(isReservedPath(".traces")).toBe(true);
+    expect(checkOwnership(worker("w", ["**"]), [c(".gitignore"), c(".traces")], at)).toEqual([{ workerId: "w", round: 2, session: 1, paths: [".traces"], reason: "reserved" }]);
   });
 
   it("allows deleting an owned symlink or gitlink but not changing one", () => {

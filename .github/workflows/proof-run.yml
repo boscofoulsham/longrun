@@ -1,10 +1,10 @@
 # Live proof runs: the harness and a solo agent on the demo goal, three runs each, with real model calls.
 # Triggered only by a push to the `proof-run` branch. Results are committed back to that branch under proof/.
-# Spend is bounded: 3 harness runs at a $2.50 contract budget each, and 3 solo runs at $1.50 each.
+# Spend is bounded and the comparison is fair: 3 harness runs and 3 solo runs, each capped at $2.50.
 #
 # Two jobs, so that model agents never run next to a write token:
 #   run      read-only token, no persisted credentials, holds ANTHROPIC_API_KEY, uploads proof/ as an artifact.
-#   publish  write token, no model, no agent code: scans the artifact with gitleaks and pushes it.
+#   publish  write token, no model, no agent code: re-scrubs and scans the artifact and pushes it.
 name: proof-run
 
 on:
@@ -57,9 +57,10 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
       - name: Solo runs (3, one agent, no planner, no evaluator)
+        # The same $2.50 per-run cap as the harness arm, so neither arm has a bigger budget.
         id: solo
         if: always()
-        run: node scripts/solo-run.ts --runs 3 --backend cli --max-budget-usd 1.5 --out proof/
+        run: node scripts/solo-run.ts --runs 3 --backend cli --max-budget-usd 2.5 --out proof/
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
@@ -129,14 +130,52 @@ jobs:
           sudo install /tmp/gitleaks /usr/local/bin/gitleaks
           gitleaks version
 
+      - name: Refuse hidden files and scanner config
+        id: shape
+        if: steps.download.outcome == 'success'
+        run: |
+          set -euo pipefail
+          # A dotfile or a .gitleaks.toml in the artifact could change what the scanner sees.
+          if find proof -mindepth 1 -name '.*' | grep -q .; then
+            echo "The artifact contains a dotfile. Not publishing." >&2
+            find proof -mindepth 1 -name '.*' >&2
+            exit 1
+          fi
+          if find proof -iname '*gitleaks*' | grep -q .; then
+            echo "The artifact contains a gitleaks file. Not publishing." >&2
+            exit 1
+          fi
+          # Belt and braces with --ignore-gitleaks-allow below.
+          if grep -rIl 'gitleaks:allow' proof; then
+            echo "The artifact contains a gitleaks:allow comment. Not publishing." >&2
+            exit 1
+          fi
+
+      - name: Scrub secrets again
+        id: scrub
+        if: steps.shape.outcome == 'success'
+        run: |
+          set -euo pipefail
+          if grep -rIl "sk-ant-" proof/; then
+            echo "A string that looks like an Anthropic key is in proof/. Not publishing." >&2
+            exit 1
+          fi
+          if [ -n "${ANTHROPIC_API_KEY:-}" ] && grep -rIlF -- "${ANTHROPIC_API_KEY}" proof/; then
+            echo "The API key value is in proof/. Not publishing." >&2
+            exit 1
+          fi
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
       - name: Scan proof/ with gitleaks
         id: gitleaks
-        if: steps.download.outcome == 'success'
-        run: gitleaks dir proof/ --no-banner
+        if: steps.scrub.outcome == 'success'
+        # Inline allow comments in the artifact are not honoured.
+        run: gitleaks dir proof/ --no-banner --ignore-gitleaks-allow
 
       - name: Commit and push the results
         # Never after a failed secret scan, and nothing to do without an artifact.
-        if: steps.download.outcome == 'success' && steps.gitleaks.outcome == 'success'
+        if: steps.download.outcome == 'success' && steps.shape.outcome == 'success' && steps.scrub.outcome == 'success' && steps.gitleaks.outcome == 'success'
         run: |
           set -euo pipefail
           git config user.name "longrun proof run"

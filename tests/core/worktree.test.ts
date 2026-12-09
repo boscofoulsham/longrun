@@ -234,10 +234,10 @@ describe("mergeCommits", () => {
   it("makes a two-parent merge commit as longrun and moves no ref", async () => {
     const parser = await workerCommit("parser", "parser.txt", "p\n");
     const cli = await workerCommit("cli", "cli.txt", "c\n");
-    const first = await mergeCommits(repo, base, parser, "merge parser");
+    const first = await mergeCommits(repo, base, parser, "merge parser", base);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
-    const second = await mergeCommits(repo, first.commit, cli, "merge cli\n\nLongrun-Worker: cli\n");
+    const second = await mergeCommits(repo, first.commit, cli, "merge cli\n\nLongrun-Worker: cli\n", base);
     expect(second.ok).toBe(true);
     if (!second.ok) return;
     expect(sh(repo, "rev-list", "--parents", "-n", "1", second.commit)).toBe(`${second.commit} ${first.commit} ${cli}`);
@@ -250,16 +250,16 @@ describe("mergeCommits", () => {
 
   it("makes a merge commit even when a fast-forward was possible", async () => {
     const solo = await workerCommit("solo", "solo.txt", "s\n");
-    const r = await mergeCommits(repo, base, solo, "merge solo");
+    const r = await mergeCommits(repo, base, solo, "merge solo", base);
     expect(r.ok && sh(repo, "rev-list", "--parents", "-n", "1", r.commit).split(" ")).toHaveLength(3);
   });
 
   it("returns the conflicting paths and creates nothing on a conflict", async () => {
     const a = await workerCommit("a", "shared.txt", "one\nA\nthree\n");
     const b = await workerCommit("b", "shared.txt", "one\nB\nthree\n");
-    const merged = await mergeCommits(repo, base, a, "merge a");
+    const merged = await mergeCommits(repo, base, a, "merge a", base);
     if (!merged.ok) throw new Error("expected a clean merge");
-    expect(await mergeCommits(repo, merged.commit, b, "merge b")).toEqual({ ok: false, conflicts: ["shared.txt"] });
+    expect(await mergeCommits(repo, merged.commit, b, "merge b", base)).toEqual({ ok: false, conflicts: ["shared.txt"] });
     expect(sh(repo, "status", "--porcelain")).toBe("");
   });
 
@@ -267,15 +267,52 @@ describe("mergeCommits", () => {
     const name = "odd name\nhere.txt";
     const x = await workerCommit("x", name, "x\n");
     const y = await workerCommit("y", name, "y\n");
-    const merged = await mergeCommits(repo, base, x, "merge x");
+    const merged = await mergeCommits(repo, base, x, "merge x", base);
     if (!merged.ok) throw new Error("expected a clean merge");
-    expect(await mergeCommits(repo, merged.commit, y, "merge y")).toEqual({ ok: false, conflicts: [name] });
+    expect(await mergeCommits(repo, merged.commit, y, "merge y", base)).toEqual({ ok: false, conflicts: [name] });
+  });
+
+  it("merges with the pinned base, whatever extra parents the worker commit has", async () => {
+    // main moves on past base and drops shared.txt; a worker commit made from base lists main's tip as an
+    // extra parent. Unpinned, the merge base would be main's tip and the merge would undo the deletion.
+    sh(repo, "rm", "-q", "shared.txt");
+    sh(repo, "commit", "-q", "-m", "release drops shared.txt");
+    const release = sh(repo, "rev-parse", "HEAD");
+    const wt = await createWorktree(repo, { path: join(root, "wt-extra"), branch: "extra", from: base });
+    writeFileSync(join(wt.path, "owned.txt"), "o\n");
+    sh(wt.path, "add", "-A");
+    const extra = sh(wt.path, "commit-tree", sh(wt.path, "write-tree"), "-p", base, "-p", release, "-m", "extra parent");
+    await removeWorktree(repo, wt.path);
+    const unpinned = sh(repo, "merge-tree", "--write-tree", release, extra);
+    expect(sh(repo, "ls-tree", "--name-only", unpinned)).toContain("shared.txt");
+    const pinned = await mergeCommits(repo, release, extra, "merge extra", base);
+    if (!pinned.ok) throw new Error("expected a clean merge");
+    expect(sh(repo, "ls-tree", "--name-only", pinned.commit)).toBe("owned.txt");
+    expect(pinned.tree).toBe(sh(repo, "rev-parse", `${pinned.commit}^{tree}`));
+  });
+
+  it("never moves a file the merged side did not touch: directory rename detection is off", async () => {
+    // theirs moves lib/ to lib2/; ours (another worker) added lib/new. With rename detection on directories,
+    // git would move lib/new too, a change to a path the merged worker never touched.
+    mkdirSync(join(repo, "lib"));
+    commitFile(repo, "lib/a", "a\n", "lib");
+    const start = sh(repo, "rev-parse", "HEAD");
+    const wt = await createWorktree(repo, { path: join(root, "wt-mv"), branch: "mv", from: start });
+    sh(wt.path, "mv", "lib", "lib2");
+    sh(wt.path, "commit", "-q", "-m", "move");
+    const theirs = sh(wt.path, "rev-parse", "HEAD");
+    await removeWorktree(repo, wt.path);
+    const ours = commitFile(repo, "lib/new", "n\n", "add lib/new");
+    const merged = await mergeCommits(repo, ours, theirs, "merge mv", start);
+    if (!merged.ok) throw new Error("expected a clean merge");
+    expect(sh(repo, "ls-tree", "-r", "--name-only", merged.commit).split("\n")).toEqual(["lib/new", "lib2/a", "shared.txt"]);
   });
 
   it("takes only full shas and throws on failures that are not conflicts", async () => {
-    await expect(mergeCommits(repo, base, "no-such-branch", "m")).rejects.toBeInstanceOf(GitError);
-    await expect(mergeCommits(repo, base, "--abort", "m")).rejects.toBeInstanceOf(GitError);
-    await expect(mergeCommits(repo, base, "f".repeat(40), "m")).rejects.toBeInstanceOf(GitError);
+    await expect(mergeCommits(repo, base, "no-such-branch", "m", base)).rejects.toBeInstanceOf(GitError);
+    await expect(mergeCommits(repo, base, "--abort", "m", base)).rejects.toBeInstanceOf(GitError);
+    await expect(mergeCommits(repo, base, "f".repeat(40), "m", base)).rejects.toBeInstanceOf(GitError);
+    await expect(mergeCommits(repo, base, base, "m", "HEAD")).rejects.toBeInstanceOf(GitError);
   });
 });
 

@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Check } from "../../src/contract/schema.ts";
-import { checkEnv, isSecretEnvName, runCheck, runChecks } from "../../src/core/checks.ts";
+import { runCheck } from "../../src/core/checks.ts";
+import { isSecretEnvName } from "../../src/core/git.ts";
 
 const check = (run: string, timeout_ms = 10_000, id = "c"): Check => ({ id, description: "d", run, deliverables: ["d"], timeout_ms });
 
@@ -77,17 +78,19 @@ describe("runCheck", () => {
   });
 
   describe("environment", () => {
+    // What security review round 2 planted: names the old secret-name denylist let through.
     const planted: Record<string, string> = {
       ANTHROPIC_API_KEY: "sk-ant-planted-1",
-      OPENAI_API_KEY: "sk-planted-2",
-      GH_TOKEN: "ghp_planted3",
       GITHUB_TOKEN: "ghp_planted4",
-      NPM_TOKEN: "planted-npm-5",
-      AWS_SECRET_ACCESS_KEY: "planted-aws-6",
-      STRIPE_SECRET: "planted-stripe-7",
-      DB_PASSWORD: "planted-db-8",
-      my_lower_token: "planted-lower-9",
-      LONGRUN_TEST_SAFE: "visible-value",
+      DATABASE_URL: "postgres://admin:hunter2-planted@db.internal/prod",
+      STRIPE_APIKEY: "sk_live_planted_stripe_0001",
+      SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/T000/B000/planted-webhook",
+      GITHUB_PAT: "planted-github-pat-value",
+      NPM_AUTH: "planted-npm-auth-value",
+      AWS_ACCESS_KEY_ID: "AKIAPLANTEDEXAMPLE01",
+      MY_SECRETS: "planted-my-secrets-value",
+      SSH_AUTH_SOCK: "/tmp/planted-ssh-agent.sock",
+      LONGRUN_TEST_OPT_IN: "opted-in-value-123",
     };
     beforeEach(() => {
       for (const [k, v] of Object.entries(planted)) process.env[k] = v;
@@ -96,21 +99,48 @@ describe("runCheck", () => {
       for (const k of Object.keys(planted)) delete process.env[k];
     });
 
-    it("hides secrets from the check and sets CI=1", async () => {
-      // The full environment goes to a file: it is longer than the 4,000-character output tail.
+    it("passes only the allowlist and CI=1: no secret, SSH agent or unknown variable reaches the check", async () => {
+      // The full environment goes to a file: it can be longer than the 4,000-character output tail.
       const r = await runCheck(check("env > env.txt"), dir);
       expect(r.passed).toBe(true);
       const env = readFileSync(join(dir, "env.txt"), "utf8");
       for (const [k, v] of Object.entries(planted)) {
-        if (k === "LONGRUN_TEST_SAFE") continue;
         expect(env).not.toContain(v);
         expect(env).not.toContain(`${k}=`);
       }
-      expect(env).toContain("LONGRUN_TEST_SAFE=visible-value");
       expect(env).toMatch(/^CI=1$/m);
+      expect(env).toMatch(/^PATH=/m);
     });
 
-    it("classifies names", () => {
+    it("passes the variables the contract names in check_env, as they are", async () => {
+      const r = await runCheck(check("env > env.txt"), dir, { env: ["LONGRUN_TEST_OPT_IN", "SSH_AUTH_SOCK"] });
+      expect(r.passed).toBe(true);
+      const env = readFileSync(join(dir, "env.txt"), "utf8");
+      expect(env).toContain("LONGRUN_TEST_OPT_IN=opted-in-value-123");
+      expect(env).toContain("SSH_AUTH_SOCK=/tmp/planted-ssh-agent.sock");
+      expect(env).not.toContain("DATABASE_URL=");
+    });
+
+    it("scrubs credentials and check_env values from the output it keeps", async () => {
+      const r = await runCheck(check('echo "key AKIAPLANTEDEXAMPLE01 tok ghp_abcdefghijklmnop opt $LONGRUN_TEST_OPT_IN"'), dir, { env: ["LONGRUN_TEST_OPT_IN"] });
+      expect(r.outputTail).toBe("key [redacted] tok [redacted] opt [redacted LONGRUN_TEST_OPT_IN]\n");
+    });
+
+    it("passes LC_* through and overrides CI", async () => {
+      const ci = process.env.CI;
+      process.env.LC_LONGRUN_TEST = "C";
+      process.env.CI = "0";
+      try {
+        const r = await runCheck(check('test "$LC_LONGRUN_TEST" = C && test "$CI" = 1'), dir);
+        expect(r.passed).toBe(true);
+      } finally {
+        delete process.env.LC_LONGRUN_TEST;
+        if (ci === undefined) delete process.env.CI;
+        else process.env.CI = ci;
+      }
+    });
+
+    it("classifies secret names for the harness's own git environment", () => {
       expect(isSecretEnvName("GITHUB_TOKEN")).toBe(true);
       expect(isSecretEnvName("SOME_API_KEY")).toBe(true);
       expect(isSecretEnvName("x_secret")).toBe(true);
@@ -118,7 +148,6 @@ describe("runCheck", () => {
       expect(isSecretEnvName("PG_PASSWORD")).toBe(true);
       expect(isSecretEnvName("PATH")).toBe(false);
       expect(isSecretEnvName("KEYBOARD")).toBe(false);
-      expect(checkEnv({ PATH: "/bin", A_TOKEN: "t", CI: "0" })).toEqual({ PATH: "/bin", CI: "1" });
     });
   });
 
@@ -145,21 +174,5 @@ describe("runCheck", () => {
     const r = await runCheck(check(`touch '${marker}'`), dir, { signal: controller.signal });
     expect(r.passed).toBe(false);
     expect(existsSync(marker)).toBe(false);
-  });
-});
-
-describe("runChecks", () => {
-  it("runs checks one after another, in contract order", async () => {
-    const log = join(dir, "log");
-    const runs = await runChecks(
-      [check(`sleep 0.2; echo a >> '${log}'`, 10_000, "a"), check(`echo b >> '${log}'; exit 1`, 10_000, "b"), check(`echo c >> '${log}'`, 10_000, "c")],
-      dir,
-    );
-    expect(runs.map((r) => [r.checkId, r.passed])).toEqual([
-      ["a", true],
-      ["b", false],
-      ["c", true],
-    ]);
-    expect(readFileSync(log, "utf8")).toBe("a\nb\nc\n");
   });
 });

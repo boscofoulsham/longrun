@@ -67,9 +67,55 @@ export function formatDuration(ms: number): string {
   return `${s}s`;
 }
 
+/** Span length for the timeline: scripted runs finish in under a millisecond, which "0ms" misrepresents. */
+export function formatSpan(ms: number): string {
+  return ms < 1 ? "<1 ms" : formatDuration(ms);
+}
+
 export function formatCost(usd: number, estimated: boolean): string {
   return `$${usd.toFixed(4)}${estimated ? " (est.)" : ""}`;
 }
+
+/** True for replay and scripted runs where no session reported any cost: "$0.0000" would read as a measured zero. */
+export function costNotApplicable(summary: RunSummary): boolean {
+  if (summary.backend !== "replay" && summary.backend !== "scripted") return false;
+  const roles = [summary.totals, summary.costByRole.planner, summary.costByRole.worker, summary.costByRole.evaluator];
+  const sessions = summary.rounds.flatMap((r) => r.workers);
+  return roles.every((c) => c.costUsd === 0) && sessions.every((w) => w.costUsd === 0);
+}
+
+export function costText(summary: RunSummary, usd: number, estimated: boolean): string {
+  return costNotApplicable(summary) ? `n/a (${summary.backend})` : formatCost(usd, estimated);
+}
+
+/** Time per role for the cost table, from the same trace spans as the timeline; falls back to the summary without a trace. */
+export function roleTimeMs(summary: RunSummary, model: ReportModel, role: string): number {
+  if (model.timeline.length === 0) {
+    return role === "total" ? summary.totals.durationMs : (summary.costByRole[role as "planner" | "worker" | "evaluator"]?.durationMs ?? 0);
+  }
+  return model.timeline.filter((t) => role === "total" || t.role === role).reduce((a, t) => a + t.durationMs, 0);
+}
+
+/** Evidence and worker notes are agent text: collapsed to one line and cut to a few lines' worth. */
+export function clip(text: string, max = 400): string {
+  const t = oneLine(text);
+  return t.length > max ? `${t.slice(0, max)}...` : t;
+}
+
+export interface FailureNote {
+  checkId: string;
+  evidence: string;
+  notes: string;
+}
+
+export function failureNotes(round: RoundRecord): FailureNote[] {
+  return round.verdicts
+    .filter((v) => v.final !== "pass")
+    .map((v) => ({ checkId: v.checkId, evidence: clip(v.evidence), notes: clip(v.notesForWorker) }));
+}
+
+export const INTEGRITY_WARNING =
+  "Warning: the run stopped because something an untrusted step could change was not as the harness left it. Do not trust this run's result until the problems below are understood.";
 
 export function formatTokens(n: number): string {
   return Math.round(n).toLocaleString("en-GB");
@@ -126,11 +172,20 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
   L.push(`- Status: ${summary.status}`);
   L.push(`- Stop reason: ${summary.stopReason}`);
   L.push(`- Duration: ${formatDuration(summary.durationMs)}`);
-  L.push(`- Total cost: ${formatCost(summary.totals.costUsd, model.estimated)}`);
+  L.push(`- Total cost: ${costText(summary, summary.totals.costUsd, model.estimated)}`);
   L.push(`- Backend: ${oneLine(summary.backend)}`);
   L.push(`- Integration branch: ${oneLine(summary.integrationBranch)} (base ${summary.baseCommit.slice(0, 7)})`, "");
   const note = PROVENANCE_NOTE[summary.backend];
   if (note) L.push(`**${note}**`, "");
+  if (summary.integrity) {
+    const g = summary.integrity;
+    L.push("## Integrity failure", "", `**${INTEGRITY_WARNING}**`, "");
+    L.push(`- Stopped after step: ${oneLine(g.step)}`);
+    L.push(`- Branches restored: ${g.restored.length > 0 ? g.restored.map(oneLine).join(", ") : "none"}`);
+    L.push("- Problems:");
+    for (const p of g.problems) L.push(`  - ${clip(p)}`);
+    L.push("");
+  }
 
   L.push("## Rounds", "");
   if (summary.rounds.length === 0) L.push("No rounds were run.", "");
@@ -141,6 +196,12 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
       L.push(...checkTable(roundCheckRows(round)), "");
       if (!legend) L.push(`_${VERDICT_LEGEND}_`, "");
       legend = true;
+      const fails = failureNotes(round);
+      if (fails.length > 0) {
+        L.push("Not passing:", "");
+        for (const f of fails) L.push(`- ${cell(f.checkId)}: evidence: ${f.evidence || "none"}; notes for the worker: ${f.notes || "none"}`);
+        L.push("");
+      }
     } else L.push("No check verdicts were recorded.", "");
     L.push(`Evaluator: ${round.evaluatorOk ? oneLine(round.evaluatorSummary) || "no summary" : "did not return a usable reply"}`, "");
     if (round.violations.length > 0) {
@@ -152,10 +213,10 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
   }
 
   L.push("## Cost by role", "");
-  L.push("| Role | Sessions | Tokens in | Tokens out | Cost | Time |", "| --- | ---: | ---: | ---: | ---: | ---: |");
+  L.push("| Role | Sessions | Tokens in | Tokens out | Cache tokens | Cost | Time |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const { role, cost } of roleRows(summary)) {
     L.push(
-      `| ${role} | ${cost.sessions} | ${formatTokens(cost.inputTokens)} | ${formatTokens(cost.outputTokens)} | ${formatCost(cost.costUsd, model.estimated)} | ${formatDuration(cost.durationMs)} |`,
+      `| ${role} | ${cost.sessions} | ${formatTokens(cost.inputTokens)} | ${formatTokens(cost.outputTokens)} | ${formatTokens(cost.cacheTokens ?? 0)} | ${costText(summary, cost.costUsd, model.estimated)} | ${formatSpan(roleTimeMs(summary, model, role))} |`,
     );
   }
   L.push("");
@@ -164,7 +225,7 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
   if (model.timeline.length === 0) L.push("No trace spans were found for this run.", "");
   else {
     for (const t of model.timeline) {
-      L.push(`- +${formatDuration(t.startOffsetMs)}: ${oneLine(t.label)} (${t.role}), ${formatDuration(t.durationMs)}${t.failed ? ", failed" : ""}`);
+      L.push(`- +${formatDuration(t.startOffsetMs)}: ${oneLine(t.label)} (${t.role}), ${formatSpan(t.durationMs)}${t.failed ? ", failed" : ""}`);
     }
     L.push("");
   }
@@ -173,7 +234,7 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
     const m = summary.merge;
     L.push("## Merge", "");
     L.push(`Merged into ${oneLine(m.into)} at ${m.commit.slice(0, 7)}: ${m.passed ? "final checks passed" : "final checks failed"}.`, "");
-    if (m.checks.length > 0) L.push(...checkTable(mergeCheckRows(m.checks)), `_${MERGE_NA_NOTE}_`, "");
+    if (m.checks.length > 0) L.push(...checkTable(mergeCheckRows(m.checks)), "", `_${MERGE_NA_NOTE}_`, "");
   }
   return L.join("\n");
 }

@@ -81,7 +81,7 @@ function fakePlanner(replies: string[]): AgentBackend & { requests: AgentRequest
         ok: true,
         finalText: replies[requests.length - 1] ?? "",
         model: "m",
-        usage: { inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        usage: { inputTokens: 10, outputTokens: 10, cacheReadTokens: 4, cacheWriteTokens: 1 },
         costUsd: 0.25,
         numTurns: 2,
         durationMs: 5,
@@ -135,13 +135,24 @@ describe("plan", () => {
     expect(tracer.spans.every((s) => s.ended)).toBe(true);
   });
 
+  it("passes the abort signal to the planner and starts no retry once aborted", async () => {
+    const controller = new AbortController();
+    const base = fakePlanner([yamlReply(OVERLAPPING), yamlReply(EXAMPLE_CONTRACT)]);
+    const backend = { ...base, run: async (req: AgentRequest) => { controller.abort(); return base.run(req); } };
+    await expect(plan({ repoDir: repo, goal: "g", backend, tracer: recordingTracer(), model: "m", signal: controller.signal })).rejects.toThrow(/interrupted/);
+    expect(base.requests).toHaveLength(1);
+    expect(base.requests[0]?.signal).toBe(controller.signal);
+  });
+
   it("retries once with the validation errors when the first contract is invalid", async () => {
     const backend = fakePlanner([yamlReply(OVERLAPPING), yamlReply(EXAMPLE_CONTRACT)]);
-    const out = await plan({ repoDir: repo, goal: "g", backend, tracer: recordingTracer(), model: "m" });
+    const out = await plan({ repoDir: repo, goal: "g", backend, tracer: recordingTracer(), model: "m", maxBudgetUsd: 1 });
     expect(out.attempts).toBe(2);
     expect(out.costUsd).toBe(0.5);
-    // Spend is summed over both attempts, not just the last one.
-    expect(out).toMatchObject({ inputTokens: 20, outputTokens: 20, durationMs: 10, sessions: 2 });
+    // Spend is summed over both attempts, not just the last one, cache tokens included.
+    expect(out).toMatchObject({ inputTokens: 20, outputTokens: 20, cacheTokens: 10, durationMs: 10, sessions: 2 });
+    // Each session's cap is what is left of the planning budget.
+    expect(backend.requests.map((r) => r.maxBudgetUsd)).toEqual([1, 0.75]);
     expect(backend.requests.map((r) => r.sessionKey)).toEqual(["planner:s1", "planner:s2"]);
     expect(backend.requests[1]?.prompt).toContain("Your previous contract was rejected");
     expect(backend.requests[1]?.prompt).toMatch(/overlap/);

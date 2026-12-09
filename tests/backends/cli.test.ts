@@ -92,6 +92,15 @@ describe("cli backend", () => {
     expect(res).toMatchObject({ ok: false, error: "error_max_turns" });
   });
 
+  it("passes --max-budget-usd only when a budget is set, and maps the budget error", async () => {
+    await backend("success").run(req(dir));
+    expect(JSON.parse(readFileSync(out, "utf8")).argv).not.toContain("--max-budget-usd");
+    const res = await backend("max_budget").run({ ...req(dir), maxBudgetUsd: 2.5 } as ReturnType<typeof req>);
+    expect(res).toMatchObject({ ok: false, error: "error_max_budget_usd" });
+    const { argv } = JSON.parse(readFileSync(out, "utf8")) as { argv: string[] };
+    expect(argv[argv.indexOf("--max-budget-usd") + 1]).toBe("2.5");
+  });
+
   it("reports auth when the result is an auth error", async () => {
     const res = await backend("auth_error").run(req(dir));
     expect(res).toMatchObject({ ok: false, error: "auth" });

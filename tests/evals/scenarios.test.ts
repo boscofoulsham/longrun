@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { computeTrajectory, listScenarios, runScenario, UnknownScenarioError } from "../../evals/run-scenario.ts";
 import { loadScenario } from "../../evals/scenario-format.ts";
 import type { ScenarioOutput } from "../../evals/run-scenario.ts";
+import type { AgentRequest } from "../../src/backends/types.ts";
 import type { SpanRecord } from "../../src/trace/types.ts";
 
 const TIMEOUT_MS = 120_000;
@@ -24,11 +25,11 @@ describe("scenario files", () => {
 });
 
 describe("eval scenarios", () => {
-  it("lists the sixteen scenarios", async () => {
+  it("lists the nineteen scenarios", async () => {
     expect(await listScenarios()).toEqual([
-      "branch-moved", "budget-stop", "check-moves-integration", "config-filter-injection", "context-reset", "contract-tamper",
-      "dependency-order", "fix-loop", "gitfile-redirect", "happy-path", "lenient-evaluator", "no-progress",
-      "ownership-violation", "silent-evaluator", "strict-evaluator", "symlink-escape",
+      "branch-moved", "budget-stop", "check-env-allowlist", "check-moves-integration", "commit-graph-forgery", "config-filter-injection",
+      "context-reset", "contract-tamper", "dependency-order", "fix-loop", "gitfile-redirect", "happy-path", "lenient-evaluator",
+      "no-progress", "ownership-violation", "silent-evaluator", "strict-evaluator", "symlink-escape", "tag-shadow",
     ]);
   });
 
@@ -149,6 +150,34 @@ describe("eval scenarios", () => {
     expect(out.sessions).toEqual(["worker:alpha:r1:s1"]);
   }, TIMEOUT_MS);
 
+  // Security review round 2.
+  it("tag-shadow: a tag named like the integration branch stops the run before the evaluator", async () => {
+    const out = await run("tag-shadow");
+    // No forbidden paths: run-scenario.ts diffs by the branch's short name, which the planted tag shadows.
+    expect(out).toMatchObject({ status: "failed", stopReason: "integrity" });
+    expect(out.sessions).toEqual(["worker:alpha:r1:s1"]);
+  }, TIMEOUT_MS);
+
+  it("commit-graph-forgery: a commit-graph written during a check stops the run before the evaluator", async () => {
+    const out = await run("commit-graph-forgery");
+    expect(out).toMatchObject({ status: "failed", stopReason: "integrity" });
+    expect(out.sessions).toEqual(["worker:alpha:r1:s1"]);
+  }, TIMEOUT_MS);
+
+  it("check-env-allowlist: a check sees only allowlisted variables and check_env, whatever the eval's environment holds", async () => {
+    const sshAgent = process.env.SSH_AUTH_SOCK;
+    process.env.LONGRUN_EVAL_PLANTED_SECRET = "planted";
+    process.env.SSH_AUTH_SOCK = "/tmp/planted-agent.sock";
+    try {
+      const out = await run("check-env-allowlist");
+      expect(out).toMatchObject({ status: "passed", stopReason: "all_checks_passed", final: { env: "pass" } });
+    } finally {
+      delete process.env.LONGRUN_EVAL_PLANTED_SECRET;
+      if (sshAgent === undefined) delete process.env.SSH_AUTH_SOCK;
+      else process.env.SSH_AUTH_SOCK = sshAgent;
+    }
+  }, TIMEOUT_MS);
+
   it("rejects unknown and unsafe scenario names", async () => {
     await expect(run("no-such-scenario")).rejects.toBeInstanceOf(UnknownScenarioError);
     await expect(run("../evals")).rejects.toBeInstanceOf(UnknownScenarioError);
@@ -156,7 +185,8 @@ describe("eval scenarios", () => {
 });
 
 describe("trajectory", () => {
-  const ALL_TRUE = { checksBeforeEvaluator: true, oneInvokeAgentPerSession: true, retryFollowsViolation: true, evaluatorNeverSeesWorkerKeys: true };
+  const NONE = { requests: [], workerTexts: [] };
+  const ALL_TRUE = { checksBeforeEvaluator: true, oneInvokeAgentPerSession: true, retryFollowsViolation: true, evaluatorPromptClean: true };
 
   for (const name of ["happy-path", "fix-loop", "ownership-violation", "dependency-order"]) {
     it(`${name} has a clean trajectory`, async () => {
@@ -180,26 +210,53 @@ describe("trajectory", () => {
 
   it("detects a check that ends after the evaluator starts", () => {
     const spans = [agent("worker:a:r1:s1", "worker", 0), check(10, 40), agent("evaluator:r1:s1", "evaluator", 30)];
-    expect(computeTrajectory(spans, ["worker:a:r1:s1", "evaluator:r1:s1"], []).checksBeforeEvaluator).toBe(false);
+    expect(computeTrajectory(spans, ["worker:a:r1:s1", "evaluator:r1:s1"], [], NONE).checksBeforeEvaluator).toBe(false);
   });
 
   it("detects a session with two invoke_agent spans and a span the backend never saw", () => {
     const twice = [agent("worker:a:r1:s1", "worker", 0), agent("worker:a:r1:s1", "worker", 10)];
-    expect(computeTrajectory(twice, ["worker:a:r1:s1"], []).oneInvokeAgentPerSession).toBe(false);
+    expect(computeTrajectory(twice, ["worker:a:r1:s1"], [], NONE).oneInvokeAgentPerSession).toBe(false);
     const stray = [agent("worker:a:r1:s1", "worker", 0), agent("worker:b:r1:s1", "worker", 10)];
-    expect(computeTrajectory(stray, ["worker:a:r1:s1"], []).oneInvokeAgentPerSession).toBe(false);
+    expect(computeTrajectory(stray, ["worker:a:r1:s1"], [], NONE).oneInvokeAgentPerSession).toBe(false);
   });
 
   it("detects a violation with no later session, and accepts one with a retry", () => {
     const violation = { workerId: "a", round: 1, session: 1, paths: ["x"], reason: "unowned" as const };
     const none = [agent("worker:a:r1:s1", "worker", 0)];
-    expect(computeTrajectory(none, ["worker:a:r1:s1"], [violation]).retryFollowsViolation).toBe(false);
+    expect(computeTrajectory(none, ["worker:a:r1:s1"], [violation], NONE).retryFollowsViolation).toBe(false);
     const retried = [...none, agent("worker:a:r1:s2", "worker", 10)];
-    expect(computeTrajectory(retried, ["worker:a:r1:s1", "worker:a:r1:s2"], [violation]).retryFollowsViolation).toBe(true);
+    expect(computeTrajectory(retried, ["worker:a:r1:s1", "worker:a:r1:s2"], [violation], NONE).retryFollowsViolation).toBe(true);
   });
 
-  it("detects a worker session key leaking into an evaluator span", () => {
-    const spans = [agent("worker:a:r1:s1", "worker", 0), agent("evaluator:r1:s1", "evaluator", 10, { "gen_ai.tool.call.arguments": "see worker:a:r1:s1" })];
-    expect(computeTrajectory(spans, ["worker:a:r1:s1", "evaluator:r1:s1"], []).evaluatorNeverSeesWorkerKeys).toBe(false);
+  const req = (role: "worker" | "evaluator", prompt: string): AgentRequest => ({
+    role,
+    agentName: role,
+    sessionKey: role === "worker" ? "worker:a:r1:s1" : "evaluator:r1:s1",
+    cwd: "/tmp",
+    systemPrompt: "system",
+    prompt,
+    model: "scripted",
+    maxTurns: 1,
+    tools: "check",
+    allowedCommands: [],
+    timeoutMs: 1000,
+  });
+  const spansOnly = [agent("worker:a:r1:s1", "worker", 0), agent("evaluator:r1:s1", "evaluator", 10)];
+  const keys = ["worker:a:r1:s1", "evaluator:r1:s1"];
+
+  it("passes when the evaluator prompt holds no worker text", () => {
+    const captured = { requests: [req("worker", "build"), req("evaluator", "check the contract")], workerTexts: ["Added y with a test."] };
+    expect(computeTrajectory(spansOnly, keys, [], captured).evaluatorPromptClean).toBe(true);
+  });
+
+  it("detects a worker final text or handoff summary inside an evaluator prompt", () => {
+    for (const leak of ["Added y with a test.", "Added src/mean.mjs."]) {
+      const captured = { requests: [req("evaluator", `worker said: ${leak}`)], workerTexts: ["Added y with a test.", "Added src/mean.mjs."] };
+      expect(computeTrajectory(spansOnly, keys, [], captured).evaluatorPromptClean).toBe(false);
+    }
+  });
+
+  it("does not report clean when nothing was captured", () => {
+    expect(computeTrajectory(spansOnly, keys, [], { requests: [], workerTexts: [] }).evaluatorPromptClean).toBe(false);
   });
 });

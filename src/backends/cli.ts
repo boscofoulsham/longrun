@@ -43,6 +43,8 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
         "--append-system-prompt",
         req.systemPrompt,
       ];
+      const budget = req.maxBudgetUsd;
+      if (budget !== undefined) args.push("--max-budget-usd", String(budget));
       if (opts.mcpConfig) args.push("--mcp-config", opts.mcpConfig);
 
       // An allowlisted environment: no GitHub tokens, cloud keys or other secrets, and no base URL unless asked for.

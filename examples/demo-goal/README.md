@@ -6,7 +6,7 @@ The goal used by `longrun demo` and by the proof runs: build a command-line tool
 |---|---|
 | `goal.md` | The goal as a user would write it, including the exact interface. This is all the agents are given. |
 | `repo/` | The starting repository: `package.json`, a README, `samples/metrics.csv` (five weeks of data for a fictional product, Snoozly) and nothing else. No implementation. |
-| `acceptance/` | Held-out acceptance tests. They run `node src/weekly.mjs` as a child process against their own fixture CSVs. The agents never see them, and they are not in `repo/`. |
+| `acceptance/` | Held-out acceptance tests. They run `node src/weekly.mjs` as a child process against their own fixture CSVs. They are not given to the agents: they are not in `repo/`, and the scripts copy them to a temporary directory outside the repo the agents work in. An agent with file and shell access could still find them on the same host, so this keeps them out of the agents' way rather than proving they cannot be read. |
 | `scripted.yaml` | A hand-written session script for the scripted backend. Not model output. |
 | `recording/` | The recording the no-key quick start replays (`longrun demo`). Its manifest says whether it is `scripted` or `live`. |
 

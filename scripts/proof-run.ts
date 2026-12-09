@@ -3,7 +3,7 @@
 //   node scripts/proof-run.ts --runs 3 --backend cli --model claude-sonnet-5-5 --out proof/
 //
 // Each run starts from a fresh copy of examples/demo-goal/repo, is recorded to <out>/harness-<i>/recording,
-// and is then judged by the held-out acceptance tests, which the agents never see. Results are written after
+// and is then judged by the held-out acceptance tests, which are not given to the agents (they are copied to a temporary directory outside the repo the agents work in). Results are written after
 // every run so a crash or a budget stop still leaves the earlier runs behind.
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -12,6 +12,7 @@ import { parseArgs } from "node:util";
 import type { AcceptanceResult } from "./acceptance.ts";
 import {
   DEFAULT_MODEL,
+  authPreflight,
   costByRoleOf,
   requireCredentials,
   runDemoGoal,
@@ -58,6 +59,9 @@ async function main(): Promise<void> {
   const maxCostUsd = Number(values["max-cost-usd"]);
   if (!(maxCostUsd > 0)) throw new Error("--max-cost-usd must be a positive number");
   await requireCredentials(backend);
+  // One cheap session first: a bad key fails here once, before any run is started.
+  const preflight = await authPreflight(backend, values.model);
+  process.stderr.write(`auth preflight ok (cost ${preflight.costUsd === null ? "unreported" : `$${preflight.costUsd}`})\n`);
 
   const out = resolve(values.out);
   await mkdir(out, { recursive: true });
@@ -74,6 +78,7 @@ async function main(): Promise<void> {
       startedAt,
       backend,
       model: values.model,
+      preflight,
       maxCostUsdPerRun: maxCostUsd,
       runsRequested: runs,
       runs: records,

@@ -1,10 +1,8 @@
 // Baseline review: run every acceptance check on the untouched base commit before a human approves.
 // A check that already passes there proves nothing about whether the goal is done.
-import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import type { Contract } from "../contract/schema.ts";
 import { CliError, type OptionSpec } from "./args.ts";
 import type { Output } from "./output.ts";
@@ -18,37 +16,42 @@ export const BASELINE_OPTIONS: Record<string, OptionSpec> = {
 };
 
 export const BASELINE_NOTE =
-  "Before approving, every check runs once on the untouched base commit in a throwaway worktree. A check that\n" +
-  "already passes there cannot show the goal is done, so each one is listed as a warning.";
+  "Before approving, every check runs once on the untouched base commit, each in its own throwaway checkout. A\n" +
+  "check that already passes there cannot show the goal is done, so each one is listed as a warning.";
 
-const execFileAsync = promisify(execFile);
-
-async function git(repo: string, args: string[]): Promise<string> {
+/**
+ * Ids of the checks that pass on the base commit. Like the build, each check runs in its own fresh
+ * detached checkout (removed right after) with the hardened git wrapper and the checks' allowlisted
+ * environment, so one check cannot leave files for the next.
+ */
+export async function passingOnBase(repo: string, contract: Contract): Promise<string[]> {
+  const { GitError, resolveRef } = await import("../core/git.ts");
+  const { addDetachedWorktree, removeWorktree } = await import("../core/worktree.ts");
+  const { runCheck } = await import("../core/checks.ts");
+  let base: string;
   try {
-    const { stdout } = await execFileAsync("git", ["-C", repo, ...args], { maxBuffer: 16 * 1024 * 1024 });
-    return stdout.trim();
+    base = await resolveRef(repo, contract.base);
   } catch (err) {
-    const stderr = (err as { stderr?: string }).stderr?.trim();
-    throw new CliError(`git ${args[0] ?? ""} failed: ${stderr || (err as Error).message}`, {
+    if (!(err instanceof GitError)) throw err;
+    throw new CliError(`cannot resolve the contract's base ${JSON.stringify(contract.base)}: ${err.stderr.trim() || err.message}`, {
       hint: "The baseline run needs the contract's base ref to exist in the repository. Use --skip-baseline to approve without it.",
     });
   }
-}
-
-/** Ids of the checks that pass on the base commit, run in a throwaway detached worktree that is always removed. */
-export async function passingOnBase(repo: string, contract: Contract): Promise<string[]> {
-  const { runChecks } = await import("../core/checks.ts");
-  const base = await git(repo, ["rev-parse", "--verify", "--end-of-options", `${contract.base}^{commit}`]);
   const tmp = await mkdtemp(join(tmpdir(), "longrun-baseline-"));
-  const wt = join(tmp, "wt");
+  const passing: string[] = [];
   try {
-    await git(repo, ["worktree", "add", "--detach", wt, base]);
-    const runs = await runChecks(contract.checks, wt);
-    return runs.filter((r) => r.passed).map((r) => r.checkId);
+    for (const [i, check] of contract.checks.entries()) {
+      const wt = await addDetachedWorktree(repo, { path: join(tmp, `check-${i + 1}`), commit: base });
+      try {
+        const run = await runCheck(check, wt.path, { env: contract.check_env });
+        if (run.passed) passing.push(run.checkId);
+      } finally {
+        await removeWorktree(repo, wt.path, { gitDir: wt.gitDir });
+      }
+    }
+    return passing;
   } finally {
-    await execFileAsync("git", ["-C", repo, "worktree", "remove", "--force", wt]).catch(() => undefined);
     await rm(tmp, { recursive: true, force: true });
-    await execFileAsync("git", ["-C", repo, "worktree", "prune"]).catch(() => undefined);
   }
 }
 

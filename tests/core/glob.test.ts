@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { globToRegExp, globsIntersect, globTokens, hasWildcard, matchesAny } from "../../src/core/glob.ts";
+import { globToRegExp, globsIntersect, globTokens, matchesAny } from "../../src/core/glob.ts";
 
 const m = (pattern: string, path: string) => globToRegExp(pattern).test(path);
 
@@ -99,16 +99,11 @@ describe("matchesAny", () => {
   });
 });
 
-describe("globTokens and hasWildcard", () => {
+describe("globTokens", () => {
   it("tokenises ** by position", () => {
     expect(globTokens("**").map((t) => t.kind)).toEqual(["rest"]);
     expect(globTokens("a/**").map((t) => t.kind)).toEqual(["lit", "lit", "rest"]);
     expect(globTokens("**/a").map((t) => t.kind)).toEqual(["segs", "lit"]);
-  });
-  it("detects wildcards", () => {
-    expect(hasWildcard("src/a.ts")).toBe(false);
-    expect(hasWildcard("src/*.ts")).toBe(true);
-    expect(hasWildcard("src/?.ts")).toBe(true);
   });
 });
 

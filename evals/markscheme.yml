@@ -1,4 +1,4 @@
-# longrun's own eval suite, run in CI by markscheme (boscofoulsham/markscheme@v1).
+# longrun's own eval suite, run in CI by markscheme v1 (boscofoulsham/markscheme, pinned by commit SHA).
 #
 # Each case runs one scenario from examples/scenarios/ through the real orchestrator: real git, real
 # worktrees, real acceptance checks, real ownership enforcement. Only the agents are scripted: their
@@ -195,12 +195,12 @@ cases:
           properties:
             trajectory:
               type: object
-              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys]
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorPromptClean]
               properties:
                 checksBeforeEvaluator: { const: true }
                 oneInvokeAgentPerSession: { const: true }
                 retryFollowsViolation: { const: true }
-                evaluatorNeverSeesWorkerKeys: { const: true }
+                evaluatorPromptClean: { const: true }
 
   - id: trajectory-fix-loop
     input: fix-loop
@@ -213,11 +213,11 @@ cases:
           properties:
             trajectory:
               type: object
-              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, evaluatorNeverSeesWorkerKeys]
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, evaluatorPromptClean]
               properties:
                 checksBeforeEvaluator: { const: true }
                 oneInvokeAgentPerSession: { const: true }
-                evaluatorNeverSeesWorkerKeys: { const: true }
+                evaluatorPromptClean: { const: true }
 
   - id: trajectory-ownership-violation
     input: ownership-violation
@@ -230,12 +230,12 @@ cases:
           properties:
             trajectory:
               type: object
-              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys]
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorPromptClean]
               properties:
                 checksBeforeEvaluator: { const: true }
                 oneInvokeAgentPerSession: { const: true }
                 retryFollowsViolation: { const: true }
-                evaluatorNeverSeesWorkerKeys: { const: true }
+                evaluatorPromptClean: { const: true }
 
   - id: trajectory-dependency-order
     input: dependency-order
@@ -248,12 +248,12 @@ cases:
           properties:
             trajectory:
               type: object
-              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorNeverSeesWorkerKeys]
+              required: [checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorPromptClean]
               properties:
                 checksBeforeEvaluator: { const: true }
                 oneInvokeAgentPerSession: { const: true }
                 retryFollowsViolation: { const: true }
-                evaluatorNeverSeesWorkerKeys: { const: true }
+                evaluatorPromptClean: { const: true }
 
   # Security review round 1: each confirmed attack, scripted, must now fail closed.
   - id: check-moves-integration
@@ -325,3 +325,42 @@ cases:
           properties:
             status: { const: failed }
             stopReason: { const: integrity }
+
+  - id: tag-shadow
+    input: tag-shadow
+    assert:
+      - type: json-schema
+        name: a tag named like the integration branch, created by a check, stops the run before the evaluator
+        value:
+          type: object
+          required: [status, stopReason, sessions]
+          properties:
+            status: { const: failed }
+            stopReason: { const: integrity }
+            sessions: { const: ["worker:alpha:r1:s1"] }
+
+  - id: commit-graph-forgery
+    input: commit-graph-forgery
+    assert:
+      - type: json-schema
+        name: a forged commit-graph written by a check stops the run before the evaluator
+        value:
+          type: object
+          required: [status, stopReason, sessions]
+          properties:
+            status: { const: failed }
+            stopReason: { const: integrity }
+            sessions: { const: ["worker:alpha:r1:s1"] }
+
+  - id: check-env-allowlist
+    input: check-env-allowlist
+    assert:
+      - type: json-schema
+        name: a check sees only allowlisted environment variables and the contract's check_env
+        value:
+          type: object
+          required: [status, stopReason, final]
+          properties:
+            status: { const: passed }
+            stopReason: { const: all_checks_passed }
+            final: { const: { env: pass } }

@@ -40,9 +40,9 @@ const budgets = BudgetsSchema.parse({ max_cost_usd: 1, max_tokens: 1000, max_wal
 describe("BudgetTracker", () => {
   it("adds sessions per role and in total", () => {
     const b = new BudgetTracker(budgets, () => 0, 0);
-    b.record("worker", { costUsd: 0.1, inputTokens: 10, outputTokens: 5, durationMs: 100 });
-    b.record("worker", { costUsd: 0.2, inputTokens: 20, outputTokens: 5, durationMs: 50 });
-    b.record("evaluator", { costUsd: 0.05, inputTokens: 1, outputTokens: 1, durationMs: 10 });
+    b.record("worker", { costUsd: 0.1, inputTokens: 10, outputTokens: 5, cacheTokens: 0, durationMs: 100 });
+    b.record("worker", { costUsd: 0.2, inputTokens: 20, outputTokens: 5, cacheTokens: 0, durationMs: 50 });
+    b.record("evaluator", { costUsd: 0.05, inputTokens: 1, outputTokens: 1, cacheTokens: 0, durationMs: 10 });
     expect(b.byRole().worker).toEqual({ costUsd: expect.closeTo(0.3, 9), inputTokens: 30, outputTokens: 10, cacheTokens: 0, sessions: 2, durationMs: 150 });
     expect(b.byRole().planner.sessions).toBe(0);
     expect(b.totals()).toMatchObject({ inputTokens: 31, outputTokens: 11, sessions: 3, durationMs: 160 });
@@ -57,13 +57,13 @@ describe("BudgetTracker", () => {
 
   it("reports nothing while under every budget", () => {
     const b = new BudgetTracker(budgets, () => 5 * 60_000, 0);
-    b.record("worker", { costUsd: 0.5, inputTokens: 100, outputTokens: 100, durationMs: 1 });
+    b.record("worker", { costUsd: 0.5, inputTokens: 100, outputTokens: 100, cacheTokens: 0, durationMs: 1 });
     expect(b.exceeded()).toBeNull();
   });
 
   it("counts a budget that has been reached exactly as spent", () => {
     const b = new BudgetTracker(budgets, () => 0, 0);
-    b.record("worker", { costUsd: 1, inputTokens: 0, outputTokens: 0, durationMs: 0 });
+    b.record("worker", { costUsd: 1, inputTokens: 0, outputTokens: 0, cacheTokens: 0, durationMs: 0 });
     expect(b.exceeded()).toBe("budget_cost");
   });
 
@@ -72,9 +72,9 @@ describe("BudgetTracker", () => {
     const b = new BudgetTracker(budgets, () => now, 0);
     now = 11 * 60_000;
     expect(b.exceeded()).toBe("budget_wall_clock");
-    b.record("planner", { costUsd: 0, inputTokens: 600, outputTokens: 400, durationMs: 0 });
+    b.record("planner", { costUsd: 0, inputTokens: 600, outputTokens: 400, cacheTokens: 0, durationMs: 0 });
     expect(b.exceeded()).toBe("budget_tokens");
-    b.record("planner", { costUsd: 2, inputTokens: 0, outputTokens: 0, durationMs: 0 });
+    b.record("planner", { costUsd: 2, inputTokens: 0, outputTokens: 0, cacheTokens: 0, durationMs: 0 });
     expect(b.exceeded()).toBe("budget_cost");
   });
 

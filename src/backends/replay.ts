@@ -46,7 +46,7 @@ export async function loadRecording(dir: string): Promise<{ manifest: Manifest; 
 async function applyPatch(patch: string, cwd: string, gitDir?: string): Promise<string | undefined> {
   // With the harness's recorded admin dir, a `.git` file the replayed work might replace is never read.
   const repo = gitDir ? [`--git-dir=${gitDir}`, `--work-tree=${cwd}`] : [];
-  const r = await runGit(cwd, [...repo, "apply", "--binary", "--whitespace=nowarn", "-"], patch);
+  const r = await runGit(cwd, ["apply", "--binary", "--whitespace=nowarn", "-"], patch, undefined, repo);
   return r.code === 0 ? undefined : r.stderr.trim().slice(0, 2000) || `git apply exited with ${r.code}`;
 }
 

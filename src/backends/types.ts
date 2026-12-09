@@ -37,6 +37,13 @@ export interface AgentRequest {
   /** Shell commands the agent may run (exact command prefixes), e.g. the contract's check commands. */
   allowedCommands: string[];
   timeoutMs: number;
+  /**
+   * Spend cap for this one session in US dollars, set by the harness from the run's remaining budget
+   * divided by the sessions that can run at once. Backends that can enforce it pass it on (cli:
+   * --max-budget-usd, sdk: maxBudgetUsd). Per session: sessions already running can still take the run
+   * past its budget, by at most their own caps.
+   */
+  maxBudgetUsd?: number;
   signal?: AbortSignal;
 }
 

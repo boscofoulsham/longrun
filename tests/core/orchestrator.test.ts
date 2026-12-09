@@ -648,7 +648,11 @@ describe("mergeRun and evaluateRun", () => {
   it("refuses to merge into the branch checked out in the main worktree", async () => {
     await build(passingBackend(), makeContract());
     const head = git("rev-parse", "HEAD");
-    await expect(mergeRun({ repoDir: repo, runId: "run1", into: "main" })).rejects.toThrow(/"main" is checked out in .*merge the result yourself there: git merge longrun\/run1\/integration/i);
+    const integration = git("rev-parse", "longrun/run1/integration");
+    // The advice names the verified commit by its full sha, never by a branch name a tag could shadow.
+    await expect(mergeRun({ repoDir: repo, runId: "run1", into: "main" })).rejects.toThrow(
+      new RegExp(`"main" is checked out in .*The integration commit ${integration} passed history verification; merge it yourself there: git merge --ff-only ${integration}$`),
+    );
     expect(git("rev-parse", "HEAD")).toBe(head);
     expect(git("status", "--porcelain")).toBe("");
   });
@@ -685,5 +689,141 @@ describe("mergeRun and evaluateRun", () => {
     expect(existsSync(join(runDir(), "checks/r2.json"))).toBe(true);
     expect(existsSync(join(runDir(), "evaluator/r2.txt"))).toBe(true);
     expect(worktreeCount()).toBe(1);
+  });
+});
+
+describe("per-session spend caps", () => {
+  it("gives each session the remaining run budget divided by the sessions that can run at once", async () => {
+    // parser's session waits until cli's has started, so neither has spent anything when both caps are set.
+    let cliStarted = (): void => {};
+    const bothRunning = new Promise<void>((r) => (cliStarted = r));
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": { ...ok("src/parser.txt"), costUsd: 0.5, before: () => bothRunning },
+      "worker:cli:r1:s1": { ...ok("src/cli.txt"), costUsd: 0.5, before: () => cliStarted() },
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    const contract = makeContract({ budgets: "budgets: { max_cost_usd: 4, max_rounds: 1 }" });
+    const { summary } = await build(backend, contract, { planner: { costUsd: 1, inputTokens: 0, outputTokens: 0, durationMs: 0, sessions: 1 } });
+    expect(summary.status).toBe("passed");
+    // Two workers in one level: (4 - 1 for the planner) / 2 each, before either has spent anything.
+    expect(backend.request("worker:parser:r1:s1").maxBudgetUsd).toBeCloseTo(1.5, 9);
+    expect(backend.request("worker:cli:r1:s1").maxBudgetUsd).toBeCloseTo(1.5, 9);
+    // The evaluator runs alone: everything left (4 - 1 - 0.5 - 0.5).
+    expect(backend.request("evaluator:r1:s1").maxBudgetUsd).toBeCloseTo(2, 9);
+  });
+
+  it("divides by parallel when it is smaller than the level, and by one for a level of one", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": { ...ok("src/parser.txt"), costUsd: 1 },
+      "worker:cli:r1:s1": { ...ok("src/cli.txt"), costUsd: 1 },
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    await build(backend, makeContract({ budgets: "budgets: { max_cost_usd: 4, max_rounds: 1 }", cliDependsOnParser: true }));
+    expect(backend.request("worker:parser:r1:s1").maxBudgetUsd).toBeCloseTo(4, 9);
+    expect(backend.request("worker:cli:r1:s1").maxBudgetUsd).toBeCloseTo(3, 9);
+  });
+
+  it("evaluateRun caps its evaluator at what is left of the contract's budget, and counts cache tokens", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": { ...ok("src/parser.txt"), costUsd: 1 },
+      "worker:cli:r1:s1": { ...ok("src/cli.txt"), costUsd: 1 },
+      "evaluator:r1:s1": { ...verdicts({ "parser-ok": "pass", "cli-ok": "pass" }), costUsd: 1 },
+      "evaluator:r2:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    await build(backend, makeContract({ budgets: "budgets: { max_cost_usd: 5, max_rounds: 1 }" }));
+    const cached = new FakeBackend({ "evaluator:r2:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }) });
+    const original = cached.run.bind(cached);
+    cached.run = async (req) => {
+      const r = await original(req);
+      return { ...r, usage: { ...r.usage, cacheReadTokens: 7, cacheWriteTokens: 3 } };
+    };
+    await evaluateRun({ repoDir: repo, runId: "run1", backend: cached, tracer: recordingTracer(), defaultModel: "m" });
+    expect(cached.request("evaluator:r2:s1").maxBudgetUsd).toBeCloseTo(2, 9);
+    const summary = JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8")) as RunSummary;
+    expect(summary.costByRole.evaluator.cacheTokens).toBe(10);
+    expect(summary.totals.cacheTokens).toBe(10);
+  });
+});
+
+describe("interrupts", () => {
+  it("an abort during a worker session stops the run cleanly: no merge, no evaluator, worktrees removed, status interrupted", async () => {
+    const controller = new AbortController();
+    let sawSignal: AbortSignal | undefined;
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": {
+        ...ok("src/parser.txt"),
+        before: (req) => {
+          sawSignal = req.signal;
+          controller.abort();
+        },
+      },
+      "worker:cli:r1:s1": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    const tracer = recordingTracer();
+    const lines: string[] = [];
+    const summary = await runBuild({ repoDir: repo, contract: makeContract(), backend, tracer, defaultModel: "m", runId: "run1", parallel: 1, signal: controller.signal, log: (l) => lines.push(l) });
+    expect(sawSignal).toBe(controller.signal);
+    expect(summary).toMatchObject({ status: "failed", stopReason: "interrupted" });
+    expect(backend.keys()).toEqual(["worker:parser:r1:s1"]);
+    expect(git("rev-parse", summary.integrationBranch)).toBe(summary.baseCommit);
+    expect(worktreeCount()).toBe(1);
+    expect(existsSync(summary.workDir ?? "")).toBe(false);
+    expect(tracer.spans.every((s) => s.ended)).toBe(true);
+    expect(tracer.spans[0]?.attributes["error.type"]).toBe("interrupted");
+    expect(JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8"))).toMatchObject({ status: "failed", stopReason: "interrupted" });
+    expect(lines.some((l) => l.includes("interrupted: running sessions and checks were stopped"))).toBe(true);
+  });
+
+  it("an abort during the checks stops before the evaluator, and the aborted check is not recorded as a verdict", async () => {
+    const controller = new AbortController();
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": ok("src/parser.txt"),
+      "evaluator:r1:s1": verdicts({ slow: "pass", never: "pass" }),
+    });
+    const contract = parseContract(`
+version: 1
+goal: g
+status: approved
+deliverables:
+  - { id: parser, description: d, owner: parser }
+checks:
+  - { id: slow, description: s, run: "sleep 20", deliverables: [parser] }
+  - { id: never, description: n, run: "true", deliverables: [parser] }
+workers:
+  - { id: parser, role: p, owns: ["src/parser.txt"], brief: b }
+`);
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 1500);
+    const { summary } = await build(backend, contract, { signal: controller.signal });
+    expect(backend.keys()).toEqual(["worker:parser:r1:s1"]);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(summary).toMatchObject({ status: "failed", stopReason: "interrupted" });
+    expect(summary.rounds[0]?.checks.map((c) => c.checkId)).toEqual(["slow"]);
+    expect(summary.rounds[0]?.verdicts).toEqual([]);
+    expect(worktreeCount()).toBe(1);
+  }, 20_000);
+
+  it("an interrupted merge throws without recording a result", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": ok("src/parser.txt"),
+      "worker:cli:r1:s1": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    await build(backend, makeContract());
+    const controller = new AbortController();
+    controller.abort();
+    await expect(mergeRun({ repoDir: repo, runId: "run1", signal: controller.signal })).rejects.toThrow(/merge interrupted: longrun\/run1\/result is at [0-9a-f]{40}, but its final checks did not all run/);
+    expect(JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8"))).toMatchObject({ status: "passed" });
+    expect(worktreeCount()).toBe(1);
+  });
+
+  it("an abort before the run starts runs no session", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const backend = new FakeBackend({});
+    const { summary } = await build(backend, makeContract(), { signal: controller.signal });
+    expect(summary.stopReason).toBe("interrupted");
+    expect(backend.keys()).toEqual([]);
   });
 });

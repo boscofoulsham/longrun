@@ -89,6 +89,16 @@ describe("sdk backend", () => {
     expect(seen.params?.options["mcpServers"]).toEqual({ m: { command: "x" } });
   });
 
+  it("passes maxBudgetUsd when set and reports error_max_budget_usd", async () => {
+    const seen: { params?: Parameters<QueryFn>[0] } = {};
+    const backend = createSdkBackend({
+      query: fake([{ type: "result", subtype: "error_max_budget_usd", is_error: false, usage, num_turns: 2, duration_ms: 10, session_id: "s" }], seen),
+    });
+    const res = await backend.run({ ...req("/tmp/x"), maxBudgetUsd: 2.5 } as ReturnType<typeof req>);
+    expect(res.error).toBe("error_max_budget_usd");
+    expect(seen.params?.options["maxBudgetUsd"]).toBe(2.5);
+  });
+
   it("reports error_max_turns as not ok with the subtype as error", async () => {
     const backend = createSdkBackend({
       query: fake([{ type: "result", subtype: "error_max_turns", is_error: false, usage, num_turns: 7, duration_ms: 10, session_id: "s" }]),

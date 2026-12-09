@@ -63,6 +63,9 @@ export function createSdkBackend(opts: { query?: QueryFn; mcpServers?: Record<st
         env: agentEnv(process.env, opts.extraEnv),
       };
       if (opts.mcpServers) options["mcpServers"] = opts.mcpServers;
+      // The SDK option name is taken from its result subtype (error_max_budget_usd); not confirmed against a live SDK run.
+      const budget = req.maxBudgetUsd;
+      if (budget !== undefined) options["maxBudgetUsd"] = budget;
 
       const started = Date.now();
       const acc = new SessionAccumulator(started);

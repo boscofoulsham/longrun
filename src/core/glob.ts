@@ -86,11 +86,6 @@ export function matchesAny(path: string, patterns: readonly string[]): boolean {
   return patterns.some((p) => compiled(p).test(path));
 }
 
-/** True when the pattern contains a wildcard character. */
-export function hasWildcard(pattern: string): boolean {
-  return pattern.includes("*") || pattern.includes("?");
-}
-
 // ---------------------------------------------------------------------------------------------
 // Intersection: could any single path match both patterns? Decided exactly on the patterns'
 // languages by a breadth-first search over the product of their automata, which also yields the

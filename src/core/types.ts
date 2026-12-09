@@ -114,14 +114,16 @@ export type StopReason =
   | "no_progress"
   | "error"
   /** Something an untrusted step could change (a branch, git config, a run file) was not as the harness left it. */
-  | "integrity";
+  | "integrity"
+  /** The user interrupted the run (Ctrl-C or SIGTERM); running sessions and checks were aborted. */
+  | "interrupted";
 
 export interface RoleCost {
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
   /** Cache read plus cache write tokens. With Claude Code most input arrives this way. */
-  cacheTokens?: number;
+  cacheTokens: number;
   sessions: number;
   durationMs: number;
 }

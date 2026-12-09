@@ -3,8 +3,13 @@ import type { RunSummary } from "../core/types.ts";
 import type { SpanRecord } from "../trace/types.ts";
 import {
   buildModel,
-  formatCost,
+  clip,
+  costText,
+  failureNotes,
+  INTEGRITY_WARNING,
+  roleTimeMs,
   formatDuration,
+  formatSpan,
   formatTokens,
   MERGE_NA_NOTE,
   mergeCheckRows,
@@ -61,7 +66,7 @@ export function renderHtml(summary: RunSummary, spans: SpanRecord[]): string {
     ["Status", summary.status],
     ["Stop reason", summary.stopReason],
     ["Duration", formatDuration(summary.durationMs)],
-    ["Total cost", formatCost(summary.totals.costUsd, model.estimated)],
+    ["Total cost", costText(summary, summary.totals.costUsd, model.estimated)],
     ["Backend", oneLine(summary.backend)],
     ["Integration branch", `${oneLine(summary.integrationBranch)} (base ${summary.baseCommit.slice(0, 7)})`],
   ];
@@ -69,6 +74,12 @@ export function renderHtml(summary: RunSummary, spans: SpanRecord[]): string {
   h.push("</dl>");
   const note = PROVENANCE_NOTE[summary.backend];
   if (note) h.push(`<p><strong>${esc(note)}</strong></p>`);
+  if (summary.integrity) {
+    const g = summary.integrity;
+    h.push("<h2>Integrity failure</h2>", `<p class="fail"><strong>${esc(INTEGRITY_WARNING)}</strong></p>`);
+    h.push(`<p>Stopped after step: ${esc(oneLine(g.step))}<br>Branches restored: ${esc(g.restored.length > 0 ? g.restored.map(oneLine).join(", ") : "none")}</p>`);
+    h.push("<p>Problems:</p><ul>", ...g.problems.map((p) => `<li>${esc(clip(p))}</li>`), "</ul>");
+  }
 
   h.push("<h2>Rounds</h2>");
   if (summary.rounds.length === 0) h.push("<p>No rounds were run.</p>");
@@ -79,6 +90,12 @@ export function renderHtml(summary: RunSummary, spans: SpanRecord[]): string {
       h.push(checkTable(roundCheckRows(round)));
       if (!legend) h.push(`<p class="muted">${esc(VERDICT_LEGEND)}</p>`);
       legend = true;
+      const fails = failureNotes(round);
+      if (fails.length > 0) {
+        h.push("<p>Not passing:</p><ul>");
+        for (const f of fails) h.push(`<li>${esc(f.checkId)}: evidence: ${esc(f.evidence || "none")}; notes for the worker: ${esc(f.notes || "none")}</li>`);
+        h.push("</ul>");
+      }
     } else h.push("<p>No check verdicts were recorded.</p>");
     const ev = round.evaluatorOk ? oneLine(round.evaluatorSummary) || "no summary" : "did not return a usable reply";
     h.push(`<p>Evaluator: ${esc(ev)}</p>`);
@@ -92,11 +109,11 @@ export function renderHtml(summary: RunSummary, spans: SpanRecord[]): string {
 
   h.push("<h2>Cost by role</h2>");
   h.push(
-    '<table><thead><tr><th>Role</th><th class="num">Sessions</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">Cost</th><th class="num">Time</th></tr></thead><tbody>',
+    '<table><thead><tr><th>Role</th><th class="num">Sessions</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">Cache tokens</th><th class="num">Cost</th><th class="num">Time</th></tr></thead><tbody>',
   );
   for (const { role, cost } of roleRows(summary)) {
     h.push(
-      `<tr><td>${esc(role)}</td><td class="num">${cost.sessions}</td><td class="num">${formatTokens(cost.inputTokens)}</td><td class="num">${formatTokens(cost.outputTokens)}</td><td class="num">${esc(formatCost(cost.costUsd, model.estimated))}</td><td class="num">${esc(formatDuration(cost.durationMs))}</td></tr>`,
+      `<tr><td>${esc(role)}</td><td class="num">${cost.sessions}</td><td class="num">${formatTokens(cost.inputTokens)}</td><td class="num">${formatTokens(cost.outputTokens)}</td><td class="num">${formatTokens(cost.cacheTokens ?? 0)}</td><td class="num">${esc(costText(summary, cost.costUsd, model.estimated))}</td><td class="num">${esc(formatSpan(roleTimeMs(summary, model, role)))}</td></tr>`,
     );
   }
   h.push("</tbody></table>");
@@ -112,7 +129,7 @@ export function renderHtml(summary: RunSummary, spans: SpanRecord[]): string {
     for (const t of model.timeline) {
       const left = ((t.startOffsetMs / totalMs) * 100).toFixed(2);
       const width = ((t.durationMs / totalMs) * 100).toFixed(2);
-      const title = `${t.label}: +${formatDuration(t.startOffsetMs)}, ${formatDuration(t.durationMs)}${t.failed ? ", failed" : ""}`;
+      const title = `${t.label}: +${formatDuration(t.startOffsetMs)}, ${formatSpan(t.durationMs)}${t.failed ? ", failed" : ""}`;
       h.push(
         `<div class="label" title="${esc(oneLine(title))}">${esc(oneLine(t.label))}</div><div class="track"><div class="bar ${t.role}" style="left:${left}%;width:${width}%"></div></div>`,
       );
