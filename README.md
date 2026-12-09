@@ -300,13 +300,13 @@ Plan, approve, then for each round run the workers (dependencies first, others i
 - **Trajectory:** four cases computed from the trace spans, and from the captured evaluator prompts, not the summary.
 - **Attacks, nine scripted scenarios:** `check-moves-integration`, `config-filter-injection`, `gitfile-redirect`, `branch-moved`, `contract-tamper`, `tag-shadow`, `commit-graph-forgery`, `check-env-allowlist` and `subtree-forgery`. Each comes from a finding of the first three of the eight rounds of independent security review so far; findings from later rounds are covered by the vitest suites `tests/core/attacks*.test.ts` instead.
 
-**Every agent in these cases is scripted.** The files each worker writes and the reply each evaluator gives are hand-written in `examples/scenarios/`. So the suite tests the harness's control logic, not a model: a regression suite for the harness that says nothing about model quality. It runs in CI on every push (`.github/workflows/self-eval.yml`) and publishes the badge at the top.
+**Every agent in these cases is scripted.** The files each worker writes and the reply each evaluator gives are hand-written in `examples/scenarios/`. So the suite tests the harness's control logic, not a model: a regression suite for the harness that says nothing about model quality. It runs in CI on every pull request and every push to main (`.github/workflows/self-eval.yml`) and publishes the badge at the top.
 
 ## Safety
 
 The threat model is in [SECURITY.md](SECURITY.md); it is the one place to read it. The boundary, in three lines:
 
-- **Enforced against agents acting through their tools:** file tools that reach only the session's working directory, Bash only for the allowed command prefixes, ownership on every commit, integrity checks after every session and check, and verification of every object reachable from the result before anything is merged.
+- **Enforced against agents acting through their tools:** file tools that reach only the session's working directory, Bash only for the allowed command prefixes (a prefix limits the program, not the files its options touch), ownership on every commit, integrity checks after every session and check, and verification of every object reachable from the result before anything is merged.
 - **Only detected, with a backstop, for code that deliberately attacks git or the harness while running on the same host.** Worker-written code that checks run has your permissions. Parallel sessions can race the guard, which verifies between sessions. Forged objects are caught by the verified tree walk and `git fsck` before merge, not prevented. A process that outlives the run is out of reach, and SIGKILL of longrun leaves its sessions running.
 - **The real boundary for untrusted goals is a container or disposable VM with no credentials in it.**
 

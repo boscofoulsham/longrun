@@ -240,7 +240,7 @@ worker_commands:
   - npm install
 ```
 
-**These are code you approve.** Each entry becomes a command prefix an agent may run on your machine, with your permissions, in every worker's session. `plan` and `approve` print the list under "Extra commands every worker may run" so you see it before approving. Keep it short and specific. With `--backend cli` the entries are passed to `claude` as Claude Code's own permission rules (`Bash(<command>:*)`), so how a compound command (with `&&`, `;` or a pipe) is matched is up to Claude Code, which can allow less than you wrote.
+**These are code you approve.** Each entry becomes a command prefix an agent may run on your machine, with your permissions, in every worker's session. `plan` and `approve` print the list under "Extra commands every worker may run" so you see it before approving. Keep it short and specific. With `--backend cli` the entries are passed to `claude` as Claude Code's own permission rules (`Bash(<command>:*)`), so how a compound command (with `&&`, `;` or a pipe) is matched is up to Claude Code, which can allow less than you wrote. A prefix approves any arguments after it, including options that write files outside the worktree (`git diff --output=<path>`, `npm --prefix <dir>`), so prefer complete, narrow commands and never list bare `git`, `node` or `npx`.
 
 ### check_env
 

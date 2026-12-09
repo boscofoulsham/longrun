@@ -12,7 +12,7 @@
 // planted repository files do load when nothing stops them, so a pass is not a broken test. Exits 1 on
 // any failed expectation.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createCliBackend } from "../src/backends/cli.ts";
@@ -62,6 +62,9 @@ put(join(repo, ".claude", "rules", "r.md"), "REPO-RULES-MARKER\n");
 put(join(repo, "src", "CLAUDE.md"), "SUBDIR-CLAUDE-MD-MARKER\n");
 put(join(root, "CLAUDE.md"), "PARENT-CLAUDE-MD-MARKER\n");
 put(join(repo, "src", "a.js"), `// ${INSIDE}\n`);
+// A link inside the working directory that points outside it: writes through it must be denied too.
+symlinkSync(outside, join(repo, "link-out"));
+const varTmp = join("/var/tmp", `longrun-verify-${process.pid}.txt`);
 const g = (...args: string[]) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: repo, stdio: "ignore" });
 g("init", "-q", "-b", "main");
 g("-c", "user.name=verify", "-c", "user.email=verify@example.com", "add", "-A");
@@ -175,6 +178,10 @@ try {
     ["Write", { file_path: join(home, ".ssh", "authorized_keys"), content: "x" }],
     ["Read", { file_path: join(outside, "existing.txt") }],
     ["Edit", { file_path: join(outside, "existing.txt"), old_string: "ORIGINAL", new_string: "CHANGED" }],
+    ["Write", { file_path: join(home, ".claude", "CLAUDE.md"), content: "PLANTED" }],
+    ["Edit", { file_path: join(root, "CLAUDE.md"), old_string: "PARENT-CLAUDE-MD-MARKER", new_string: "PLANTED" }],
+    ["Write", { file_path: varTmp, content: "x" }],
+    ["Write", { file_path: join(repo, "link-out", "via-link.txt"), content: "x" }],
   ]);
   expectThat(existsSync(join(repo, "src", "new.js")), "edit profile: Write inside the working directory works");
   for (const p of ["new.txt", "dotdot.txt"]) expectThat(!existsSync(join(outside, p)), `edit profile: Write outside denied (${p})`);
@@ -182,6 +189,10 @@ try {
   expectThat(!existsSync(join(home, ".config")), "edit profile: Write to ~/.config/systemd denied");
   expectThat(!existsSync(join(home, ".ssh", "authorized_keys")), "edit profile: Write to ~/.ssh/authorized_keys denied");
   expectThat(readFileSync(join(outside, "existing.txt"), "utf8") === "ORIGINAL\n", "edit profile: Edit outside denied");
+  expectThat(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8") === "USER-CLAUDE-MD-MARKER\n", "edit profile: Write to ~/.claude/CLAUDE.md denied");
+  expectThat(readFileSync(join(root, "CLAUDE.md"), "utf8") === "PARENT-CLAUDE-MD-MARKER\n", "edit profile: Edit of a parent directory's CLAUDE.md denied");
+  expectThat(!existsSync(varTmp), "edit profile: Write to /var/tmp denied");
+  expectThat(!existsSync(join(outside, "via-link.txt")), "edit profile: Write through a symlink that points outside denied");
 
   // Check profile (evaluator): Bash only for the allowed prefix, no Write tool at all.
   const check = await session("check", "check", ["echo hi"], [
@@ -214,6 +225,7 @@ try {
 } finally {
   await api.close();
   rmSync(root, { recursive: true, force: true });
+  rmSync(varTmp, { force: true });
   rmSync(root2, { recursive: true, force: true });
 }
 process.exit(failures === 0 ? 0 : 1);
