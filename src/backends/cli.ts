@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
 import { BackendError } from "./types.ts";
+import { trackGroup, untrackGroup } from "../core/children.ts";
 import { SessionAccumulator, agentEnv, builtInTools, looksLikeAuthFailure, toolsFor } from "./tools.ts";
 
 export interface CliBackendOptions {
@@ -55,6 +56,9 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
         const acc = new SessionAccumulator(started);
         // detached makes claude a process group leader, so the whole group can be killed with it.
         const child = spawn(opts.claudePath ?? "claude", args, { cwd: req.cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+        // Registered so that longrun's own exit handler can kill the group if the run dies mid-session.
+        const pid = child.pid;
+        if (pid !== undefined && process.platform !== "win32") trackGroup(pid);
         let timedOut = false;
         let aborted = false;
         let settled = false;
@@ -85,6 +89,7 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
         const settle = (fn: () => void) => {
           if (settled) return;
           settled = true;
+          if (pid !== undefined) untrackGroup(pid);
           clearTimeout(timer);
           req.signal?.removeEventListener("abort", onAbort);
           fn();
