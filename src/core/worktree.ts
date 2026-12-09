@@ -43,8 +43,33 @@ async function branchExists(repoDir: string, branch: string): Promise<boolean> {
   return r.code === 0;
 }
 
+// git does not support two `worktree add`/`remove`/`prune` calls at once in one repository: each reads
+// every entry under .git/worktrees, so it can read another call's half-written entry and fail. Parallel
+// workers would hit this, so every worktree change is queued per repository (keyed by its resolved path).
+const queues = new Map<string, Promise<unknown>>();
+
+async function serialised<T>(repoDir: string, fn: () => Promise<T>): Promise<T> {
+  const key = resolve(repoDir);
+  const previous = queues.get(key) ?? Promise.resolve();
+  const next = previous.then(fn, fn);
+  const settled = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  queues.set(key, settled);
+  try {
+    return await next;
+  } finally {
+    if (queues.get(key) === settled) queues.delete(key);
+  }
+}
+
 /** git worktree add -b <branch> <path> <from>. Fails if the branch exists. */
-export async function createWorktree(repoDir: string, opts: { path: string; branch: string; from: string }): Promise<void> {
+export function createWorktree(repoDir: string, opts: { path: string; branch: string; from: string }): Promise<void> {
+  return serialised(repoDir, () => createWorktreeNow(repoDir, opts));
+}
+
+async function createWorktreeNow(repoDir: string, opts: { path: string; branch: string; from: string }): Promise<void> {
   await assertValidBranchName(repoDir, opts.branch);
   // An absolute path can never be mistaken for an option.
   const path = resolve(repoDir, opts.path);
@@ -55,7 +80,11 @@ export async function createWorktree(repoDir: string, opts: { path: string; bran
 }
 
 /** git worktree remove --force <path>, then prune. Never throws if it is already gone. */
-export async function removeWorktree(repoDir: string, path: string): Promise<void> {
+export function removeWorktree(repoDir: string, path: string): Promise<void> {
+  return serialised(repoDir, () => removeWorktreeNow(repoDir, path));
+}
+
+async function removeWorktreeNow(repoDir: string, path: string): Promise<void> {
   const abs = resolve(repoDir, path);
   // Forcing twice also removes a worktree that something locked.
   const removed = await git(["worktree", "remove", "--force", "--force", abs], { cwd: repoDir });
@@ -66,7 +95,11 @@ export async function removeWorktree(repoDir: string, path: string): Promise<voi
 }
 
 /** Creates branch at commit (git branch), failing if it exists. */
-export async function createBranch(repoDir: string, branch: string, at: string): Promise<void> {
+export function createBranch(repoDir: string, branch: string, at: string): Promise<void> {
+  return serialised(repoDir, () => createBranchNow(repoDir, branch, at));
+}
+
+async function createBranchNow(repoDir: string, branch: string, at: string): Promise<void> {
   await assertValidBranchName(repoDir, branch);
   if (await branchExists(repoDir, branch)) throw new Error(`cannot create branch: it already exists: ${branch}`);
   const commit = await resolveRef(repoDir, at);

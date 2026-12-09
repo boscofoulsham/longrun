@@ -312,7 +312,10 @@ describe("runBuild", () => {
     expect(root.attributes).toMatchObject({ "gen_ai.agent.name": "longrun", "longrun.status": "passed" });
     expect(root.attributes["error.type"]).toBeUndefined();
     const sessions = spans.filter((s) => s.name === "invoke_agent" && s.parent === root.id);
-    expect(sessions.map((s) => s.attributes["gen_ai.agent.name"])).toEqual(["worker:parser", "worker:cli", "evaluator"]);
+    // Workers in one dependency level start in parallel, so their relative order is not fixed.
+    const names = sessions.map((s) => String(s.attributes["gen_ai.agent.name"]));
+    expect(names.slice(0, 2).sort()).toEqual(["worker:cli", "worker:parser"]);
+    expect(names.slice(2)).toEqual(["evaluator"]);
     expect(sessions[0]?.attributes).toMatchObject({ "gen_ai.provider.name": "fake-provider", "longrun.round": 1, "longrun.cost_usd": 0.01, "longrun.cost_estimated": false });
     for (const s of sessions) {
       const children = spans.filter((c) => c.parent === s.id).map((c) => c.name);
@@ -342,7 +345,9 @@ describe("runBuild", () => {
     const { summary } = await build(backend, makeContract());
     expect(summary).toMatchObject({ status: "passed", stopReason: "all_checks_passed" });
     expect(summary.rounds.map((r) => r.passed)).toEqual([false, true]);
-    expect(backend.keys()).toEqual(["worker:parser:r1:s1", "worker:cli:r1:s1", "evaluator:r1:s1", "worker:parser:r2:s1", "evaluator:r2:s1"]);
+    // Round 1 workers share a level and start in parallel; only their set is fixed.
+    expect(backend.keys().slice(0, 2).sort()).toEqual(["worker:cli:r1:s1", "worker:parser:r1:s1"]);
+    expect(backend.keys().slice(2)).toEqual(["evaluator:r1:s1", "worker:parser:r2:s1", "evaluator:r2:s1"]);
     expect(summary.rounds[1]?.mergeOrder).toEqual(["parser"]);
     const prompt = backend.request("worker:parser:r2:s1").prompt;
     expect(prompt).toContain("src/parser.txt must contain ok");

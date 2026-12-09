@@ -219,3 +219,23 @@ describe("mergeBranch", () => {
     await expect(mergeBranch(integration, "--abort", "m")).rejects.toBeInstanceOf(GitError);
   });
 });
+
+describe("concurrent worktree changes", () => {
+  it("creates and removes many worktrees at once without git tripping over itself", async () => {
+    // Without the per-repo queue this failed 3 times in 5 here ("failed to read .git/worktrees/<x>/commondir").
+    const names = Array.from({ length: 32 }, (_, i) => `w${i}`);
+    await Promise.all(names.map((n) => createWorktree(repo, { path: join(root, n), branch: `longrun/r1/${n}`, from: base })));
+    for (const n of names) expect(sh(join(root, n), "rev-parse", "HEAD")).toBe(base);
+    await Promise.all(names.map((n) => removeWorktree(repo, join(root, n))));
+    expect(sh(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+  });
+
+  it("keeps the queue moving after a failed change", async () => {
+    await createWorktree(repo, { path: join(root, "a"), branch: "dup", from: base });
+    const results = await Promise.allSettled([
+      createWorktree(repo, { path: join(root, "b"), branch: "dup", from: base }),
+      createWorktree(repo, { path: join(root, "c"), branch: "fresh", from: base }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "fulfilled"]);
+  });
+});
