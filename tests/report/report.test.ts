@@ -1,0 +1,144 @@
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { RunSummary } from "../../src/core/types.ts";
+import { renderHtml } from "../../src/report/html.ts";
+import { loadRun } from "../../src/report/load.ts";
+import { renderMarkdown } from "../../src/report/markdown.ts";
+
+const FIX = new URL("../fixtures/report/", import.meta.url).pathname;
+const dirs: string[] = [];
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
+});
+
+async function fixtureRun() {
+  const repo = await mkdtemp(join(tmpdir(), "longrun-report-"));
+  dirs.push(repo);
+  const runDir = join(repo, ".longrun", "runs", "20261209-demo");
+  await mkdir(runDir, { recursive: true });
+  await copyFile(join(FIX, "summary.json"), join(runDir, "summary.json"));
+  return { repo, runDir };
+}
+
+async function loaded() {
+  const { repo, runDir } = await fixtureRun();
+  await mkdir(join(repo, ".traces"));
+  await copyFile(join(FIX, "spans.jsonl"), join(repo, ".traces", "20261209-demo.jsonl"));
+  return loadRun(runDir);
+}
+
+describe("loadRun", () => {
+  it("loads the summary and the trace with exact nanoseconds", async () => {
+    const { summary, spans } = await loaded();
+    expect(summary.runId).toBe("20261209-demo");
+    expect(spans).toHaveLength(9);
+    expect(spans.find((s) => s.parent_span_id === null)?.start_time_unix_nano).toBe(1765270800123456789n);
+  });
+
+  it("returns no spans when the trace is missing", async () => {
+    const { runDir } = await fixtureRun();
+    const r = await loadRun(runDir);
+    expect(r.spans).toEqual([]);
+    expect(r.summary.goal).toContain("CSV");
+  });
+
+  it("explains a missing or wrong summary", async () => {
+    const { runDir } = await fixtureRun();
+    await expect(loadRun(join(runDir, "nope"))).rejects.toThrow(/cannot read run summary/);
+    await writeFile(join(runDir, "summary.json"), '{"format":"other"}');
+    await expect(loadRun(runDir)).rejects.toThrow(/longrun.summary\/v1/);
+  });
+
+  it("names the line of a bad trace", async () => {
+    const { repo, runDir } = await fixtureRun();
+    await mkdir(join(repo, ".traces"));
+    await writeFile(join(repo, ".traces", "20261209-demo.jsonl"), "{bad\n");
+    await expect(loadRun(runDir)).rejects.toThrow(/line 1/);
+  });
+});
+
+describe("renderMarkdown", () => {
+  it("contains the key sections and lines", async () => {
+    const { summary, spans } = await loaded();
+    const md = renderMarkdown(summary, spans);
+    expect(md).toContain("Goal: Build a small CSV parser with a command line wrapper");
+    expect(md).toContain("Status: merged");
+    expect(md).toContain("Stop reason: all_checks_passed");
+    expect(md).toContain("Duration: 5m 0s");
+    expect(md).toContain("Total cost: $0.5180 (est.)");
+    expect(md).toContain("Backend: scripted");
+    expect(md).toContain("## Rounds");
+    expect(md).toContain("| unit \\| lint | pass | pass | pass |");
+    expect(md).toContain("Evaluator: Parser is solid | the CLI help text matches the contract.");
+    expect(md).toContain("cli (session 1, unowned): package.json, src/parser.ts");
+    expect(md).toContain("Merge order: parser, cli");
+    expect(md).toContain("## Cost by role");
+    expect(md).toMatch(/\| worker \| 2 \| 80,000 \| 20,000 \| \$0\.3600 \(est\.\) \| 4m 30s \|/);
+    expect(md).toContain("| total | 4 |");
+    expect(md).toContain("## Timeline");
+    expect(md).toContain("- +500ms: planner (planner), 40s");
+    expect(md).toContain("worker:cli (worker), 2m 30s, failed");
+    expect(md).not.toContain("- +0s: longrun");
+    expect(md).toContain("## Merge");
+    expect(md).toContain("Merged into main at 9f8e7d6");
+  });
+
+  it("has no em dash and omits (est.) when nothing is estimated", async () => {
+    const { summary, spans } = await loaded();
+    const plain = spans.map((s) => ({ ...s, attributes: { ...s.attributes, "longrun.cost_estimated": undefined } }));
+    const md = renderMarkdown(summary, plain);
+    expect(md).not.toContain("—");
+    expect(md).not.toContain("(est.)");
+  });
+
+  it("strips em dashes from agent text and copes with no spans or merge", async () => {
+    const { summary } = await loaded();
+    const s: RunSummary = { ...summary, goal: "a — b", merge: undefined };
+    const md = renderMarkdown(s, []);
+    expect(md).toContain("Goal: a - b");
+    expect(md).toContain("No trace spans were found");
+    expect(md).not.toContain("## Merge");
+  });
+});
+
+describe("renderHtml", () => {
+  it("is self-contained with a timeline and dark mode", async () => {
+    const { summary, spans } = await loaded();
+    const html = renderHtml(summary, spans);
+    expect(html.startsWith("<!doctype html>")).toBe(true);
+    expect(html).toContain("prefers-color-scheme:dark");
+    expect(html).toContain('class="bar planner"');
+    expect(html).toContain('class="bar worker"');
+    expect(html).toContain('class="bar evaluator"');
+    expect(html).not.toMatch(/<script|<link|src=|https?:\/\//i);
+    expect(html).toContain("$0.5180 (est.)");
+    expect(html).toContain("unit | lint");
+  });
+
+  it("escapes agent-written strings", async () => {
+    const { summary, spans } = await loaded();
+    const evil = "<script>alert(1)</script></style><img src=x onerror=alert(2)>";
+    const bad: RunSummary = {
+      ...summary,
+      goal: evil,
+      backend: evil,
+      runId: evil,
+      rounds: summary.rounds.map((r) => ({
+        ...r,
+        evaluatorSummary: evil,
+        mergeOrder: [evil],
+        violations: [{ workerId: evil, round: 1, session: 1, paths: [evil], reason: "unowned" }],
+        verdicts: r.verdicts.map((v) => ({ ...v, checkId: evil })),
+      })),
+      merge: summary.merge ? { ...summary.merge, into: evil } : undefined,
+    };
+    const badSpans = spans.map((s) => ({ ...s, attributes: { ...s.attributes, "gen_ai.agent.name": evil } }));
+    const html = renderHtml(bad, badSpans);
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("<img");
+    expect((html.match(/<\/style>/g) ?? []).length).toBe(1);
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;&lt;/style&gt;");
+  });
+});

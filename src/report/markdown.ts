@@ -1,0 +1,166 @@
+// Markdown run report. The view model is shared with the HTML renderer.
+import type { CheckRun, RoleCost, RoundRecord, RunSummary } from "../core/types.ts";
+import type { SpanRecord } from "../trace/types.ts";
+
+export type Role = "planner" | "worker" | "evaluator" | "run";
+
+export interface TimelineEntry {
+  label: string;
+  role: Role;
+  startOffsetMs: number;
+  durationMs: number;
+  failed: boolean;
+}
+
+export interface ReportModel {
+  estimated: boolean;
+  runStartNs: bigint | undefined;
+  runEndNs: bigint | undefined;
+  timeline: TimelineEntry[];
+}
+
+const NS_PER_MS = 1_000_000n;
+
+function roleOf(span: SpanRecord): Role {
+  const attrRole = span.attributes["longrun.role"];
+  if (attrRole === "planner" || attrRole === "worker" || attrRole === "evaluator") return attrRole;
+  const name = span.attributes["gen_ai.agent.name"] ?? "";
+  const prefix = name.split(":")[0];
+  if (prefix === "planner" || prefix === "worker" || prefix === "evaluator") return prefix;
+  return "run";
+}
+
+export function buildModel(spans: SpanRecord[]): ReportModel {
+  const estimated = spans.some((s) => s.attributes["longrun.cost_estimated"] === true);
+  const agents = spans.filter((s) => s.name === "invoke_agent");
+  const root = agents.find((s) => s.parent_span_id === null);
+  const all = root ? [root] : spans;
+  let startNs: bigint | undefined;
+  let endNs: bigint | undefined;
+  for (const s of all) {
+    if (startNs === undefined || s.start_time_unix_nano < startNs) startNs = s.start_time_unix_nano;
+    if (endNs === undefined || s.end_time_unix_nano > endNs) endNs = s.end_time_unix_nano;
+  }
+  const base = startNs ?? 0n;
+  const timeline = agents
+    .filter((s) => s.parent_span_id !== null)
+    .sort((a, b) => (a.start_time_unix_nano < b.start_time_unix_nano ? -1 : a.start_time_unix_nano > b.start_time_unix_nano ? 1 : 0))
+    .map((s) => ({
+      label: s.attributes["gen_ai.agent.name"] ?? "agent",
+      role: roleOf(s),
+      startOffsetMs: Number((s.start_time_unix_nano - base) / NS_PER_MS),
+      durationMs: Number((s.end_time_unix_nano - s.start_time_unix_nano) / NS_PER_MS),
+      failed: Boolean(s.attributes["error.type"]),
+    }));
+  return { estimated, runStartNs: startNs, runEndNs: endNs, timeline };
+}
+
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "0s";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const total = Math.round(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+export function formatCost(usd: number, estimated: boolean): string {
+  return `$${usd.toFixed(4)}${estimated ? " (est.)" : ""}`;
+}
+
+export function formatTokens(n: number): string {
+  return Math.round(n).toLocaleString("en-GB");
+}
+
+/** Agent-written text is untrusted: one line, no em dashes. */
+export function oneLine(text: string): string {
+  return text.replace(/—/g, "-").replace(/\s+/g, " ").trim();
+}
+
+function cell(text: string): string {
+  return oneLine(text).replace(/\|/g, "\\|");
+}
+
+function checkTable(rows: { id: string; harness: string; evaluator: string; final: string }[]): string[] {
+  const out = ["| Check | Harness | Evaluator | Final |", "| --- | --- | --- | --- |"];
+  for (const r of rows) out.push(`| ${cell(r.id)} | ${cell(r.harness)} | ${cell(r.evaluator)} | ${cell(r.final)} |`);
+  return out;
+}
+
+export function roundCheckRows(round: RoundRecord): { id: string; harness: string; evaluator: string; final: string }[] {
+  return round.verdicts.map((v) => ({ id: v.checkId, harness: v.harness, evaluator: v.evaluator, final: v.final }));
+}
+
+export function mergeCheckRows(checks: CheckRun[]): { id: string; harness: string; evaluator: string; final: string }[] {
+  return checks.map((c) => ({ id: c.checkId, harness: c.passed ? "pass" : "fail", evaluator: "n/a", final: c.passed ? "pass" : "fail" }));
+}
+
+export function roleRows(summary: RunSummary): { role: string; cost: RoleCost }[] {
+  return [
+    { role: "planner", cost: summary.costByRole.planner },
+    { role: "worker", cost: summary.costByRole.worker },
+    { role: "evaluator", cost: summary.costByRole.evaluator },
+    { role: "total", cost: summary.totals },
+  ];
+}
+
+export function violationText(v: RoundRecord["violations"][number]): string {
+  return `${v.workerId} (session ${v.session}, ${v.reason}): ${v.paths.join(", ")}`;
+}
+
+export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string {
+  const model = buildModel(spans);
+  const L: string[] = [];
+  L.push(`# longrun report: ${cell(summary.runId)}`, "");
+  L.push(`- Goal: ${oneLine(summary.goal)}`);
+  L.push(`- Status: ${summary.status}`);
+  L.push(`- Stop reason: ${summary.stopReason}`);
+  L.push(`- Duration: ${formatDuration(summary.durationMs)}`);
+  L.push(`- Total cost: ${formatCost(summary.totals.costUsd, model.estimated)}`);
+  L.push(`- Backend: ${oneLine(summary.backend)}`);
+  L.push(`- Integration branch: ${oneLine(summary.integrationBranch)} (base ${summary.baseCommit.slice(0, 7)})`, "");
+
+  L.push("## Rounds", "");
+  if (summary.rounds.length === 0) L.push("No rounds were run.", "");
+  for (const round of summary.rounds) {
+    L.push(`### Round ${round.round}: ${round.passed ? "passed" : "failed"}`, "");
+    if (round.verdicts.length > 0) L.push(...checkTable(roundCheckRows(round)), "");
+    else L.push("No check verdicts were recorded.", "");
+    L.push(`Evaluator: ${round.evaluatorOk ? oneLine(round.evaluatorSummary) || "no summary" : "did not return a usable reply"}`, "");
+    if (round.violations.length > 0) {
+      L.push("Ownership violations:", "");
+      for (const v of round.violations) L.push(`- ${oneLine(violationText(v))}`);
+      L.push("");
+    }
+    L.push(`Merge order: ${round.mergeOrder.length > 0 ? round.mergeOrder.map(oneLine).join(", ") : "none"}`, "");
+  }
+
+  L.push("## Cost by role", "");
+  L.push("| Role | Sessions | Tokens in | Tokens out | Cost | Time |", "| --- | ---: | ---: | ---: | ---: | ---: |");
+  for (const { role, cost } of roleRows(summary)) {
+    L.push(
+      `| ${role} | ${cost.sessions} | ${formatTokens(cost.inputTokens)} | ${formatTokens(cost.outputTokens)} | ${formatCost(cost.costUsd, model.estimated)} | ${formatDuration(cost.durationMs)} |`,
+    );
+  }
+  L.push("");
+
+  L.push("## Timeline", "");
+  if (model.timeline.length === 0) L.push("No trace spans were found for this run.", "");
+  else {
+    for (const t of model.timeline) {
+      L.push(`- +${formatDuration(t.startOffsetMs)}: ${oneLine(t.label)} (${t.role}), ${formatDuration(t.durationMs)}${t.failed ? ", failed" : ""}`);
+    }
+    L.push("");
+  }
+
+  if (summary.merge) {
+    const m = summary.merge;
+    L.push("## Merge", "");
+    L.push(`Merged into ${oneLine(m.into)} at ${m.commit.slice(0, 7)}: ${m.passed ? "final checks passed" : "final checks failed"}.`, "");
+    if (m.checks.length > 0) L.push(...checkTable(mergeCheckRows(m.checks)), "");
+  }
+  return L.join("\n");
+}
