@@ -1,0 +1,153 @@
+// Runs the full harness on the demo goal several times with a real model and records everything.
+//
+//   node scripts/proof-run.ts --runs 3 --backend cli --model claude-sonnet-5-5 --out proof/
+//
+// Each run starts from a fresh copy of examples/demo-goal/repo, is recorded to <out>/harness-<i>/recording,
+// and is then judged by the held-out acceptance tests, which the agents never see. Results are written after
+// every run so a crash or a budget stop still leaves the earlier runs behind.
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import type { AcceptanceResult } from "./acceptance.ts";
+import {
+  DEFAULT_MODEL,
+  costByRoleOf,
+  requireCredentials,
+  runDemoGoal,
+  totalCostUsd,
+  verdictsOf,
+  writeRunFiles,
+} from "./make-demo-recording.ts";
+import type { FinalVerdict } from "./make-demo-recording.ts";
+
+export interface HarnessRunRecord {
+  run: number;
+  status: string;
+  stopReason: string | null;
+  rounds: number;
+  verdicts: FinalVerdict[];
+  costUsd: number | null;
+  costByRole: Record<string, number> | null;
+  durationMs: number;
+  acceptance: AcceptanceResult | null;
+  acceptanceOn: string | null;
+  merged: boolean;
+  error: string | null;
+}
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: {
+      runs: { type: "string", default: "3" },
+      backend: { type: "string", default: "cli" },
+      model: { type: "string", default: DEFAULT_MODEL },
+      out: { type: "string", default: "proof" },
+      "max-cost-usd": { type: "string", default: "3" },
+      help: { type: "boolean", default: false },
+    },
+  });
+  if (values.help) {
+    process.stdout.write("usage: node scripts/proof-run.ts [--runs 3] [--backend cli|sdk] [--model <id>] [--out proof/] [--max-cost-usd 3]\n");
+    return;
+  }
+  const runs = Number(values.runs);
+  if (!Number.isInteger(runs) || runs < 1 || runs > 10) throw new Error("--runs must be a whole number from 1 to 10");
+  if (values.backend !== "cli" && values.backend !== "sdk") throw new Error('--backend must be "cli" or "sdk"');
+  const backend = values.backend;
+  const maxCostUsd = Number(values["max-cost-usd"]);
+  if (!(maxCostUsd > 0)) throw new Error("--max-cost-usd must be a positive number");
+  await requireCredentials(backend);
+
+  const out = resolve(values.out);
+  await mkdir(out, { recursive: true });
+  const records: HarnessRunRecord[] = [];
+  const startedAt = new Date().toISOString();
+
+  const writeResults = async (): Promise<void> => {
+    const done = records.filter((r) => r.error === null);
+    const mean = (xs: number[]): number | null => (xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length);
+    const results = {
+      format: "longrun.proof-results/v1",
+      note: "Anecdotal: a handful of runs on one small goal, not a benchmark.",
+      kind: "harness",
+      startedAt,
+      backend,
+      model: values.model,
+      maxCostUsdPerRun: maxCostUsd,
+      runsRequested: runs,
+      runs: records,
+      summary: {
+        runsCompleted: done.length,
+        harnessPassed: done.filter((r) => r.merged).length,
+        acceptanceAllPassed: done.filter((r) => r.acceptance !== null && r.acceptance.total > 0 && r.acceptance.failed === 0).length,
+        meanCostUsd: mean(done.flatMap((r) => (r.costUsd === null ? [] : [r.costUsd]))),
+        meanDurationMs: mean(done.map((r) => r.durationMs)),
+      },
+    };
+    await writeFile(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
+  };
+
+  for (let i = 1; i <= runs; i++) {
+    const dir = join(out, `harness-${i}`);
+    await rm(dir, { recursive: true, force: true });
+    process.stderr.write(`harness run ${i} of ${runs}\n`);
+    const started = Date.now();
+    try {
+      const res = await runDemoGoal({
+        backend,
+        source: "live",
+        model: values.model,
+        recordingDir: join(dir, "recording"),
+        name: `demo-goal-live-${i}`,
+        notes: `Live run ${i} of ${runs} on the ${backend} backend with ${values.model}. Contract cost budget $${maxCostUsd}.`,
+        maxCostUsd,
+        log: (line) => process.stderr.write(`  [${i}] ${line}\n`),
+      });
+      await writeRunFiles(dir, res, { source: "live", backend, model: values.model, run: i });
+      const byRole = costByRoleOf(res.summary, res.plannerCostUsd, res.plannerDurationMs);
+      records.push({
+        run: i,
+        status: res.summary.status,
+        stopReason: res.summary.stopReason,
+        rounds: res.summary.rounds.length,
+        verdicts: verdictsOf(res.summary),
+        costUsd: totalCostUsd(byRole),
+        costByRole: { planner: byRole.planner.costUsd, worker: byRole.worker.costUsd, evaluator: byRole.evaluator.costUsd },
+        durationMs: res.durationMs,
+        acceptance: res.acceptance,
+        acceptanceOn: res.acceptanceOn,
+        merged: res.summary.merge?.passed ?? false,
+        error: null,
+      });
+      if (i === 1) await copyFile(join(dir, "contract.yaml"), join(out, "contract-1.yaml"));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`  [${i}] run failed: ${message}\n`);
+      records.push({
+        run: i,
+        status: "error",
+        stopReason: null,
+        rounds: 0,
+        verdicts: [],
+        costUsd: null,
+        costByRole: null,
+        durationMs: Date.now() - started,
+        acceptance: null,
+        acceptanceOn: null,
+        merged: false,
+        error: message.slice(0, 2000),
+      });
+    }
+    await writeResults();
+  }
+  process.stdout.write(`${JSON.stringify({ out, runs: records.map((r) => ({ run: r.run, status: r.status, acceptance: r.acceptance })) })}\n`);
+  if (records.every((r) => r.error !== null)) process.exitCode = 1;
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err: unknown) => {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.exit(1);
+  });
+}

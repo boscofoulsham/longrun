@@ -1,0 +1,10 @@
+{
+  "name": "snoozly-weekly",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Weekly Markdown summaries of Snoozly's daily product metrics",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

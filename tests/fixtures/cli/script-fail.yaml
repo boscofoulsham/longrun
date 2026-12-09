@@ -1,0 +1,11 @@
+# Same worker, but the evaluator rejects the result, so the build ends failed. Not model output.
+"worker:writer:r1:s1":
+  finalText: Wrote hello.txt.
+  writes:
+    hello.txt: "goodbye\n"
+    .longrun-handoff.json: '{"status": "done", "summary": "wrote hello.txt", "remaining": []}'
+"evaluator:r1:s1":
+  finalText: |
+    ```json
+    {"items": [{"id": "greeting", "verdict": "fail", "evidence": "no greeting", "notes_for_worker": "say hello"}], "summary": "fails"}
+    ```
