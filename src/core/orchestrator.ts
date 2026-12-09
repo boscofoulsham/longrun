@@ -25,7 +25,7 @@ import { exists, json, writeAtomic } from "./fs.ts";
 import { worktreeTree } from "./capture.ts";
 import { ObjectIntegrityError, changedTreePaths, commitTree, git, gitOkNoFilters, moveBranch, resolveRef, treePaths, verifiedTree, verifyObjectStore } from "./git.ts";
 import { synthesiseHandoff, takeHandoff } from "./handoff.ts";
-import { IntegrityError, RunGuard, harnessMergeMessage, mergeProblems, sha256, workerCommitMessage } from "./integrity.ts";
+import { IntegrityError, RunGuard, harnessMergeMessage, mergeProblems, recordIntegrityStop, sha256, workerCommitMessage } from "./integrity.ts";
 import { checkOwnership, validateOwnershipLayout } from "./ownership.ts";
 import { buildWorkerPrompt, newFenceNonce, workerSystemPrompt } from "./prompts.ts";
 import type { WorkerFeedbackItem } from "./prompts.ts";
@@ -351,6 +351,7 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
   };
 
   let failure: unknown = null;
+  let summaryError: unknown = null;
   try {
     await progress(`run ${runId} started from ${baseCommit.slice(0, 12)} with ${contract.workers.length} worker(s), backend ${opts.backend.name}; worktrees in ${workDir}`);
     await writeSummary(ctx);
@@ -368,9 +369,13 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
     } else if (err instanceof IntegrityError) {
       ctx.summary.status = "failed";
       ctx.summary.stopReason = "integrity";
+      // Recorded outside the run directory before anything else, so evaluate and merge refuse the run
+      // even if summary.json cannot be written below.
+      const unrecorded = await recordIntegrityStop(repoDir, runId, err.step, err.problems);
       const restored = await guard.restoreBranches();
-      ctx.summary.integrity = { step: err.step, problems: err.problems, restored };
+      ctx.summary.integrity = { step: err.step, problems: unrecorded === null ? err.problems : [...err.problems, unrecorded], restored };
       await progress(`INTEGRITY: after ${err.step}: ${err.problems.join("; ")}`);
+      if (unrecorded !== null) await progress(`INTEGRITY STOP NOT RECORDED: ${unrecorded}`);
       if (restored.length > 0) await progress(`put back where the harness left them: ${restored.join(", ")}`);
     } else {
       failure = err;
@@ -390,7 +395,13 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
     await progress(`run ended: ${ctx.summary.status} (${ctx.summary.stopReason}) after ${ctx.summary.rounds.length} round(s)`);
   } finally {
     await cleanupWorktrees(ctx);
-    await writeSummary(ctx);
+    try {
+      await writeSummary(ctx);
+    } catch (err) {
+      // Reported after the trace is closed. The summary on disk keeps a status that is not final, so
+      // evaluate and merge refuse the run.
+      summaryError = err;
+    }
     const t = budget.totals();
     opts.tracer.end(
       root,
@@ -408,6 +419,12 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
     await opts.tracer.flush();
   }
   if (failure) throw failure;
+  if (summaryError !== null) {
+    throw new Error(
+      `run ${runId} ended ${ctx.summary.status} (${ctx.summary.stopReason}), but its summary.json could not be written (${(summaryError as Error).message ?? String(summaryError)}); its status on disk is not final, so longrun evaluate and merge refuse it`,
+      { cause: summaryError },
+    );
+  }
   return ctx.summary;
 }
 

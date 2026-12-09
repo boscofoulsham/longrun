@@ -132,32 +132,55 @@ function foldName(path: string): string {
   return path.normalize("NFC").toLowerCase();
 }
 
+/** "a/b/c" -> ["a", "a/b"]: the directories a path sits in, outermost first. */
+function directoryPrefixes(path: string): string[] {
+  const segments = path.split("/");
+  const out: string[] = [];
+  for (let i = 1; i < segments.length; i++) out.push(segments.slice(0, i).join("/"));
+  return out;
+}
+
 /**
  * Checks a worker's changes. Rejects: paths not matched by worker.owns ("unowned"); paths under
  * RESERVED_PATHS ("reserved"); any added or modified symlink, mode 120000 ("symlink"); any gitlink, mode
  * 160000 ("submodule"); and, given basePaths (every file path of the tree the changes start from), any
- * added path that differs from an existing path outside the worker's ownership only by case or Unicode
- * normalisation ("case_collision"): on a case-insensitive file system both name the same file, so the
- * worker would be writing an unowned one. One violation per reason, listing every offending path.
+ * added path that, or any directory on the way to which, differs from an existing path outside the
+ * worker's ownership, or from a directory holding one, only by case or Unicode normalisation
+ * ("case_collision"): on a case-insensitive file system both name the same file or directory, so the
+ * worker would be writing an unowned file or into an unowned directory. One violation per reason, listing every offending path.
  */
 export function checkOwnership(worker: Worker, changes: ChangedPath[], at: { round: number; session: number }, basePaths?: readonly string[]): OwnershipViolation[] {
   const byReason: Record<OwnershipViolation["reason"], string[]> = { unowned: [], reserved: [], symlink: [], submodule: [], case_collision: [] };
   const add = (reason: OwnershipViolation["reason"], path: string) => {
     if (!byReason[reason].includes(path)) byReason[reason].push(path);
   };
-  // Folded name -> existing paths outside the worker's ownership, built only when something was added.
-  let unownedByFold: Map<string, string[]> | null = null;
+  // Folded name -> existing paths outside the worker's ownership, and the directories that hold them,
+  // built only when something was added.
+  let unownedByFold: Map<string, Set<string>> | null = null;
   const collisions = (path: string): string[] => {
     if (basePaths === undefined) return [];
     if (unownedByFold === null) {
-      unownedByFold = new Map();
+      const index = new Map<string, Set<string>>();
+      const note = (p: string) => {
+        const key = foldName(p);
+        const seen = index.get(key) ?? new Set<string>();
+        seen.add(p);
+        index.set(key, seen);
+      };
       for (const p of basePaths) {
         if (matchesAny(p, worker.owns)) continue;
-        const key = foldName(p);
-        unownedByFold.set(key, [...(unownedByFold.get(key) ?? []), p]);
+        note(p);
+        for (const dir of directoryPrefixes(p)) note(dir);
       }
+      unownedByFold = index;
     }
-    return (unownedByFold.get(foldName(path)) ?? []).filter((p) => p !== path);
+    // The path itself and every directory on the way to it: adding ".husky/x" when the base has an
+    // unowned ".Husky/pre-commit" writes into the unowned ".Husky" directory on macOS and Windows.
+    const found: string[] = [];
+    for (const candidate of [...directoryPrefixes(path), path]) {
+      for (const p of unownedByFold.get(foldName(candidate)) ?? []) if (p !== candidate) found.push(p);
+    }
+    return found;
   };
   for (const c of changes) {
     // Paths are compared exactly as git reports them: no normalisation.

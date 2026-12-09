@@ -9,7 +9,7 @@ import type { Tracer } from "../trace/types.ts";
 import { json, writeAtomic } from "./fs.ts";
 import { branchCommit, changedTreePaths, git, gitOk, moveBranch, verifiedTree, verifyObjectStore } from "./git.ts";
 import { IntegrityError, RunGuard, verifyRunHistory } from "./integrity.ts";
-import { loadRun, makeWorkDir, runPinnedChecks } from "./run-dir.ts";
+import { assertRunEnded, loadRun, makeWorkDir, recordStop, runPinnedChecks } from "./run-dir.ts";
 import type { RunSummary } from "./types.ts";
 import { mergeCommits } from "./worktree.ts";
 
@@ -36,8 +36,8 @@ async function worktreeWithBranch(repoDir: string, branch: string): Promise<stri
 }
 
 /**
- * Refuses unless the summary status is "passed" (or force), the run has no integrity record (even with
- * force), the contract matches its recorded hash and the integration branch's history verifies (force
+ * Refuses unless the summary status is "passed" (or force), the run has no integrity record in its summary
+ * or under the git common dir and a final status (both even with force), the contract matches its recorded hash and the integration branch's history verifies (force
  * skips only the status check); nothing is printed or merged before that. Then, under a run guard
  * created before the merge: merges the verified integration commit into `into` (default
  * longrun/<runId>/result; the run's base commit when it does not exist yet) without a worktree and with
@@ -58,6 +58,7 @@ export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
       `run ${opts.runId} stopped on an integrity failure (${summary.integrity?.problems.join("; ") ?? "see progress.md"}); inspect the repository's git config, hooks and branches, then build again. longrun will not merge it, even with --force.`,
     );
   }
+  await assertRunEnded(repoDir, opts.runId, summary, "merge");
   if (summary.status !== "passed" && !opts.force) {
     throw new Error(`run ${opts.runId} has status "${summary.status}" (${summary.stopReason}); only a passed run is merged. Pass --force to merge it anyway.`);
   }
@@ -141,7 +142,7 @@ export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
     if (opts.signal?.aborted) {
       throw new Error(`merge interrupted: its final checks did not all run, so ${into} was not ${intoExisted ? "moved" : "created"}`);
     }
-    // Immediately before `into` moves, with nothing untrusted running since the guard's last check: every
+    // Immediately before `into` moves, with no process the harness started still in its process groups: every
     // object in the store must still match its id, or the branch would point at content its ids do not name.
     const storeProblems = await verifyObjectStore(repoDir);
     if (storeProblems.length > 0) throw new IntegrityError("the object store check before moving the result branch", storeProblems);
@@ -160,13 +161,10 @@ export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
     return summary;
   } catch (err) {
     if (err instanceof IntegrityError) {
-      const restored = await guard.restoreBranches();
-      summary.status = "failed";
-      summary.stopReason = "integrity";
-      summary.integrity = { step: `merge: ${err.step}`, problems: err.problems, restored };
-      await writeAtomic(join(runDir, "summary.json"), json(summary));
+      tracer.end(root, { "error.type": "integrity" }, now());
+      throw await recordStop(repoDir, opts.runId, runDir, summary, guard, err, "merge: ");
     }
-    tracer.end(root, { "error.type": err instanceof IntegrityError ? "integrity" : "error" }, now());
+    tracer.end(root, { "error.type": "error" }, now());
     throw err;
   } finally {
     await rm(workDir, { recursive: true, force: true });

@@ -217,6 +217,32 @@ describe("recorder and replay", () => {
     expect(git(repo, "diff", "--cached", "--name-only")).toBe("");
   });
 
+  it("round 4, M2: refuses a binary file whose bytes hold a credential (the patch shows only base85)", async () => {
+    const key = `sk-ant-api03-${"A".repeat(54)}`;
+    const bytes = Buffer.concat([Buffer.from([0, 0]), Buffer.from(`BINARY\0${key}\0`), Buffer.from([0xff, 0xfe, 0])]);
+    const backend = fixedBackend({}, (cwd) => {
+      mkdirSync(path.join(cwd, "app"), { recursive: true });
+      writeFileSync(path.join(cwd, "app", "cache.bin"), bytes);
+    });
+    const recorder = withRecorder(backend, rec, meta);
+    await expect(recorder.run(req(repo))).rejects.toMatchObject({ code: "record_secret", message: expect.stringContaining('"app/cache.bin"') });
+    await recorder.finish();
+    expect(readFileSync(path.join(rec, "sessions.jsonl"), "utf8")).toBe("");
+  });
+
+  it("round 4, M2: scans a changed binary file too, and records an ordinary binary file", async () => {
+    writeFileSync(path.join(repo, "blob.bin"), Buffer.from([0, 1, 2, 0]));
+    git(repo, "add", "blob.bin");
+    git(repo, "commit", "-q", "-m", "binary");
+    const clean = withRecorder(fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "blob.bin"), Buffer.from([0, 9, 9, 0]))), rec, meta);
+    await clean.run(req(repo, { sessionKey: "a" }));
+    await clean.finish();
+    expect((await loadRecording(rec)).sessions.get("a")?.patch).toMatch(/GIT binary patch/);
+    git(repo, "checkout", "-q", "--", "blob.bin");
+    const leaky = withRecorder(fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "blob.bin"), Buffer.from("\0ghp_abcDEF1234567890abcdef\0"))), path.join(path.dirname(rec), "rec2"), meta);
+    await expect(leaky.run(req(repo))).rejects.toMatchObject({ code: "record_secret" });
+  });
+
   it("does not refuse ordinary text that merely mentions tokens", async () => {
     const backend = fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "notes.md"), "Use a task-runner. Send `Authorization: Bearer <token>`. See sk-learn and ghp docs.\n"));
     await withRecorder(backend, rec, meta).run(req(repo));
@@ -312,6 +338,30 @@ describe("recorder and replay", () => {
       writeFileSync(file, "not json\n");
       await expect(loadRecording(rec)).rejects.toThrow(/line 1/);
       await expect(loadRecording(path.join(rec, "nope"))).rejects.toMatchObject({ code: "replay_unreadable" });
+    });
+
+    it("round 4, M1: rejects a recording whose planner or evaluator session carries a patch", async () => {
+      await withRecorder(fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "x.txt"), "x\n")), rec, meta).run(req(repo));
+      const file = path.join(rec, "sessions.jsonl");
+      const worker = JSON.parse(readFileSync(file, "utf8").trim()) as { patch: string };
+      expect(worker.patch).not.toBe("");
+      for (const role of ["planner", "evaluator"]) {
+        writeFileSync(file, `${JSON.stringify({ ...worker, key: `${role}:s1`, role })}\n`);
+        await expect(loadRecording(rec)).rejects.toMatchObject({ code: "replay_invalid", message: expect.stringMatching(/carries a patch/) });
+      }
+    });
+
+    it("round 4, M1: replay never applies a patch for a request that is not an edit session", async () => {
+      await withRecorder(fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "x.txt"), "x\n")), rec, meta).run(req(repo, { sessionKey: "k" }));
+      git(repo, "clean", "-fdq");
+      const replay = createReplayBackend(rec);
+      for (const tools of ["read", "check"] as const) {
+        const res = await replay.run(req(repo, { sessionKey: "k", role: "evaluator", tools }));
+        expect(res).toMatchObject({ ok: false, error: "replay_invalid" });
+        expect(existsSync(path.join(repo, "x.txt"))).toBe(false);
+      }
+      expect(await replay.run(req(repo, { sessionKey: "k" }))).toMatchObject({ ok: true });
+      expect(readFileSync(path.join(repo, "x.txt"), "utf8")).toBe("x\n");
     });
 
     it("rejects a bad manifest", async () => {

@@ -9,7 +9,7 @@ import { evaluate } from "./evaluator.ts";
 import { json, writeAtomic } from "./fs.ts";
 import { branchCommit, verifyObjectStore } from "./git.ts";
 import { IntegrityError, RunGuard, verifyRunHistory } from "./integrity.ts";
-import { formatEvaluatorTexts, loadRun, makeWorkDir, runPinnedChecks } from "./run-dir.ts";
+import { assertRunEnded, formatEvaluatorTexts, loadRun, makeWorkDir, recordStop, runPinnedChecks } from "./run-dir.ts";
 import type { SessionHooks, SessionOutcome } from "./session.ts";
 import type { RoleCost, RoundRecord } from "./types.ts";
 import { addDetachedWorktree, removeWorktree } from "./worktree.ts";
@@ -38,6 +38,7 @@ export async function evaluateRun(opts: { repoDir: string; runId: string; backen
       `run ${opts.runId} stopped on an integrity failure (${summary.integrity?.problems.join("; ") ?? "see progress.md"}); inspect the repository's git config, hooks, objects and branches, then build again. longrun will not evaluate it.`,
     );
   }
+  await assertRunEnded(repoDir, opts.runId, summary, "evaluate");
   // What is left of the contract's budgets, counting everything the run has spent so far.
   const costLeft = contract.budgets.max_cost_usd - summary.totals.costUsd;
   if (!(costLeft > 0)) {
@@ -164,13 +165,10 @@ export async function evaluateRun(opts: { repoDir: string; runId: string; backen
     return record;
   } catch (err) {
     if (err instanceof IntegrityError) {
-      const restored = await guard.restoreBranches();
-      summary.status = "failed";
-      summary.stopReason = "integrity";
-      summary.integrity = { step: err.step, problems: err.problems, restored };
-      await writeAtomic(join(runDir, "summary.json"), json(summary));
+      opts.tracer.end(root, { "error.type": "integrity" }, now());
+      throw await recordStop(repoDir, opts.runId, runDir, summary, guard, err);
     }
-    opts.tracer.end(root, { "error.type": err instanceof IntegrityError ? "integrity" : "error" }, now());
+    opts.tracer.end(root, { "error.type": "error" }, now());
     throw err;
   } finally {
     if (evalWt) await removeWorktree(repoDir, evalWt.path, { gitDir: evalWt.gitDir });

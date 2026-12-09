@@ -115,6 +115,11 @@ export function summariseRun(summary: RunSummary, out: Output, title = "Result")
   );
   out.line(`  duration: ${formatDuration(summary.durationMs)}`);
   out.line(`  branch:   ${summary.integrationBranch}`);
+  if (summary.integrity) {
+    // Loud on purpose: the run must not be evaluated or merged, and a line may say a record is missing.
+    out.line(`  ${out.fail("INTEGRITY")} stopped after ${oneLine(summary.integrity.step, 200)}; longrun evaluate and merge refuse this run:`);
+    for (const p of summary.integrity.problems) out.line(`    - ${oneLine(p, 400)}`);
+  }
   const last = summary.rounds[summary.rounds.length - 1];
   if (last) {
     for (const v of last.verdicts) {

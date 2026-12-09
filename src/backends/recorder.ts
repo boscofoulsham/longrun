@@ -42,8 +42,33 @@ async function statusRecords(cwd: string, gitDir?: string): Promise<string[]> {
 }
 
 /**
+ * Paths of added or changed files in the temporary index whose content looks like it holds a credential.
+ * Each blob is read raw with cat-file (no filters, no textconv); gitlinks have no content here and are skipped.
+ */
+async function blobsWithSecrets(cwd: string, base: string, env: Record<string, string>, r: string[]): Promise<string[]> {
+  const raw = await git(cwd, ["diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev", "--diff-filter=AMT", base], env, r);
+  // Records are ":<old mode> <new mode> <old id> <new id> <status>" then the path, NUL-separated.
+  const fields = raw.split("\0");
+  const hits: string[] = [];
+  const checked = new Map<string, boolean>();
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [, newMode, , newId] = (fields[i] as string).slice(1).split(" ");
+    const file = fields[i + 1] as string;
+    if (newMode === undefined || newId === undefined || newMode === "160000") continue;
+    let secret = checked.get(newId);
+    if (secret === undefined) {
+      secret = containsSecret(await git(cwd, ["cat-file", "blob", newId], env, r));
+      checked.set(newId, secret);
+    }
+    if (secret) hits.push(file);
+  }
+  return hits;
+}
+
+/**
  * Reads the patch a session produced without touching the real index: the files are staged into a
- * temporary index seeded from HEAD, and the diff is taken against that. The user's staged files,
+ * temporary index seeded from HEAD, and the diff is taken against that. Throws record_secret when the
+ * patch or the content of any added or changed file looks like it holds a credential. The user's staged files,
  * their own index and their untracked files (which `git add -A` would otherwise pull in) are left alone.
  */
 async function capturePatch(cwd: string, gitDir?: string): Promise<string> {
@@ -61,7 +86,15 @@ async function capturePatch(cwd: string, gitDir?: string): Promise<string> {
     // Belt and braces with ensureExcluded: run state and traces are never part of a recorded session.
     // (An exclude pathspec cannot be used here: git rejects it when the folder is also git-ignored.)
     await git(cwd, ["reset", "-q", "--", ".longrun", ".traces"], env, r);
-    return await git(cwd, ["diff", "--binary", "--no-textconv", "--no-ext-diff", "--cached", base], env, r);
+    const patch = await git(cwd, ["diff", "--binary", "--no-textconv", "--no-ext-diff", "--cached", base], env, r);
+    // `--binary` encodes binary files in base85, where a credential no longer reads as one, so the
+    // content of every added or changed blob is scanned too, not only the patch text.
+    const leaked = await blobsWithSecrets(cwd, base, env, r);
+    if (containsSecret(patch) || leaked.length > 0) {
+      const where = leaked.length > 0 ? ` (in ${leaked.slice(0, 5).map((f) => JSON.stringify(f)).join(", ")}${leaked.length > 5 ? ", ..." : ""})` : "";
+      throw new BackendError("record_secret", `its patch contains what looks like a credential${where}`);
+    }
+    return patch;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -117,9 +150,16 @@ export function withRecorder(inner: AgentBackend, dir: string, meta: RecorderMet
       if (readOnly && JSON.stringify(await statusRecords(req.cwd, req.gitDir)) !== JSON.stringify(before)) {
         throw new BackendError("record_readonly_changed", `Refusing to record session "${req.sessionKey}": a read-only session changed files in ${req.cwd}`);
       }
-      const patch = readOnly ? "" : await capturePatch(req.cwd, req.gitDir);
-      if (containsSecret(patch)) {
-        throw new BackendError("record_secret", `Refusing to record session "${req.sessionKey}": its patch contains what looks like a credential`);
+      let patch = "";
+      if (!readOnly) {
+        try {
+          patch = await capturePatch(req.cwd, req.gitDir);
+        } catch (err) {
+          if (err instanceof BackendError && err.code === "record_secret") {
+            throw new BackendError("record_secret", `Refusing to record session "${req.sessionKey}": ${err.message}`);
+          }
+          throw err;
+        }
       }
       const session: RecordedSession = RecordedSessionSchema.parse({
         key: req.sessionKey,

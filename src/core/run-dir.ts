@@ -9,8 +9,9 @@ import type { Check, Contract } from "../contract/schema.ts";
 import type { SpanHandle, Tracer } from "../trace/types.ts";
 import { runCheck } from "./checks.ts";
 import type { RunGuard } from "./integrity.ts";
-import { sha256 } from "./integrity.ts";
-import type { CheckRun, RunSummary } from "./types.ts";
+import { json, writeAtomic } from "./fs.ts";
+import { IntegrityError, recordIntegrityStop, recordedIntegrityStop, sha256 } from "./integrity.ts";
+import type { CheckRun, RunStatus, RunSummary } from "./types.ts";
 import { BudgetExhaustedError } from "./session.ts";
 import { addDetachedWorktree, removeWorktree } from "./worktree.ts";
 
@@ -35,6 +36,29 @@ export function assertRunId(runId: string): void {
  */
 export function makeWorkDir(runId: string): Promise<string> {
   return mkdtemp(join(tmpdir(), `longrun-${runId}-`));
+}
+
+/** Statuses a run has only once the harness recorded how it ended. */
+const FINAL_STATUSES: ReadonlySet<RunStatus> = new Set(["passed", "failed", "budget_exhausted", "merged", "merge_failed"]);
+
+/**
+ * Refuses a run that `evaluate` or `merge` must not touch, whatever --force says: one whose integrity
+ * stop is recorded under the git common dir (see recordIntegrityStop), and one whose status is not
+ * final. "building" or "evaluating" on disk means the run never recorded its end: longrun was killed,
+ * or something stopped it writing summary.json, which is what code hiding an integrity stop would do.
+ */
+export async function assertRunEnded(repoDir: string, runId: string, summary: RunSummary, action: "evaluate" | "merge"): Promise<void> {
+  const stop = await recordedIntegrityStop(repoDir, runId);
+  if (stop !== null) {
+    throw new Error(
+      `run ${runId} stopped on an integrity failure (recorded in ${stop}); inspect the repository's git config, hooks, objects and branches, then build again. longrun will not ${action} it, even with --force.`,
+    );
+  }
+  if (!FINAL_STATUSES.has(summary.status)) {
+    throw new Error(
+      `run ${runId} has status "${summary.status}": it never recorded how it ended (longrun was killed, or something stopped it writing summary.json). longrun will not ${action} it, even with --force; build again.`,
+    );
+  }
 }
 
 /**
@@ -150,4 +174,25 @@ export async function runPinnedChecks(o: PinnedChecksOptions): Promise<CheckRun[
 export function formatEvaluatorTexts(sessions: [key: string, text: string][]): string {
   if (sessions.length === 1) return sessions[0]?.[1] ?? "";
   return sessions.map(([key, text]) => `----- ${key} -----\n${text}`).join("\n\n");
+}
+
+/**
+ * Records an integrity stop of evaluate or merge: first the separate record under the git common dir,
+ * then summary.json (the step prefixed with `prefix`). Returns the error to throw: err itself, or a copy
+ * with a line for each record that could not be written.
+ */
+export async function recordStop(repoDir: string, runId: string, runDir: string, summary: RunSummary, guard: RunGuard, err: IntegrityError, prefix = ""): Promise<IntegrityError> {
+  const step = `${prefix}${err.step}`;
+  const unrecorded = await recordIntegrityStop(repoDir, runId, step, err.problems);
+  const all = unrecorded === null ? [...err.problems] : [...err.problems, unrecorded];
+  const restored = await guard.restoreBranches();
+  summary.status = "failed";
+  summary.stopReason = "integrity";
+  summary.integrity = { step, problems: all, restored };
+  try {
+    await writeAtomic(join(runDir, "summary.json"), json(summary));
+  } catch (e) {
+    all.push(`summary.json could not be written (${(e as Error).message}); its status on disk is not final, so evaluate and merge refuse the run`);
+  }
+  return all.length === err.problems.length ? err : new IntegrityError(err.step, all);
 }

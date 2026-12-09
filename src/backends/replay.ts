@@ -34,6 +34,11 @@ export async function loadRecording(dir: string): Promise<{ manifest: Manifest; 
     } catch (err) {
       throw new BackendError("replay_invalid", `Invalid session on line ${i + 1} of ${SESSIONS_FILE}: ${err instanceof Error ? err.message : String(err)}`);
     }
+    // Planner and evaluator sessions are read-only: the recorder never gives them a patch, so a
+    // recording that carries one was edited by hand and is refused whole.
+    if (session.role !== "worker" && session.patch !== "") {
+      throw new BackendError("replay_invalid", `The ${session.role} session "${session.key}" on line ${i + 1} of ${SESSIONS_FILE} carries a patch; read-only sessions never change files`);
+    }
     if (sessions.has(session.key)) {
       throw new BackendError("replay_invalid", `Duplicate session key "${session.key}" on line ${i + 1} of ${SESSIONS_FILE}`);
     }
@@ -67,6 +72,10 @@ export function createReplayBackend(dir: string): AgentBackend {
         return failure("replay_missing", `The recording in ${dir} has no session with key "${req.sessionKey}". The run has diverged from the recorded one.`);
       }
       if (session.patch !== "") {
+        // Only an edit session may change files, whatever role the recording claims for it.
+        if (req.tools !== "edit") {
+          return failure("replay_invalid", `The recorded session "${req.sessionKey}" carries a patch, but the request is read-only (tools "${req.tools}"); refusing to apply it in ${req.cwd}`);
+        }
         const err = await applyPatch(session.patch, req.cwd, req.gitDir);
         if (err !== undefined) {
           return failure("replay_patch_failed", `The patch for session "${req.sessionKey}" did not apply in ${req.cwd}: ${err}`);

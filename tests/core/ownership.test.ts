@@ -213,8 +213,9 @@ describe("checkOwnership on hand-made changes", () => {
     const w = worker("w", ["src/Foo/**"]);
     const base = ["src/foo/x.ts", "src/Foo/own.ts", "src/caf\u00e9.ts", "README.md"];
     const added = (p: string) => c(p, "A", "000000", "100644");
+    // src/Foo/y.ts collides too: its directory src/Foo is the unowned src/foo on a case-insensitive file system.
     expect(checkOwnership(w, [added("src/Foo/x.ts"), added("src/Foo/y.ts")], at, base)).toEqual([
-      { workerId: "w", round: 2, session: 1, paths: ["src/Foo/x.ts"], reason: "case_collision" },
+      { workerId: "w", round: 2, session: 1, paths: ["src/Foo/x.ts", "src/Foo/y.ts"], reason: "case_collision" },
     ]);
     // NFC: a decomposed "e" + combining acute folds onto the composed one.
     const cafe = worker("w", ["src/**"]);
@@ -223,9 +224,40 @@ describe("checkOwnership on hand-made changes", () => {
       { workerId: "w", round: 2, session: 1, paths: ["src/Cafe\u0301.ts"], reason: "case_collision" },
     ]);
     // A collision with a path the worker owns is its own business; modifications are not additions.
-    expect(checkOwnership(w, [added("src/Foo/OWN.ts"), c("src/Foo/own.ts")], at, base)).toEqual([]);
+    expect(checkOwnership(w, [added("src/Foo/OWN.ts"), c("src/Foo/own.ts")], at, ["src/Foo/own.ts", "README.md"])).toEqual([]);
+    // With the unowned src/foo/ in the base, src/Foo/ is that directory on macOS and Windows.
+    expect(checkOwnership(w, [added("src/Foo/OWN.ts")], at, base)[0]?.reason).toBe("case_collision");
     // Without the base paths nothing is compared.
     expect(checkOwnership(w, [added("src/Foo/x.ts")], at)).toEqual([]);
+  });
+});
+
+describe("round 4, L1: case collisions of directories", () => {
+  const at = { round: 1, session: 1 };
+  const added = (p: string) => ({ path: p, status: "A" as const, oldMode: "000000", newMode: "100644" });
+
+  it("rejects an added file whose directory folds onto an unowned base directory", () => {
+    // The reviewer's attack: .husky/post-checkout lands in the unowned .Husky/ on macOS and Windows.
+    const w = worker("alpha", ["app/**", ".husky/**"]);
+    const base = [".Husky/pre-commit", "app/main.js", "package.json"];
+    expect(checkOwnership(w, [added(".husky/post-checkout"), added("app/new.js")], at, base)).toEqual([
+      { workerId: "alpha", round: 1, session: 1, paths: [".husky/post-checkout"], reason: "case_collision" },
+    ]);
+  });
+
+  it("checks every directory level, with NFC", () => {
+    const w = worker("w", ["lib/**", "Lib/**"]);
+    const base = ["LIB/Caf\u00e9/deep/x.js"];
+    expect(checkOwnership(w, [added("lib/cafe\u0301/deep/y.js")], at, base)[0]?.paths).toEqual(["lib/cafe\u0301/deep/y.js"]);
+    // A directory that folds onto an unowned base file collides too.
+    expect(checkOwnership(worker("w", ["docs/**"]), [added("docs/readme/x.md")], at, ["DOCS/README"])[0]?.reason).toBe("case_collision");
+  });
+
+  it("allows a directory spelled exactly as in the base, and one whose base files the worker owns", () => {
+    const w = worker("w", ["src/**"]);
+    expect(checkOwnership(w, [added("src/new/a.ts")], at, ["src/old.ts", "README.md"])).toEqual([]);
+    // Src/ holds only files the worker owns (src/** does not match Src/, so they are listed as owned by a second pattern).
+    expect(checkOwnership(worker("w", ["src/**", "Src/**"]), [added("src/b.ts")], at, ["Src/a.ts"])).toEqual([]);
   });
 });
 

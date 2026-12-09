@@ -4,10 +4,11 @@
 // The harness cannot stop that without a container, but it can notice: it keeps what it expects in
 // memory, compares after every untrusted step, and stops the run (fail closed) on any difference.
 import { createHash } from "node:crypto";
-import { lstat, readFile, readdir, readlink } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, readlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Contract, Worker } from "../contract/schema.ts";
 import { GitError, LONGRUN_EMAIL, LONGRUN_NAME, ObjectIntegrityError, assertNotOption, assertSha, changedTreePaths, git, gitOk, readCommit, treePaths, verifiedTree } from "./git.ts";
+import { exists, json, writeAtomic } from "./fs.ts";
 import { checkOwnership } from "./ownership.ts";
 import { mergeTree } from "./worktree.ts";
 
@@ -388,6 +389,52 @@ export class RunGuard {
       if (r.code === 0) restored.push(ref);
     }
     return restored;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The integrity stop record, kept outside the run directory.
+
+/** The directory under the git common dir where integrity stops are recorded, one file per run. */
+export const INTEGRITY_DIR = "longrun-integrity";
+
+/** <git common dir>/longrun-integrity/<runId>: where an integrity stop of the run is recorded. */
+export async function integrityStopPath(repoDir: string, runId: string): Promise<string> {
+  // The same rule as assertRunId in run-dir.ts (which imports this module): the id is a file name here.
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(runId)) throw new Error(`invalid run id ${JSON.stringify(runId)}`);
+  return join(await commonDirOf(repoDir), INTEGRITY_DIR, runId);
+}
+
+/**
+ * Records an integrity stop before anything else is written. summary.json lives in the run directory,
+ * which code running alongside the harness can make unwritable or rewrite; this file is a second,
+ * separate record that evaluate and merge check too. Returns null once something is at the path (a
+ * file planted there has the same effect: evaluate and merge refuse), or a problem line saying the
+ * stop could not be recorded.
+ */
+export async function recordIntegrityStop(repoDir: string, runId: string, step: string, problems: string[]): Promise<string | null> {
+  let path = `<git common dir>/${INTEGRITY_DIR}/${runId}`;
+  try {
+    path = await integrityStopPath(repoDir, runId);
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeAtomic(path, json({ runId, step, problems }));
+    return null;
+  } catch (err) {
+    if (await exists(path)) return null;
+    return `longrun could not record this integrity stop in ${path} (${(err as Error).message}): do not evaluate or merge run ${runId}; delete it and build again`;
+  }
+}
+
+/** The recorded integrity stop of a run, as text, or null when there is none. Anything at the path counts. */
+export async function recordedIntegrityStop(repoDir: string, runId: string): Promise<string | null> {
+  const path = await integrityStopPath(repoDir, runId);
+  if (!(await exists(path))) return null;
+  try {
+    const record = JSON.parse(await readFile(path, "utf8")) as { step?: unknown; problems?: unknown };
+    const problems = Array.isArray(record.problems) ? record.problems.map(String).join("; ") : "";
+    return `${path}: after ${String(record.step)}: ${problems}`;
+  } catch {
+    return `${path} (unreadable)`;
   }
 }
 
