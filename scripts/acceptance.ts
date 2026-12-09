@@ -36,7 +36,7 @@ export async function runAcceptance(repoDir: string): Promise<AcceptanceResult> 
   const work = await mkdtemp(join(tmpdir(), "longrun-acceptance-"));
   try {
     await cp(ACCEPTANCE_DIR, work, { recursive: true });
-    const env = { ...process.env, LONGRUN_ACCEPTANCE_REPO: resolve(repoDir) };
+    const env: NodeJS.ProcessEnv = { ...process.env, LONGRUN_ACCEPTANCE_REPO: resolve(repoDir) };
     delete env.NODE_TEST_CONTEXT;
     // The tests need no secrets, and the code under test is untrusted.
     delete env.ANTHROPIC_API_KEY;
