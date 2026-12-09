@@ -65,6 +65,8 @@ describe("sdk backend", () => {
     expect(o["systemPrompt"]).toEqual({ type: "preset", preset: "claude_code", append: "You are a worker." });
     expect(o["abortController"]).toBeInstanceOf(AbortController);
     expect(o).not.toHaveProperty("mcpServers");
+    // Set explicitly, never left to the SDK's default: the repo's settings and CLAUDE.md are not loaded.
+    expect(o["settingSources"]).toEqual(["user"]);
   });
 
   it("passes an allowlisted env to the SDK, without the parent's other secrets", async () => {

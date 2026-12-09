@@ -40,6 +40,15 @@ const EDIT_TOOLS = ["Write", "Edit"];
  * check commands also run code the worker wrote, so the edit profile is close to a shell; for
  * untrusted goals use a container.
  */
+/**
+ * Which Claude Code settings files agent sessions load. "user" is ~/.claude/settings.json, written by the
+ * user, which can hold what their own login or gateway needs (apiKeyHelper, proxy env). "project" and
+ * "local" are files in the repo, which the repo's author or a worker controls: their hooks would run before
+ * approval and their `env` could redirect the API key. Claude Code ties project CLAUDE.md discovery to
+ * the project source, so leaving it out also stops CLAUDE.md files in the repo reaching any session.
+ */
+export const SETTING_SOURCES: readonly string[] = ["user"];
+
 export const ALWAYS_DISALLOWED = [
   "Bash(git push:*)",
   "Bash(git remote:*)",

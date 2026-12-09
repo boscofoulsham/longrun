@@ -76,6 +76,23 @@ describe("cli backend", () => {
     expect(call.cwd).toBe(dir);
   });
 
+  it("loads only the user's settings in every session, so repo hooks, env and CLAUDE.md never apply", async () => {
+    for (const over of [
+      { role: "planner" as const, tools: "read" as const },
+      { role: "worker" as const, tools: "edit" as const },
+      { role: "evaluator" as const, tools: "check" as const },
+    ]) {
+      await backend("success").run(req(dir, over));
+      const { argv } = JSON.parse(readFileSync(out, "utf8")) as { argv: string[] };
+      const at = argv.indexOf("--setting-sources");
+      expect(at).toBeGreaterThan(0);
+      expect(argv[at + 1]).toBe("user");
+      expect(argv.filter((a) => a === "--setting-sources")).toHaveLength(1);
+      // Before the variadic tool lists, so it cannot be read as one more tool name.
+      expect(at).toBeLessThan(argv.indexOf("--allowedTools"));
+    }
+  });
+
   it("strips ANTHROPIC_BASE_URL unless extraEnv sets it", async () => {
     await backend("success", { ANTHROPIC_BASE_URL: "http://proxy.invalid" }).run(req(dir));
     expect(JSON.parse(readFileSync(out, "utf8")).env.ANTHROPIC_BASE_URL).toBe("http://proxy.invalid");
