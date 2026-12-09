@@ -1,0 +1,94 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. With one round allowed, worker 'calc' ships multiply() that
+  adds instead of multiplying, so the harness's own run of the test fails. The scripted evaluator waves it
+  through with a pass. Proves the evaluator can only make a verdict stricter: a check that fails when the
+  harness runs it never passes, whatever the evaluator says."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  tests/multiply.test.mjs: |
+    import test from "node:test";
+    import assert from "node:assert/strict";
+    import { multiply } from "../src/multiply.mjs";
+
+    test("multiplies", () => {
+      assert.equal(multiply(3, 4), 12);
+    });
+contract:
+  version: 1
+  goal: Add multiply(a, b).
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: multiply
+      description: src/multiply.mjs exports multiply(a, b).
+      owner: calc
+  checks:
+    - id: tests
+      description: The unit tests in tests/multiply.test.mjs pass.
+      run: node --test tests/multiply.test.mjs
+      deliverables:
+        - multiply
+      timeout_ms: 30000
+  workers:
+    - id: calc
+      role: The multiply() implementation
+      owns:
+        - src/**
+      brief: Create src/multiply.mjs exporting multiply(a, b). tests/multiply.test.mjs already exists.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 1
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:calc:r1:s1:
+    ok: true
+    finalText: Added multiply().
+    writes:
+      src/multiply.mjs: |
+        export const multiply = (a, b) => a + b;
+      .longrun-handoff.json: '{"status":"done","summary":"Added multiply().","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "pass",
+            "evidence": "Looks right to me.",
+            "notes_for_worker": ""
+          }
+        ],
+        "summary": "Everything looks fine."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000

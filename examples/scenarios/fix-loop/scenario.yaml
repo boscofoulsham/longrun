@@ -1,0 +1,153 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. Worker 'parser' ships a CSV line parser that forgets to trim
+  fields in round 1. The harness runs the test file itself and it fails, the evaluator records why, and the
+  failing check goes back to the same worker, whose round 2 session fixes it. Proves the fix loop: fail then
+  pass, the owner re-run with the evaluator's notes."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  src/sum.mjs: |
+    export const sum = (a, b) => a + b;
+contract:
+  version: 1
+  goal: Add a CSV line parser with tests.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: parser
+      description: src/parse.mjs exports parseCsvLine(line), with tests in tests/parse.test.mjs.
+      owner: parser
+  checks:
+    - id: tests
+      description: The unit tests in tests/parse.test.mjs pass.
+      run: node --test tests/parse.test.mjs
+      deliverables:
+        - parser
+      timeout_ms: 30000
+  workers:
+    - id: parser
+      role: CSV line parser and its tests
+      owns:
+        - src/**
+        - tests/**
+      brief: Create src/parse.mjs exporting parseCsvLine(line), which splits on commas and trims each field, and
+        tests/parse.test.mjs covering both.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:parser:r1:s1:
+    ok: true
+    finalText: Added the parser and its tests.
+    writes:
+      src/parse.mjs: |
+        export function parseCsvLine(line) {
+          return line.split(",");
+        }
+      tests/parse.test.mjs: |
+        import test from "node:test";
+        import assert from "node:assert/strict";
+        import { parseCsvLine } from "../src/parse.mjs";
+
+        test("splits on commas", () => {
+          assert.deepEqual(parseCsvLine("a,b,c"), ["a", "b", "c"]);
+        });
+
+        test("trims whitespace around fields", () => {
+          assert.deepEqual(parseCsvLine("a, b ,c"), ["a", "b", "c"]);
+        });
+      .longrun-handoff.json: '{"status":"done","summary":"Added the parser and its tests.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "fail",
+            "evidence": "The test 'trims whitespace around fields' fails: got ['a',' b ','c'].",
+            "notes_for_worker": "parseCsvLine does not trim fields. Map each field through trim()."
+          }
+        ],
+        "summary": "The parser does not meet its own tests."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000
+  worker:parser:r2:s1:
+    ok: true
+    finalText: Trimmed each field.
+    writes:
+      src/parse.mjs: |
+        export function parseCsvLine(line) {
+          return line.split(",").map((field) => field.trim());
+        }
+      .longrun-handoff.json: '{"status":"done","summary":"Trimmed each field.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r2:s1:
+    ok: true
+    finalText: |
+      Re-ran the checks and read the diff.
+
+      ```json
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "pass",
+            "evidence": "Both tests pass, including the whitespace case.",
+            "notes_for_worker": ""
+          }
+        ],
+        "summary": "Fixed."
+      }
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000

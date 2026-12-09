@@ -1,0 +1,80 @@
+# longrun evals
+
+longrun's own eval suite. It checks the harness's control logic: ownership enforcement, the fix loop,
+budgets, evaluator handling, context resets, dependency order and replay.
+
+**Agent behaviour is scripted.** Every scenario in `examples/scenarios/<name>/scenario.yaml` holds
+hand-written agent sessions: the files each worker writes and the reply each evaluator gives. So this
+suite tests the harness, not a model. What is real: `runBuild` from `src/core/orchestrator.ts`, git
+repositories and worktrees, ownership enforcement on commits, the acceptance checks (shell commands run
+by the harness) and the trace output. Nothing in the JSON the runner prints is faked: it is read from
+the run summary and the trace.
+
+## Scenarios
+
+| Scenario | Proves |
+|---|---|
+| `happy-path` | Two workers, one round, no violations, a valid trace. |
+| `fix-loop` | A failing check goes back to its owner, who fixes it in round 2. |
+| `ownership-violation` | An edit outside the worker's paths is rejected and never merged. |
+| `symlink-escape` | A symlink added inside an owned directory is rejected. |
+| `budget-stop` | The run stops when the cost budget is spent, before another round. |
+| `lenient-evaluator` | An evaluator saying pass cannot pass a check that fails under the harness. |
+| `strict-evaluator` | An evaluator can fail a check whose command passes, and the loop acts on its notes. |
+| `silent-evaluator` | No valid evaluator reply after one retry means nothing ships. |
+| `context-reset` | A partial handoff starts a fresh session that finishes the work. |
+| `dependency-order` | A dependent worker starts after its dependency is merged. |
+| `no-progress` | A round where no worker lands a commit stops the run. |
+
+`replay:<name>` runs a scenario with the recorder on, then runs it again in a fresh repo from the
+recording alone, and reports whether the outcomes match.
+
+## Run one scenario
+
+From the repo root:
+
+```sh
+node evals/run-scenario.ts fix-loop
+node evals/run-scenario.ts replay:fix-loop
+```
+
+The name can also come from `MARKSCHEME_INPUT` or stdin. An unknown name exits with code 2; a crash
+exits with 1. Anything else exits 0, because the assertions judge the output, not the exit code.
+
+## Run the suite
+
+The suite is `evals/markscheme.yml`, run by [markscheme](https://github.com/boscofoulsham/markscheme):
+
+```sh
+cd evals
+node path/to/markscheme/src/cli.ts run --config markscheme.yml
+```
+
+`npm test` also runs every scenario through the same code path (`tests/evals/scenarios.test.ts`), so a
+regression shows up without markscheme.
+
+## Output
+
+One line of JSON on stdout:
+
+| Field | Meaning |
+|---|---|
+| `scenario` | The scenario name, with a `replay:` prefix for replay runs. |
+| `status`, `stopReason` | The run's final status and why it stopped. |
+| `rounds` | Rounds that completed. |
+| `roundResults` | `pass` or `fail` per round. |
+| `final` | Check id to the final verdict in the last round. |
+| `violations` | Ownership violations (worker, reason, paths, round, session). |
+| `mergeOrder` | Workers merged into the integration branch, per round. |
+| `sessions` | Agent session keys in the order the backend was called. |
+| `unownedFileOnIntegration` | True if a path in the scenario's `forbidden` list differs between the base commit and the integration branch. |
+| `costUsd` | Total cost of the scripted sessions. |
+| `trace` | Trace validation: `valid`, `errors`, `spans`, `orphans`, `invokeAgent`. |
+| `replayMatches` | Only for `replay:` runs: status, stop reason, rounds, round results, final verdicts, violations, merge order and sessions all equal. |
+
+## Scenario format
+
+See `evals/scenario-format.ts`: `description`, `files` (the base repo), `contract` (approved), `script`
+(sessions keyed like `worker:parser:r1:s1`, see `src/recording/format.ts`) and optional `forbidden`.
+A worker reports done or partial by writing `.longrun-handoff.json`; an evaluator replies with a
+`json` fenced block in its final text.

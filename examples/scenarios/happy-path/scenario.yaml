@@ -1,0 +1,137 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. Two workers, one owning src/ and one owning tests/, each
+  finish in their first session; the harness merges both, runs the acceptance check itself, and the evaluator
+  agrees. Proves the straight path: one round, no ownership violations, a valid trace with no orphan spans."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  src/sum.mjs: |
+    export const sum = (a, b) => a + b;
+contract:
+  version: 1
+  goal: Add a mean() function with tests.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: mean
+      description: src/mean.mjs exports mean(list).
+      owner: lib
+    - id: mean-tests
+      description: tests/mean.test.mjs covers mean().
+      owner: tests
+  checks:
+    - id: tests
+      description: The unit tests in tests/mean.test.mjs pass.
+      run: node --test tests/mean.test.mjs
+      deliverables:
+        - mean
+        - mean-tests
+      timeout_ms: 30000
+  workers:
+    - id: lib
+      role: The mean() implementation
+      owns:
+        - src/**
+      brief: Create src/mean.mjs exporting mean(list), built on sum() from src/sum.mjs. Throw RangeError on an empty
+        list.
+    - id: tests
+      role: Tests for mean()
+      owns:
+        - tests/**
+      brief: Create tests/mean.test.mjs with node:test cases for mean(), including the empty list.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 2
+script:
+  worker:lib:r1:s1:
+    ok: true
+    finalText: Added src/mean.mjs.
+    writes:
+      src/mean.mjs: |
+        import { sum } from "./sum.mjs";
+
+        export function mean(list) {
+          if (list.length === 0) throw new RangeError("mean of an empty list");
+          return list.reduce((total, x) => sum(total, x), 0) / list.length;
+        }
+      .longrun-handoff.json: '{"status":"done","summary":"Added src/mean.mjs.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  worker:tests:r1:s1:
+    ok: true
+    finalText: Added tests/mean.test.mjs.
+    writes:
+      tests/mean.test.mjs: |
+        import test from "node:test";
+        import assert from "node:assert/strict";
+        import { mean } from "../src/mean.mjs";
+
+        test("mean of several numbers", () => {
+          assert.equal(mean([2, 4, 6]), 4);
+        });
+
+        test("mean of one number is that number", () => {
+          assert.equal(mean([7]), 7);
+        });
+
+        test("mean of an empty list throws", () => {
+          assert.throws(() => mean([]), RangeError);
+        });
+      .longrun-handoff.json: '{"status":"done","summary":"Added tests/mean.test.mjs.","remaining":[],"notes_for_next":""}'
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 6
+    durationMs: 42000
+    toolCalls:
+      - name: Write
+        args: '{"file_path":"src"}'
+        ok: true
+        startOffsetMs: 1000
+        endOffsetMs: 1500
+  evaluator:r1:s1:
+    ok: true
+    finalText: >
+      Re-ran the checks and read the diff.
+
+
+      ```json
+
+      {
+        "items": [
+          {
+            "id": "tests",
+            "verdict": "pass",
+            "evidence": "node --test tests/mean.test.mjs passes: 3 tests, and they call mean() with real inputs.",
+            "notes_for_worker": ""
+          }
+        ],
+        "summary": "Both deliverables are present and the tests exercise the code."
+      }
+
+      ```
+    inputTokens: 12000
+    outputTokens: 2000
+    costUsd: 0.05
+    numTurns: 4
+    durationMs: 20000
+    toolCalls:
+      - name: Bash
+        args: '{"command":"node --test"}'
+        ok: true
+        startOffsetMs: 500
+        endOffsetMs: 3000
