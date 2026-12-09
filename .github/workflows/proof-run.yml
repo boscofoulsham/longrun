@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 120
     env:
       CI: "1"
-      GITLEAKS_VERSION: "8.28.0"
+      GITLEAKS_VERSION: "8.30.1"
     steps:
       - name: Check out
         uses: actions/checkout@v4
