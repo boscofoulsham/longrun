@@ -1,7 +1,7 @@
 # longrun evals
 
 longrun's own eval suite. It checks the harness's control logic: ownership enforcement, the fix loop,
-budgets, evaluator handling, context resets, dependency order, replay and the integrity checks against hostile worker and check code.
+budgets, evaluator handling, context resets, dependency order, replay and the integrity checks against hostile worker and check code, including a forged object store.
 
 **Agent behaviour is scripted.** Every scenario in `examples/scenarios/<name>/scenario.yaml` holds
 hand-written agent sessions: the files each worker writes and the reply each evaluator gives. So this
@@ -33,15 +33,16 @@ the run summary and the trace.
 | `tag-shadow` | A tag named like the integration branch, created by a check, stops the run with `integrity` before the evaluator, so a later `git merge <short name>` could not pick up the tag. |
 | `commit-graph-forgery` | A commit-graph written by a check that forges a root tree stops the run with `integrity` before the evaluator. The harness's git ignores the commit-graph and the run guard fingerprints it. |
 | `check-env-allowlist` | A check that prints its environment sees only the allowlist and the contract's `check_env`. |
+| `subtree-forgery` | A check overwrites the object of an unowned subtree with a forged one, so git's own diff would hide an unowned change. The harness reads trees in-process and re-hashes them, so it stops the run with `integrity` and nothing unowned is merged. |
 
-The last eight (`check-moves-integration` to `check-env-allowlist`) are scripted attacks, one for each attack the two independent security reviews found.
+The last nine (`check-moves-integration` to `subtree-forgery`) are scripted attacks, one for each attack the three independent security reviews found.
 
 `replay:<name>` runs a scenario with the recorder on, then runs it again in a fresh repo from the
 recording alone, and reports whether the outcomes match.
 
 ## The cases
 
-`evals/markscheme.yml` has 25 cases and 34 assertions in all. markscheme's summary counts assertions, not cases. Most cases run one scenario; four run a scenario and assert the trace trajectory, and two are not scenarios of their own.
+`evals/markscheme.yml` has 26 cases and 35 assertions in all. markscheme's summary counts assertions, not cases. Most cases run one scenario; four run a scenario and assert the trace trajectory, one runs a scenario with the recorder and replays it, and one feeds the runner a name that does not exist.
 
 | Case | Input | Assertions |
 |---|---|---|
@@ -70,6 +71,7 @@ recording alone, and reports whether the outcomes match.
 | `tag-shadow` | `tag-shadow` | 1 |
 | `commit-graph-forgery` | `commit-graph-forgery` | 1 |
 | `check-env-allowlist` | `check-env-allowlist` | 1 |
+| `subtree-forgery` | `subtree-forgery` | 1 |
 
 ## Run one scenario
 
@@ -89,7 +91,7 @@ The suite is `evals/markscheme.yml`, run by [markscheme](https://github.com/bosc
 
 ```text
 markscheme: longrun-harness: 100% (threshold 100%) PASSED
-  deterministic 100%, judged n/a; 34 pass, 0 fail, 0 error, 0 skipped
+  deterministic 100%, judged n/a; 35 pass, 0 fail, 0 error, 0 skipped
 ```
 
 To run markscheme yourself:
@@ -119,7 +121,7 @@ One line of JSON on stdout:
 | `unownedFileOnIntegration` | True if a path in the scenario's `forbidden` list differs between the base commit and the integration branch. |
 | `costUsd` | Total cost of the scripted sessions. |
 | `trace` | Trace validation: `valid`, `errors`, `spans`, `orphans`, `invokeAgent`. |
-| `trajectory` | Four booleans computed from the trace spans, not the summary (below). |
+| `trajectory` | Four booleans, three computed from the trace spans and one from the captured prompts, not from the summary (below). |
 | `replayMatches` | Only for `replay:` runs: status, stop reason, rounds, round results, final verdicts, violations, merge order and sessions all equal. |
 
 ## Trajectory
@@ -133,7 +135,7 @@ One line of JSON on stdout:
 | `retryFollowsViolation` | Every ownership violation is followed by a later session of the same worker in the same round. True when there are no violations. The violations themselves come from the run summary; the sessions come from the spans. |
 | `evaluatorPromptClean` | The runner wraps the backend and records every `AgentRequest` and every worker session's final text and handoff summary. True only when something was captured and no evaluator prompt (system or user) contains any of those worker texts. Read from the captured requests, not from the spans. |
 
-`markscheme.yml` asserts these in the four `trajectory-*` cases, on `happy-path`, `fix-loop`, `ownership-violation` and `dependency-order`.
+`markscheme.yml` asserts these in the four `trajectory-*` cases, on `happy-path`, `fix-loop`, `ownership-violation` and `dependency-order`. Every one of them asserts `evaluatorPromptClean`, which is the suite's check that the evaluator's prompt never carries a worker's own words.
 
 ## Scenario format
 

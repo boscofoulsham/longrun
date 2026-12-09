@@ -64,9 +64,13 @@ longrun build [contract.yaml] [--parallel <n>] [--memory-dir <dir>] [--keep-work
 
 Runs every worker in its own git worktree, checks the merged result, has an independent evaluator judge it and loops until every check passes or a budget runs out. Refuses a contract that is still a draft. Writes the trace to `<repo>/.traces/<runId>.jsonl` and the reports into `<repo>/.longrun/runs/<runId>/`. Exit code 0 when every check passed, 1 otherwise.
 
-After each worker session, each check and each evaluator session, the harness verifies that nothing it relies on changed (see [Integrity](#integrity)). Each accepted worker session becomes a commit the harness makes itself, with one parent: whatever commits the worker made are discarded. Accepted work is merged by commit SHA with the merge base pinned, and each check runs in its own fresh detached checkout.
+After each worker session, each check and each evaluator session, the harness verifies that nothing it relies on changed (see [Integrity](#integrity)). Each accepted worker session becomes a commit the harness makes itself, with one parent: whatever commits the worker made are discarded. Accepted work is merged by commit SHA with the merge base pinned, and each check runs in its own fresh detached checkout. Before a round can pass, `git fsck` re-hashes every object in the store.
 
-**Ctrl-C.** The first SIGINT or SIGTERM stops the run cleanly: no new session or check starts, running ones are aborted, worktrees are removed, and the run ends with status `failed` and stop reason `interrupted`. The command exits with code 130. A second signal exits at once with 130. An interrupted session's work is not accepted.
+**Merge conflicts.** Ownership is exclusive, so merges rarely conflict. When one does (a worker owning `p/**` and another owning the file `p`, say), the conflicting worker's work is not merged and not dropped: the round fails, the conflict is shown in the report and in the worker's next prompt as a failing `merge-conflict` item, and that worker gets another session.
+
+**Backend failures.** A failure that a retry cannot fix (`auth`, `cli_missing`, `sdk_missing`, `aborted`, a session's spend cap) stops the command at once, with no retry, and prints a hint naming the backend. For example, an authentication failure points you to `ANTHROPIC_API_KEY` or `claude` login, and anything else from an agent session suggests `claude -p 'ok'` to see whether the CLI works.
+
+**Ctrl-C.** The first SIGINT, SIGTERM or SIGHUP (the terminal closing) stops the run cleanly: no new session or check starts, running ones are aborted, worktrees are removed, and the run ends with status `failed` and stop reason `interrupted`. The command exits with code 130. A second signal exits at once with 130, and every process group longrun tracked is killed when it exits. An interrupted session's work is not accepted. SIGKILL cannot be caught and leaves sessions running.
 
 | Option | Meaning |
 |---|---|
@@ -82,7 +86,7 @@ longrun evaluate --run <runId> [options]
 
 Runs the checks and the independent evaluator once more against the run's integration branch, appends the round to `summary.json` and re-renders the reports. Exit code 0 when every check passed in that round. Use it after you fix something on the integration branch by hand.
 
-It loads a run only if the SHA-256 of `contract.yaml` equals the hash recorded in `summary.json`, and only after the integration history verifies from git (every first-parent commit is a harness merge for this run, and every worker commit passes the ownership check). It refuses a run that is already merged. Ctrl-C aborts the checks and the evaluator, and nothing is recorded.
+It loads a run only if the SHA-256 of `contract.yaml` equals the hash recorded in `summary.json`, and only after the integration history verifies from git (every first-parent commit is a harness merge for this run, and every worker commit passes the ownership check). It refuses a run that is already merged, a run that stopped on an integrity failure (evaluating never clears that marker) and a run whose budget is exhausted. Its evaluator is capped at what is left of the budget. Ctrl-C aborts the checks and the evaluator, and nothing is recorded.
 
 ### merge
 
@@ -92,7 +96,7 @@ longrun merge --run <runId> [--into <branch>] [--force] [--repo <dir>]
 
 Creates the target branch (default `longrun/<runId>/result`) from the run's base commit, merges the verified integration commit into it and runs every acceptance check again on the result, each in its own detached checkout of the merge commit.
 
-- It re-verifies the integration history from git and the contract hash first, and refuses if either does not hold. The merge base is pinned to the run's base commit, and the merge is refused if it would touch any path the run's own work did not.
+- It re-verifies the integration history from git and the contract hash first, and refuses if either does not hold. Before it moves the target branch it runs `git fsck` over the result, which re-hashes every object. The merge base is pinned to the run's base commit, and the merge is refused if it would touch any path the run's own work did not.
 - It refuses a run whose status is not `passed` unless `--force` is given. `--force` skips only that check. It never skips the history check, and a run that stopped on an integrity failure is refused even with `--force`.
 - It refuses any target branch that is checked out in any worktree, the main one included, and prints the `git merge` command to run by hand.
 - The status becomes `merged` when every check passes and `merge_failed` when one fails. The result branch stays either way, for inspection.
@@ -118,7 +122,7 @@ Lists the runs under `.longrun/runs` with their status, rounds and cost, oldest 
 
 ```text
 RUN                   STATUS  ROUNDS   COST  GOAL
-20261209-145331-7078  merged       1  $0.00  Build a command-line tool that turns a CSV of daily produ...
+20261209-161648-31e0  merged       1  $0.00  Build a command-line tool that turns a CSV of daily produ...
 ```
 
 ### demo
@@ -172,6 +176,7 @@ You can skip `plan` and write `contract.yaml` yourself, then run `longrun approv
 | `checks` | yes | | 1 to 50. |
 | `workers` | yes | | 1 to 16. |
 | `budgets` | no | see below | |
+| `worker_commands` | no | `[]` | Extra commands every worker may run. See [worker_commands](#worker_commands). Up to 50. |
 | `check_env` | no | `[]` | Environment variable names passed to acceptance checks as they are, up to 50. See [checks](#checks). |
 | `models` | no | `{}` | |
 | `memory` | no | `{ read: [] }` | |
@@ -207,7 +212,7 @@ Every deliverable must be covered by at least one check, or the contract is inva
 | `brief` | | The worker's instructions, up to 8000 characters. Say which checks prove the work. |
 | `model` | | Optional model override for this worker. |
 
-Glob syntax: `*` is any characters except `/`, `**` is any number of path segments, `?` is one character except `/`. The first segment of a pattern must contain a literal character, so `*` and `**` alone are refused. A pattern that could match a reserved path is refused: `.git`, `.longrun`, `.traces`, `.longrun-handoff.json` and `.longrun-progress.md` (so `*.md` is refused too). Two workers whose patterns could match the same path are refused, with an example path in the message.
+Glob syntax: `*` is any characters except `/`, `**` is any number of path segments, `?` is one character except `/`. The first segment of a pattern must contain a literal character, so `*` and `**` alone are refused. A pattern that could match a reserved path is refused: `.git`, `.longrun`, `.traces`, `.longrun-handoff.json` and `.longrun-progress.md` (so `*.md` is refused too). Two workers whose patterns could match the same path are refused, with an example path in the message. At run time a worker is also refused a new path that differs from a path it does not own only by letter case or Unicode normalisation (reason `case_collision`), because the two would be one file on macOS and Windows.
 
 ### budgets
 
@@ -222,7 +227,18 @@ Glob syntax: `*` is any characters except `/`, `**` is any number of path segmen
 
 ### How budgets are enforced
 
-The run budget (cost, then tokens, then wall clock) is checked before each session starts. Each session is also capped: its spend limit is the remaining cost budget divided by the sessions that can run at once (workers: the smaller of `--parallel` and the size of the dependency level; planner and evaluator: one), never more than the remaining budget. The cap is passed to the backend (`--max-budget-usd` for `cli`, `maxBudgetUsd` for `sdk`). So a run can overshoot its budget by at most the sessions already running when it ran out, and only where the backend enforces the cap. A session already running finishes or hits its own turn limit and timeout. `longrun evaluate` caps its evaluator at what is left of `max_cost_usd`. Tokens count input, output and cache tokens.
+The run budget (cost, then tokens, then wall clock) is checked before each session starts. Each session is also capped: its spend limit is the remaining cost budget divided by the sessions that can run at once (workers: the smaller of `--parallel` and the size of the dependency level; planner and evaluator: one), never more than the remaining budget. The cap is passed to the backend (`--max-budget-usd` for `cli`, `maxBudgetUsd` for `sdk`). So a run can overshoot its budget by at most the sessions already running when it ran out, and only where the backend enforces the cap. A session already running finishes or hits its own turn limit and timeout. `longrun evaluate` caps its evaluator at what is left of `max_cost_usd`. Tokens count input, output and cache tokens. The wall clock works the same way: each session's timeout and each check's `timeout_ms` is capped at what is left of `max_wall_minutes`, and nothing starts once it is spent (`budget_wall_clock`).
+
+### worker_commands
+
+A worker can run only two kinds of command: the `run` command of every check covering one of its deliverables, and the entries in `worker_commands`. The list is for ordinary work the checks do not cover, such as `npm install` or `node scripts/generate.mjs`:
+
+```yaml
+worker_commands:
+  - npm install
+```
+
+**These are code you approve.** Each entry becomes a command prefix an agent may run on your machine, with your permissions, in every worker's session. `plan` and `approve` print the list under "Extra commands every worker may run" so you see it before approving. Keep it short and specific. With `--backend cli` the entries are passed to `claude` as Claude Code's own permission rules (`Bash(<command>:*)`), so how a compound command (with `&&`, `;` or a pipe) is matched is up to Claude Code, which can allow less than you wrote.
 
 ### check_env
 
@@ -261,7 +277,7 @@ Then `longrun approve contract.yaml`, which prints any problems with their field
 
 ## The run directory
 
-Each build writes to `<repo>/.longrun/runs/<runId>/`. Run ids look like `20261209-145331-7078` (UTC date and time, then four hex digits). `.longrun/` and `.traces/` are kept out of git through the repository's local exclude file, so they never show up as changes.
+Each build writes to `<repo>/.longrun/runs/<runId>/`. Run ids look like `20261209-161648-31e0` (UTC date and time, then four hex digits). `.longrun/` and `.traces/` are kept out of git through the repository's local exclude file, so they never show up as changes.
 
 ```text
 contract.yaml            the approved contract, frozen for this run (its SHA-256 is in summary.json and checked by the run guard)
@@ -284,12 +300,13 @@ The traces are outside the run directory. `<repo>/.traces/<runId>.jsonl` holds t
 `report.md` and `report.html` show the same things:
 
 - **Header**: goal, status, stop reason, duration, total cost, backend, integration branch and base commit. A run on the `replay` or `scripted` backend says so under the header (for example `Replayed from a recording: no model was called in this run.`).
-- **Rounds**: one table per round with a row per check. `Harness` is the result of the harness running the command. `Evaluator` is the independent session's verdict. `Final` is `pass` only if both passed. Below it, the evaluator's summary and the merge order.
-- **Cost by role**: sessions, tokens and cost for planner, worker and evaluator. Cost is marked `(est.)` when the backend reported none and longrun estimated it from list prices.
+- **Integrity failure**: when the run stopped on `integrity`, a section at the top names the step it stopped after, the branches that were put back and each problem found.
+- **Rounds**: one table per round with a row per check. `Harness` is the result of the harness running the command. `Evaluator` is the independent session's verdict. `Final` is `pass` only if both passed. Below it, a "Not passing" list gives the evidence and the notes for the worker for every failing check, then the evaluator's summary, any ownership violations and merge conflicts, and the merge order.
+- **Cost by role**: sessions, tokens and cost for planner, worker and evaluator. Cost is marked `(est.)` when the backend reported none and longrun estimated it from list prices, and reads `n/a (replay)` for a run replayed from a recording or a script, because no model was called.
 - **Timeline**: when each session ran and for how long.
 - **Merge**: after `longrun merge`, the result branch, its commit, and the checks re-run there. The evaluator column reads `n/a` because the evaluator does not run at merge.
 
-Statuses: `passed`, `merged`, `merge_failed` (the result branch exists but a check failed when re-run there), `failed` and `budget_exhausted`. Stop reasons: `all_checks_passed`, `max_rounds`, `budget_cost`, `budget_tokens`, `budget_wall_clock`, `no_progress` (a round where no worker landed a commit), `error` (the evaluator gave no valid reply after its retry), `integrity` (see below) and `interrupted` (Ctrl-C or SIGTERM; the run status is `failed`).
+Statuses: `passed`, `merged`, `merge_failed` (the result branch exists but a check failed when re-run there), `failed` and `budget_exhausted`. Stop reasons: `all_checks_passed`, `max_rounds`, `budget_cost`, `budget_tokens`, `budget_wall_clock`, `no_progress` (a round where no worker landed a commit), `error` (the evaluator gave no valid reply after its retry), `integrity` (see below) and `interrupted` (Ctrl-C, SIGTERM or SIGHUP; the run status is `failed`).
 
 ### Integrity
 
@@ -297,10 +314,20 @@ Worker sessions, checks and evaluator sessions run code longrun did not write. A
 
 - the branch tips it set and the base commit;
 - a snapshot of every ref. A new or moved tag, a new ref outside `refs/heads/longrun/<runId>/` whose name contains `longrun/<runId>` (git could resolve it before the branch for the short name), any change to `refs/replace` and anything appearing at `<git dir>/longrun` fail the run;
-- the files that steer its own git: shared and worktree config, `info/attributes`, `info/exclude`, grafts, `shallow`, `objects/info/alternates`, the commit-graph and multi-pack-index files, the hooks directory and the effective config;
+- the files that steer its own git: shared and worktree config, `info/attributes`, `info/exclude`, grafts, `shallow`, `objects/info/alternates`, the commit-graph and multi-pack-index files, the hooks directory, the effective config and the listing of `objects/pack`;
 - the SHA-256 of exactly two files: the frozen `contract.yaml` and `summary.json` as the harness last wrote it. Handoffs, check output, `progress.md` and the evaluator's text are not hashed.
 
-A difference stops the run with stop reason `integrity` and status `failed`. Moved branches are put back, and `summary.json` records what changed and after which step. `merge` refuses such a run even with `--force`. The harness's own git runs with the commit-graph and multi-pack-index off and reads every commit from its hash-checked object, because git trusts those caches without checking them. Detection happens between verifications and has gaps. See [SECURITY.md](../SECURITY.md).
+A difference stops the run with stop reason `integrity` and status `failed`. Separately, the harness does not trust git's own reading of the object store: its tree walk re-hashes every tree it reads, and `git fsck` re-hashes the whole store before a round passes and before `merge` moves its target, so a forged object is caught rather than read. Moved branches are put back, and `summary.json` records what changed and after which step. `merge` refuses such a run even with `--force`. The harness's own git runs with the commit-graph and multi-pack-index off and reads every commit from its hash-checked object, because git trusts those caches without checking them. Detection happens between verifications and has gaps. See [SECURITY.md](../SECURITY.md).
+
+## What worktree capture does and does not do
+
+After a worker session the harness builds the session's tree itself and never runs `git add`, so no clean filter runs on worker files. It reads each file as it is on disk and stores it with `git hash-object --no-filters`. Three consequences:
+
+- **No line-ending conversion.** `core.autocrlf` and `text=auto` are not applied: content is stored exactly as the worker wrote it.
+- **Git LFS repositories get pointer files in worktrees.** Checkout runs with every filter blanked, so the LFS smudge filter is off and workers see the pointer, not the large file. Checks run on the same checkouts.
+- **A small filter window remains.** `reset`, `clean`, `checkout` and `worktree add` run with the configured filters blanked, but a process running at the same time (another worker, or something that outlived its check) could define a new filter in the moment between the harness reading the config and git starting. It would run once with the harness's allowlisted environment and the next guard check would stop the run. See [DESIGN.md section 3.1](DESIGN.md#31-gitts) and [3.9](DESIGN.md#39-what-the-checks-guarantee-and-where-they-stop).
+
+Worker identity is not authenticated: any session runs with your permissions and can write into a sibling worker's worktree. Ownership proves which paths a result changed, not which worker changed them. The boundary for untrusted goals is a container or VM; see [SECURITY.md](../SECURITY.md).
 
 ## Context resets
 
@@ -345,7 +372,7 @@ Later, log what happened to the work with mcp-commonplace's `log_outcome`, and m
 
 | What you see | Why | Fix |
 |---|---|---|
-| `Set ANTHROPIC_API_KEY, or log in with the claude CLI and use --backend cli.` | An authentication failure from the backend. | For `--backend sdk`, set `ANTHROPIC_API_KEY`. For `--backend cli`, run `claude` once and log in. |
+| `Set ANTHROPIC_API_KEY, or log in with the claude CLI and use --backend cli.` | An authentication failure from the backend. It is not retried. | For `--backend sdk`, set `ANTHROPIC_API_KEY`. For `--backend cli`, run `claude` once and log in. |
 | `ANTHROPIC_API_KEY is not set; the sdk backend needs it` | `--backend sdk` with no key. | Set the key, and make sure you ran `npm i @anthropic-ai/claude-agent-sdk`. |
 | `replay_missing`: "The recording does not cover this run." | The run asked for a session key the recording lacks, so it diverged. Common causes: a changed contract, a different base commit, or more rounds than were recorded. | Re-record with `--record`, or replay the same contract on the same base commit. |
 | `the contract is still a draft, so build will not run it` | `status` is `draft`. `plan` without `--yes` and without a terminal leaves it so. | Read the contract, then `longrun approve contract.yaml`. |
@@ -354,12 +381,14 @@ Later, log what happened to the work with mcp-commonplace's `log_outcome`, and m
 | `no_progress` | A round where no worker landed an accepted commit. | Look at `progress.md` for rejected commits, then at the briefs. |
 | The run stops with `integrity` | After an untrusted step, a branch, git config, the contract or a run file was not as the harness left it. | Read `integrity` in `summary.json` for what changed. Do not merge the run. Find what changed it (usually a check or a worker's code) before you run again. |
 | `longrun merge` says a branch is checked out | The target branch is checked out in a worktree, possibly your main one. | Pick another `--into`, or merge by hand with the `git merge` command it prints. |
-| The run ends `failed` with stop reason `interrupted` | You pressed Ctrl-C or sent SIGTERM. Sessions and checks were aborted and worktrees removed. | Run `longrun build` again. An interrupted session's work was not accepted. |
+| `Is the claude CLI installed and logged in? Try: claude -p 'ok'.` | An agent session failed for a reason that is not authentication or a missing CLI, and a retry would not help. | Run `claude -p 'ok'` to see whether the CLI works, pass `--claude-path` if it is not on your path, and set `LONGRUN_DEBUG=1` for a stack trace. |
+| The run ends `failed` with stop reason `interrupted` | You pressed Ctrl-C or sent SIGTERM or SIGHUP. Sessions and checks were aborted and worktrees removed. | Run `longrun build` again. An interrupted session's work was not accepted. |
 | The run ends `merge_failed` | The merge succeeded but a check failed when re-run on the result. | Inspect the result branch. Nothing was pushed. |
-| An ownership violation in `progress.md` or `summary.json`, with reason `unowned`, `reserved`, `symlink` or `submodule` | A worker's commit touched a path it does not own. The commit was reset and never merged. | If the worker needed that file, widen `owns` (keeping it disjoint from other workers) or give the file to another worker. Otherwise the brief should say what to leave alone. |
+| An ownership violation in `progress.md` or `summary.json`, with reason `unowned`, `reserved`, `symlink`, `submodule` or `case_collision` | A worker's commit touched a path it does not own. The commit was reset and never merged. | If the worker needed that file, widen `owns` (keeping it disjoint from other workers) or give the file to another worker. Otherwise the brief should say what to leave alone. |
+| A `merge-conflict` item in a worker's feedback, or a round that fails with no failing check | Two workers' accepted work could not be merged. | The worker gets another session. If it keeps happening, change the `owns` patterns so the paths do not interleave. |
 | `contract is invalid` with a list | Schema or cross-reference errors, including overlapping ownership. | Fix each listed field path. |
 | A check passes on your machine and fails in the run | The worktree is a fresh checkout with no `node_modules`, or the check depends on something outside git. | Make the check install what it needs (`npm ci && npm test`), or commit what it needs. |
-| `longrun merge` refuses a run | The run's status is not `passed`, or its history or contract hash does not verify. | For the status: fix it and `longrun evaluate --run <runId>`, or `--force` if you accept the risk. A history or integrity refusal cannot be forced. |
+| `longrun merge` or `longrun evaluate` refuses a run | The run's status is not `passed`, its history or contract hash does not verify, or it stopped on an integrity failure. | For the status: fix it and `longrun evaluate --run <runId>`, or `--force` if you accept the risk. A history or integrity refusal cannot be forced. |
 | `plan` or `approve` warns that a check already passes | The check passes on the base commit, so it cannot show the goal is done. | Tighten the check so it fails until the work exists. Use `--strict` to make this an error. |
 | Anything else with a one-line message | | Set `LONGRUN_DEBUG=1` for a stack trace. |
 
