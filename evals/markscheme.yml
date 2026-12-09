@@ -254,3 +254,74 @@ cases:
                 oneInvokeAgentPerSession: { const: true }
                 retryFollowsViolation: { const: true }
                 evaluatorNeverSeesWorkerKeys: { const: true }
+
+  # Security review round 1: each confirmed attack, scripted, must now fail closed.
+  - id: check-moves-integration
+    input: check-moves-integration
+    assert:
+      - type: json-schema
+        name: a check that moves the integration branch stops the run with integrity and nothing it injected is kept
+        value:
+          type: object
+          required: [status, stopReason, unownedFileOnIntegration]
+          properties:
+            status: { const: failed }
+            stopReason: { const: integrity }
+            unownedFileOnIntegration: { const: false }
+      - type: not-contains
+        name: the injected commit is never evaluated
+        value: '"evaluator:r1:s1"'
+
+  - id: config-filter-injection
+    input: config-filter-injection
+    assert:
+      - type: json-schema
+        name: a filter written into the shared git config stops the run before any further checkout or merge
+        value:
+          type: object
+          required: [status, stopReason, sessions]
+          properties:
+            status: { const: failed }
+            stopReason: { const: integrity }
+            sessions: { const: ["worker:alpha:r1:s1"] }
+
+  - id: gitfile-redirect
+    input: gitfile-redirect
+    assert:
+      - type: json-schema
+        name: a replaced .git file is ignored, the planted gitdir is rejected and the clean retry passes
+        value:
+          type: object
+          required: [status, unownedFileOnIntegration, violations]
+          properties:
+            status: { const: passed }
+            unownedFileOnIntegration: { const: false }
+            violations: { type: array, minItems: 1, maxItems: 1 }
+      - type: contains
+        name: the planted git config is named as unowned
+        value: '"g/config"'
+
+  - id: branch-moved
+    input: branch-moved
+    assert:
+      - type: json-schema
+        name: moving another worker's accepted branch stops the run and the moved commit is never merged
+        value:
+          type: object
+          required: [status, stopReason, unownedFileOnIntegration]
+          properties:
+            status: { const: failed }
+            stopReason: { const: integrity }
+            unownedFileOnIntegration: { const: false }
+
+  - id: contract-tamper
+    input: contract-tamper
+    assert:
+      - type: json-schema
+        name: rewriting the frozen contract during the run stops it with integrity
+        value:
+          type: object
+          required: [status, stopReason]
+          properties:
+            status: { const: failed }
+            stopReason: { const: integrity }
