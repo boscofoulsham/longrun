@@ -101,6 +101,7 @@ export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<P
     costUsd: planned.costUsd,
     inputTokens: planned.inputTokens,
     outputTokens: planned.outputTokens,
+    cacheTokens: (planned as { cacheTokens?: number }).cacheTokens ?? 0,
     durationMs: planned.durationMs,
     sessions: planned.sessions,
   };

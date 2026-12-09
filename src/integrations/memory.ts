@@ -46,15 +46,6 @@ export function assertMemoryPath(path: string): void {
   }
 }
 
-/**
- * Stops memory text closing or spoofing a fence: fence-like tags, including lookalikes (fullwidth
- * brackets, zero-width characters, non-breaking hyphens), have their "<" turned into `&lt;`. Shares
- * the matcher with the prompt builders. Other text is left as it was.
- */
-export function neutraliseFence(text: string): string {
-  return neutraliseFenceTags(text);
-}
-
 type FileRead = { kind: "missing" } | { kind: "ok"; text: string; omittedBytes: number };
 
 async function readOne(root: string, path: string, limit: number): Promise<FileRead> {
@@ -116,7 +107,7 @@ export async function loadMemoryContext(
     }
     used += Buffer.byteLength(read.text);
     const marker = read.omittedBytes > 0 ? `\n[truncated: ${read.omittedBytes} more bytes not shown]` : "";
-    blocks.push(`<${tag} source="memory:${path}">\n${neutraliseFence(read.text)}${marker}\n</${tag}>`);
+    blocks.push(`<${tag} source="memory:${path}">\n${neutraliseFenceTags(read.text)}${marker}\n</${tag}>`);
   }
   return blocks.join("\n\n");
 }

@@ -5,6 +5,7 @@ import {
   buildModel,
   formatCost,
   formatDuration,
+  formatSpan,
   formatTokens,
   MERGE_NA_NOTE,
   mergeCheckRows,
@@ -92,11 +93,11 @@ export function renderHtml(summary: RunSummary, spans: SpanRecord[]): string {
 
   h.push("<h2>Cost by role</h2>");
   h.push(
-    '<table><thead><tr><th>Role</th><th class="num">Sessions</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">Cost</th><th class="num">Time</th></tr></thead><tbody>',
+    '<table><thead><tr><th>Role</th><th class="num">Sessions</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">Cache tokens</th><th class="num">Cost</th><th class="num">Time</th></tr></thead><tbody>',
   );
   for (const { role, cost } of roleRows(summary)) {
     h.push(
-      `<tr><td>${esc(role)}</td><td class="num">${cost.sessions}</td><td class="num">${formatTokens(cost.inputTokens)}</td><td class="num">${formatTokens(cost.outputTokens)}</td><td class="num">${esc(formatCost(cost.costUsd, model.estimated))}</td><td class="num">${esc(formatDuration(cost.durationMs))}</td></tr>`,
+      `<tr><td>${esc(role)}</td><td class="num">${cost.sessions}</td><td class="num">${formatTokens(cost.inputTokens)}</td><td class="num">${formatTokens(cost.outputTokens)}</td><td class="num">${formatTokens(cost.cacheTokens ?? 0)}</td><td class="num">${esc(formatCost(cost.costUsd, model.estimated))}</td><td class="num">${esc(formatDuration(cost.durationMs))}</td></tr>`,
     );
   }
   h.push("</tbody></table>");
@@ -112,7 +113,7 @@ export function renderHtml(summary: RunSummary, spans: SpanRecord[]): string {
     for (const t of model.timeline) {
       const left = ((t.startOffsetMs / totalMs) * 100).toFixed(2);
       const width = ((t.durationMs / totalMs) * 100).toFixed(2);
-      const title = `${t.label}: +${formatDuration(t.startOffsetMs)}, ${formatDuration(t.durationMs)}${t.failed ? ", failed" : ""}`;
+      const title = `${t.label}: +${formatDuration(t.startOffsetMs)}, ${formatSpan(t.durationMs)}${t.failed ? ", failed" : ""}`;
       h.push(
         `<div class="label" title="${esc(oneLine(title))}">${esc(oneLine(t.label))}</div><div class="track"><div class="bar ${t.role}" style="left:${left}%;width:${width}%"></div></div>`,
       );

@@ -75,6 +75,7 @@ describe("plan then build with the scripted backend", () => {
       costUsd: 0.01,
       inputTokens: 1200,
       outputTokens: 300,
+      cacheTokens: 0,
       sessions: 1,
     });
     expect(typeof sidecar.model).toBe("string");

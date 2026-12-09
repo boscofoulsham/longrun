@@ -75,7 +75,7 @@ describe("renderMarkdown", () => {
     expect(md).toContain("cli (session 1, unowned): package.json, src/parser.ts");
     expect(md).toContain("Merge order: parser, cli");
     expect(md).toContain("## Cost by role");
-    expect(md).toMatch(/\| worker \| 2 \| 80,000 \| 20,000 \| \$0\.3600 \(est\.\) \| 4m 30s \|/);
+    expect(md).toMatch(/\| worker \| 2 \| 80,000 \| 20,000 \| 0 \| \$0\.3600 \(est\.\) \| 4m 30s \|/);
     expect(md).toContain("| total | 4 |");
     expect(md).toContain("## Timeline");
     expect(md).toContain("- +500ms: planner (planner), 40s");
@@ -166,5 +166,38 @@ describe("provenance and legends", () => {
     const html = renderHtml(summary, spans);
     expect(html).toContain(legend.replace("'", "&#39;"));
     expect(html).toContain("the evaluator does not run at merge; the harness re-runs every check");
+  });
+
+  it("puts a blank line between the merge table and the n/a note", async () => {
+    const { summary, spans } = await loaded();
+    const lines = renderMarkdown(summary, spans).split("\n");
+    const note = lines.findIndex((l) => l.startsWith("_n/a in the evaluator column"));
+    expect(note).toBeGreaterThan(1);
+    expect(lines[note - 1]).toBe("");
+    expect(lines[note - 2]?.startsWith("|")).toBe(true);
+  });
+
+  it("shows cache tokens per role, treating a missing value as 0", async () => {
+    const { summary, spans } = await loaded();
+    const s: RunSummary = {
+      ...summary,
+      costByRole: { ...summary.costByRole, worker: { ...summary.costByRole.worker, cacheTokens: 1_234_567 } },
+    };
+    const md = renderMarkdown(s, spans);
+    expect(md).toContain("| Cache tokens |");
+    expect(md).toMatch(/\| worker \| 2 \| 80,000 \| 20,000 \| 1,234,567 \|/);
+    expect(md).toMatch(/\| planner \| \d+ \| [\d,]+ \| [\d,]+ \| 0 \|/);
+    const html = renderHtml(s, spans);
+    expect(html).toContain('<th class="num">Cache tokens</th>');
+    expect(html).toContain('<td class="num">1,234,567</td>');
+  });
+
+  it("shows sub-millisecond sessions as <1 ms rather than 0ms", async () => {
+    const { summary, spans } = await loaded();
+    const quick = spans.map((s) => (s.name === "invoke_agent" && s.parent_span_id !== null ? { ...s, end_time_unix_nano: s.start_time_unix_nano } : s));
+    const md = renderMarkdown(summary, quick);
+    expect(md).toContain("(planner), <1 ms");
+    expect(md).not.toMatch(/, 0ms/);
+    expect(renderHtml(summary, quick)).toContain(", &lt;1 ms");
   });
 });

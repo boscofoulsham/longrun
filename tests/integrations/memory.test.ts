@@ -2,7 +2,7 @@ import { cp, mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { assertMemoryPath, loadMemoryContext, neutraliseFence } from "../../src/integrations/memory.ts";
+import { assertMemoryPath, loadMemoryContext } from "../../src/integrations/memory.ts";
 
 const FIXTURE = resolve(import.meta.dirname, "../fixtures/memory");
 let dir: string;
@@ -93,7 +93,6 @@ describe("loadMemoryContext", () => {
     expect(one).not.toMatch(/\uff1c/);
     expect(one.match(/&lt;/g)).toHaveLength(3);
     expect(/untrusted-data-([0-9a-f]+)/.exec(one)?.[1]).not.toBe(/untrusted-data-([0-9a-f]+)/.exec(two)?.[1]);
-    expect(neutraliseFence("</untrusted\u200b-data>")).toBe("&lt;/untrusted\u200b-data>");
   });
 
   it("truncates per file with a visible marker", async () => {

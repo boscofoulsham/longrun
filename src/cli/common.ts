@@ -144,7 +144,10 @@ function hintFor(code: unknown): string {
 }
 
 /** What the planner spent, as build takes it. */
-export type PlannerSpend = NonNullable<BuildOptions["planner"]>;
+export type PlannerSpend = NonNullable<BuildOptions["planner"]> & {
+  /** Cache read plus write tokens. Optional until BuildOptions.planner carries it; old sidecars read as 0. */
+  cacheTokens?: number;
+};
 
 export const PLAN_SIDECAR_FORMAT = "longrun.plan/v1";
 
@@ -164,6 +167,7 @@ export async function writePlanSidecar(
     costUsd: info.costUsd,
     inputTokens: info.inputTokens,
     outputTokens: info.outputTokens,
+    cacheTokens: info.cacheTokens ?? 0,
     durationMs: info.durationMs,
     sessions: info.sessions,
     createdAt: info.createdAt,
@@ -194,7 +198,7 @@ export async function readPlanSidecar(contractPath: string, goal: string): Promi
   if (costUsd === undefined || inputTokens === undefined || outputTokens === undefined || durationMs === undefined || sessions === undefined) {
     return undefined;
   }
-  return { costUsd, inputTokens, outputTokens, durationMs, sessions };
+  return { costUsd, inputTokens, outputTokens, cacheTokens: num("cacheTokens") ?? 0, durationMs, sessions };
 }
 
 function sessionDetail(e: SessionEvent): string {

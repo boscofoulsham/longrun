@@ -67,6 +67,11 @@ export function formatDuration(ms: number): string {
   return `${s}s`;
 }
 
+/** Span length for the timeline: scripted runs finish in under a millisecond, which "0ms" misrepresents. */
+export function formatSpan(ms: number): string {
+  return ms < 1 ? "<1 ms" : formatDuration(ms);
+}
+
 export function formatCost(usd: number, estimated: boolean): string {
   return `$${usd.toFixed(4)}${estimated ? " (est.)" : ""}`;
 }
@@ -152,10 +157,10 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
   }
 
   L.push("## Cost by role", "");
-  L.push("| Role | Sessions | Tokens in | Tokens out | Cost | Time |", "| --- | ---: | ---: | ---: | ---: | ---: |");
+  L.push("| Role | Sessions | Tokens in | Tokens out | Cache tokens | Cost | Time |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const { role, cost } of roleRows(summary)) {
     L.push(
-      `| ${role} | ${cost.sessions} | ${formatTokens(cost.inputTokens)} | ${formatTokens(cost.outputTokens)} | ${formatCost(cost.costUsd, model.estimated)} | ${formatDuration(cost.durationMs)} |`,
+      `| ${role} | ${cost.sessions} | ${formatTokens(cost.inputTokens)} | ${formatTokens(cost.outputTokens)} | ${formatTokens(cost.cacheTokens ?? 0)} | ${formatCost(cost.costUsd, model.estimated)} | ${formatDuration(cost.durationMs)} |`,
     );
   }
   L.push("");
@@ -164,7 +169,7 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
   if (model.timeline.length === 0) L.push("No trace spans were found for this run.", "");
   else {
     for (const t of model.timeline) {
-      L.push(`- +${formatDuration(t.startOffsetMs)}: ${oneLine(t.label)} (${t.role}), ${formatDuration(t.durationMs)}${t.failed ? ", failed" : ""}`);
+      L.push(`- +${formatDuration(t.startOffsetMs)}: ${oneLine(t.label)} (${t.role}), ${formatSpan(t.durationMs)}${t.failed ? ", failed" : ""}`);
     }
     L.push("");
   }
@@ -173,7 +178,7 @@ export function renderMarkdown(summary: RunSummary, spans: SpanRecord[]): string
     const m = summary.merge;
     L.push("## Merge", "");
     L.push(`Merged into ${oneLine(m.into)} at ${m.commit.slice(0, 7)}: ${m.passed ? "final checks passed" : "final checks failed"}.`, "");
-    if (m.checks.length > 0) L.push(...checkTable(mergeCheckRows(m.checks)), `_${MERGE_NA_NOTE}_`, "");
+    if (m.checks.length > 0) L.push(...checkTable(mergeCheckRows(m.checks)), "", `_${MERGE_NA_NOTE}_`, "");
   }
   return L.join("\n");
 }
