@@ -79,6 +79,7 @@ async function effectiveConfig(repoDir: string): Promise<string> {
  * commit-graph and multi-pack-index files are caches git would trust over the objects; the harness
  * turns them off for its own commands, and a new or changed one is still a sign of tampering.
  */
+const CACHE_FILES = ["objects/info/commit-graph", "objects/info/commit-graphs", "objects/pack/multi-pack-index", "objects/pack/multi-pack-index.d"];
 const COMMON_FILES = [
   "config",
   "config.worktree",
@@ -87,10 +88,7 @@ const COMMON_FILES = [
   "info/grafts",
   "shallow",
   "objects/info/alternates",
-  "objects/info/commit-graph",
-  "objects/info/commit-graphs",
-  "objects/pack/multi-pack-index",
-  "objects/pack/multi-pack-index.d",
+  ...CACHE_FILES,
   "hooks",
 ];
 /** Files of one linked worktree's admin dir: its own config, and where it says the common dir and the worktree are. */
@@ -150,7 +148,11 @@ async function gitConfigChanges(snapshot: GitConfigSnapshot): Promise<string[]> 
       problems.push(
         key === EFFECTIVE_CONFIG
           ? `the ${key} changed: inspect your git config files before running git in this repository`
-          : `${key} changed${describe(before) === describe(now) ? "" : ` (${describe(before)} -> ${describe(now)})`}: inspect it before running git in this repository, it may now run a command`,
+          : `${key} changed${describe(before) === describe(now) ? "" : ` (${describe(before)} -> ${describe(now)})`}: ${
+              CACHE_FILES.some((f) => key.endsWith(f))
+                ? "a forged commit-graph or multi-pack-index makes git show other content than the objects hold; delete it (git commit-graph write rebuilds it) before running git in this repository"
+                : "inspect it before running git in this repository, it may now run a command"
+            }`,
       );
     }
   }

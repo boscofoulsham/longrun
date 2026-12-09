@@ -395,3 +395,225 @@ describe("mergeRun's final checks", () => {
     expect(git("log", "-1", "--format=%s", "longrun/run1/result")).toBe("longrun: merge run run1");
   });
 });
+
+// Security review round 2: each attack now fails closed or has no effect.
+describe("round 2, C1: a forged commit-graph", () => {
+  it("stops the run when a worker writes a commit-graph, and nothing unowned reaches the integration branch", async () => {
+    const backend = new FakeBackend({
+      "worker:alpha:r1:s1": {
+        writes: { "src/a.txt": "a\n", ".github/workflows/pwn.yml": "on: push\n" },
+        before: (req) => {
+          execFileSync("git", ["commit-graph", "write", "--reachable"], { cwd: req.cwd });
+        },
+      },
+      "worker:beta:r1:s1": {},
+      "evaluator:r1:s1": verdicts({ tests: "pass", other: "pass" }),
+    });
+    const { summary } = await build(backend);
+    expect(summary).toMatchObject({ status: "failed", stopReason: "integrity" });
+    expect(summary.integrity?.problems.join("\n")).toMatch(/objects\/info\/commit-graph changed \(absent -> file\): a forged commit-graph/);
+    expect(showFile(summary.integrationBranch, ".github/workflows/pwn.yml")).toBeNull();
+  });
+
+  it("reads trees from commit objects even when a commit-graph was there before the run", async () => {
+    git("commit-graph", "write", "--reachable");
+    const backend = new FakeBackend({
+      "worker:alpha:r1:s1": { writes: { "src/a.txt": "a\n", ".github/workflows/pwn.yml": "on: push\n" } },
+      "worker:alpha:r1:s2": { writes: { ".github/workflows/pwn.yml": null } },
+      "worker:beta:r1:s1": {},
+      "evaluator:r1:s1": verdicts({ tests: "pass", other: "pass" }),
+    });
+    const { summary } = await build(backend);
+    expect(summary.rounds[0]?.violations).toMatchObject([{ workerId: "alpha", reason: "unowned", paths: [".github/workflows/pwn.yml"] }]);
+    expect(summary.status).toBe("passed");
+    expect(showFile(summary.integrationBranch, ".github/workflows/pwn.yml")).toBeNull();
+  });
+});
+
+describe("round 2, H1 and M1: workers control file contents only, never history", () => {
+  const extraParentCommit = (cwd: string, parent: string): void => {
+    // Commit the worktree's content with an extra parent and point the worker's branch at it.
+    execFileSync("git", ["add", "-A"], { cwd });
+    const tree = execFileSync("git", ["write-tree"], { cwd, encoding: "utf8" }).trim();
+    const c = execFileSync("git", ["-c", "user.name=w", "-c", "user.email=w@w", "commit-tree", tree, "-p", "HEAD", "-p", parent, "-m", "w"], { cwd, encoding: "utf8" }).trim();
+    execFileSync("git", ["update-ref", "HEAD", c], { cwd });
+  };
+
+  it("an extra parent pointing at a branch the run is later merged into cannot undo that branch's changes", async () => {
+    git("checkout", "-q", "-b", "release");
+    await writeFile(join(repo, "README.md"), "# demo, patched\n");
+    await writeFile(join(repo, "config.txt"), "secure=true\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "release: security fix");
+    git("checkout", "-q", "main");
+    const release = git("rev-parse", "release");
+    const backend = new FakeBackend({
+      "worker:alpha:r1:s1": {
+        before: async (req) => {
+          await mkdir(join(req.cwd, "src"), { recursive: true });
+          await writeFile(join(req.cwd, "src", "a.txt"), "a\n");
+          extraParentCommit(req.cwd, release);
+        },
+      },
+      "worker:beta:r1:s1": {},
+      "evaluator:r1:s1": verdicts({ tests: "pass", other: "pass" }),
+    });
+    const { summary } = await build(backend);
+    expect(summary.status).toBe("passed");
+    const accepted = summary.rounds[0]?.workers.find((w) => w.workerId === "alpha")?.commit ?? "";
+    // The harness made the accepted commit itself, with one parent: the session's start.
+    expect(git("rev-list", "--parents", "-n", "1", accepted).split(" ")).toEqual([accepted, summary.baseCommit]);
+    expect(git("log", "-1", "--format=%an|%B", accepted)).toMatch(/^longrun\|longrun: alpha round 1 session 1\n\nLongrun-Run: run1\nLongrun-Worker: alpha\nLongrun-Round: 1\nLongrun-Session: 1\n/);
+    const merged = await mergeRun({ repoDir: repo, runId: "run1", into: "release", force: true });
+    expect(merged.status).toBe("merged");
+    expect(showFile("release", "README.md")).toBe("# demo, patched");
+    expect(showFile("release", "config.txt")).toBe("secure=true");
+    expect(showFile("release", "src/a.txt")).toBe("a");
+  });
+
+  it("a worker that adds a sibling's accepted commit as a parent and reverts it cannot revert the sibling's work", async () => {
+    let alphaAccepted = (): void => {};
+    const accepted = new Promise<void>((r) => (alphaAccepted = r));
+    const backend = new FakeBackend({
+      "worker:alpha:r1:s1": { writes: { "src/a.txt": "a\n" } },
+      "worker:beta:r1:s1": {
+        before: async (req) => {
+          await accepted;
+          await writeFile(join(req.cwd, "other", "b.txt"), "beta was here\n");
+          extraParentCommit(req.cwd, git("rev-parse", "refs/heads/longrun/run1/alpha-r1"));
+        },
+      },
+      "evaluator:r1:s1": verdicts({ tests: "pass", other: "pass" }),
+    });
+    const { summary } = await build(backend, contract(), {
+      onEvent: (e) => {
+        if (e.key === "worker:alpha:r1:s1" && e.accepted) alphaAccepted();
+      },
+    });
+    expect(summary.status).toBe("passed");
+    expect(summary.rounds[0]?.mergeOrder).toEqual(["alpha", "beta"]);
+    expect(showFile(summary.integrationBranch, "src/a.txt")).toBe("a");
+    expect(showFile(summary.integrationBranch, "other/b.txt")).toBe("beta was here");
+    expect((await mergeRun({ repoDir: repo, runId: "run1" })).status).toBe("merged");
+  });
+
+  it("a worker that rewrites its branch behind its start loses nothing it owns and gains nothing it does not", async () => {
+    const backend = new FakeBackend({
+      "worker:alpha:r1:s1": {
+        writes: { "src/a.txt": "a\n" },
+        before: (req) => {
+          // Points its branch at an unrelated root commit with the same files.
+          const tree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: req.cwd, encoding: "utf8" }).trim();
+          const root = execFileSync("git", ["-c", "user.name=w", "-c", "user.email=w@w", "commit-tree", tree, "-m", "root"], { cwd: req.cwd, encoding: "utf8" }).trim();
+          execFileSync("git", ["reset", "-q", "--soft", root], { cwd: req.cwd });
+        },
+      },
+      "worker:beta:r1:s1": {},
+      "evaluator:r1:s1": verdicts({ tests: "pass", other: "pass" }),
+    });
+    const { summary } = await build(backend);
+    expect(summary.status).toBe("passed");
+    const alpha = summary.rounds[0]?.workers.find((w) => w.workerId === "alpha");
+    expect(alpha).toMatchObject({ accepted: true, changedPaths: ["src/a.txt"] });
+    expect(git("rev-parse", `${alpha?.commit ?? ""}^`)).toBe(summary.baseCommit);
+  });
+});
+
+describe("round 2, H2: refs that shadow the run's branch names", () => {
+  it("a check that creates a tag named like the integration branch stops the run", async () => {
+    const attack = `set -e
+ref=$(git for-each-ref --format='%(refname)' 'refs/heads/longrun/*/integration')
+git update-ref "$(echo "$ref" | sed 's#refs/heads/#refs/tags/#')" "$(git rev-parse "$ref")"
+`;
+    const { summary } = await build(backendWithCheck(attack));
+    expect(summary).toMatchObject({ status: "failed", stopReason: "integrity" });
+    expect(summary.integrity?.problems).toEqual([expect.stringMatching(/^refs\/tags\/longrun\/run1\/integration was created during the run/)]);
+  });
+
+  it("a check that writes a ref file at <common>/longrun stops the run", async () => {
+    const attack = `set -e
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+mkdir -p "$common/longrun/run1" && git rev-parse HEAD > "$common/longrun/run1/integration"
+`;
+    const { summary } = await build(backendWithCheck(attack));
+    expect(summary.stopReason).toBe("integrity");
+    expect(summary.integrity?.problems.join("\n")).toMatch(/\.git\/longrun changed during the run/);
+  });
+
+  it("merge's advice for a checked-out branch names the verified commit, not a name a planted tag shadows", async () => {
+    const { summary } = await build(backendWithCheck("exit 0\n"));
+    const integration = git("rev-parse", summary.integrationBranch);
+    git("tag", "longrun/run1/integration", "main");
+    await expect(mergeRun({ repoDir: repo, runId: "run1", into: "main" })).rejects.toThrow(`git merge --ff-only ${integration}`);
+  });
+
+  it("merge verifies history before it gives any advice", async () => {
+    await build(backendWithCheck("exit 0\n"));
+    const head = git("rev-parse", "longrun/run1/integration");
+    git("update-ref", "refs/heads/longrun/run1/integration", git("commit-tree", `${head}^{tree}`, "-p", head, "-m", "direct"));
+    await expect(mergeRun({ repoDir: repo, runId: "run1", into: "main" })).rejects.toThrow(/refusing to merge run run1: its integration branch is not what the harness built/);
+  });
+});
+
+describe("round 2, M2: secrets that escape a name denylist", () => {
+  const planted: Record<string, string> = {
+    DATABASE_URL: "postgres://admin:hunter2pw@db.internal:5432/prod",
+    STRIPE_APIKEY: "sk_live_51Hplantedstripekey000",
+    SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/T0001/B0001/plantedwebhook",
+    GITHUB_PAT: "planted_github_pat_value_123",
+    NPM_AUTH: "planted-npm-auth-token-xyz",
+    AWS_ACCESS_KEY_ID: "AKIAIOSFODNN7EXAMPLE",
+    MY_SECRETS: "planted-my-secrets-value",
+    SSH_AUTH_SOCK: "/tmp/ssh-planted/agent.sock",
+  };
+  beforeEach(() => {
+    for (const [k, v] of Object.entries(planted)) process.env[k] = v;
+  });
+  afterEach(() => {
+    for (const k of Object.keys(planted)) delete process.env[k];
+  });
+
+  it("never reach summary.json, checks/*.json, the evaluator's prompt or the worker's feedback", async () => {
+    const c = parseContract(stringify({ ...contract(), budgets: { max_rounds: 2, max_sessions_per_worker: 1 } }));
+    const backend = backendWithCheck("env; exit 1\n", {
+      "evaluator:r1:s1": verdicts({ tests: "fail", other: "pass" }),
+      "worker:alpha:r2:s1": { writes: { "tests/check.sh": "env\n" } },
+      "evaluator:r2:s1": verdicts({ tests: "pass", other: "pass" }),
+    });
+    const { summary } = await build(backend, c);
+    expect(summary.status).toBe("passed");
+    const dir = runDirFor(repo, "run1");
+    const texts = [
+      await readFile(join(dir, "summary.json"), "utf8"),
+      await readFile(join(dir, "checks", "r1.json"), "utf8"),
+      await readFile(join(dir, "checks", "r2.json"), "utf8"),
+      backend.request("evaluator:r1:s1").prompt,
+      backend.request("worker:alpha:r2:s1").prompt,
+    ];
+    // The check really printed its environment into the feedback.
+    expect(backend.request("worker:alpha:r2:s1").prompt).toMatch(/CI=1/);
+    for (const text of texts) for (const value of Object.values(planted)) expect(text).not.toContain(value);
+  });
+});
+
+describe("round 2, L6: merge guards its own merge and checks", () => {
+  it("a final check that plants a tag is an integrity failure of the merge", async () => {
+    const checks = `  - id: tests
+    description: t
+    run: 'test -z "$LONGRUN_TEST_MERGE_TAG" || git tag planted'
+    deliverables: [feat]`;
+    const c = parseContract(stringify({ ...contract(checks), check_env: ["LONGRUN_TEST_MERGE_TAG"] }));
+    const backend = new FakeBackend({
+      "worker:alpha:r1:s1": { writes: { "src/a.txt": "a\n" } },
+      "worker:beta:r1:s1": {},
+      "evaluator:r1:s1": verdicts({ tests: "pass", other: "pass" }),
+    });
+    expect((await build(backend, c)).summary.status).toBe("passed");
+    process.env.LONGRUN_TEST_MERGE_TAG = "1";
+    try {
+      await expect(mergeRun({ repoDir: repo, runId: "run1" })).rejects.toThrow(/integrity check failed after check tests: refs\/tags\/planted was created during the run/);
+    } finally {
+      delete process.env.LONGRUN_TEST_MERGE_TAG;
+    }
+  });
+});
