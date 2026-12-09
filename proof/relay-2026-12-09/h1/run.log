@@ -1,0 +1,13 @@
+harness run 1 of 1
+  [1] planning with the relay backend
+  [1] contract approved: 2 workers, 6 checks
+  [1] 19:40:12 run 20261209-193629-d583 started from caa5eecc3b7f with 2 worker(s), backend relay; worktrees in /tmp/longrun-20261209-193629-d583-4LmTwl
+  [1] 19:40:12 round 1: workers core, cli
+  [1] 19:42:45 round 1: worker:core:r1:s1 accepted 4 changed path(s) (a011a34906ce); handoff done
+  [1] 19:42:45 round 1: merged core (a011a34906ce) into the integration branch (4b6de10c9ac1)
+  [1] 19:44:14 round 1: worker:cli:r1:s1 accepted 2 changed path(s) (2b14f796da0d); handoff done
+  [1] 19:44:14 round 1: merged cli (2b14f796da0d) into the integration branch (4ac55cdf3d12)
+  [1] 19:44:17 round 1: checks parser-tests pass, summary-tests pass, cli-tests-pass pass, sample-run pass, usage-error pass, npm-test pass
+  [1] 19:46:20 round 1: passed (parser-tests pass, summary-tests pass, cli-tests-pass pass, sample-run pass, usage-error pass, npm-test pass)
+  [1] 19:46:20 run ended: passed (all_checks_passed) after 1 round(s)
+{"out":"<out>/h1","runs":[{"run":1,"status":"merged","acceptance":{"passed":28,"failed":0,"total":28}}]}

@@ -1,0 +1,11 @@
+harness run 1 of 1
+  [1] planning with the relay backend
+  [1] contract approved: 1 workers, 6 checks
+  [1] 19:40:46 run 20261209-193629-bd1a started from 53928f969799 with 1 worker(s), backend relay; worktrees in /tmp/longrun-20261209-193629-bd1a-BCxq2U
+  [1] 19:40:46 round 1: workers tool
+  [1] 19:42:48 round 1: worker:tool:r1:s1 accepted 2 changed path(s) (97877279f8aa); handoff done
+  [1] 19:42:48 round 1: merged tool (97877279f8aa) into the integration branch (431682fdf8c4)
+  [1] 19:42:50 round 1: checks tests-present-and-pass pass, sample-monday pass, sunday-weeks pass, empty-and-messy-input pass, error-handling pass, no-dependencies pass
+  [1] 19:44:14 round 1: passed (tests-present-and-pass pass, sample-monday pass, sunday-weeks pass, empty-and-messy-input pass, error-handling pass, no-dependencies pass)
+  [1] 19:44:14 run ended: passed (all_checks_passed) after 1 round(s)
+{"out":"<out>/h3","runs":[{"run":1,"status":"merged","acceptance":{"passed":28,"failed":0,"total":28}}]}

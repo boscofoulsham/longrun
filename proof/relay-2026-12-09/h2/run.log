@@ -1,0 +1,18 @@
+harness run 1 of 1
+  [1] planning with the relay backend
+  [1] contract approved: 2 workers, 6 checks
+  [1] 19:40:23 run 20261209-193629-593c started from caa5eecc3b7f with 2 worker(s), backend relay; worktrees in /tmp/longrun-20261209-193629-593c-q8SLWG
+  [1] 19:40:23 round 1: workers tool, tests
+  [1] 19:42:19 round 1: worker:tool:r1:s1 accepted 3 changed path(s) (3ee2cf0abbbe); handoff partial
+  [1] 19:44:07 round 1: worker:tool:r1:s2 no changes; handoff partial
+  [1] 19:44:07 round 1: merged tool (3ee2cf0abbbe) into the integration branch (ed09b5d303bb)
+  [1] 19:46:37 round 1: worker:tests:r1:s1 accepted 2 changed path(s) (ff31739bee75); handoff done
+  [1] 19:46:37 round 1: merged tests (ff31739bee75) into the integration branch (01dfb835b12b)
+  [1] 19:46:39 round 1: checks spec-example fail, sunday-and-empty pass, error-exit-codes pass, sample-runs pass, tests-exist-and-pass pass, no-dependencies pass
+  [1] 19:48:09 round 1: failed (spec-example fail, sunday-and-empty pass, error-exit-codes pass, sample-runs pass, tests-exist-and-pass pass, no-dependencies pass)
+  [1] 19:48:09 round 2: workers tool
+  [1] 19:49:41 round 2: worker:tool:r2:s1 no changes; handoff done
+  [1] 19:49:43 round 2: checks spec-example fail, sunday-and-empty pass, error-exit-codes pass, sample-runs pass, tests-exist-and-pass pass, no-dependencies pass
+  [1] 19:55:24 round 2: failed (spec-example fail, sunday-and-empty pass, error-exit-codes pass, sample-runs pass, tests-exist-and-pass pass, no-dependencies pass)
+  [1] 19:55:24 run ended: failed (no_progress) after 2 round(s)
+{"out":"<out>/h2","runs":[{"run":1,"status":"failed","acceptance":{"passed":28,"failed":0,"total":28}}]}

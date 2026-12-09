@@ -1,0 +1,2 @@
+solo run 1 of 1
+{"out":"<out>/s1","runs":[{"run":1,"acceptance":{"passed":28,"failed":0,"total":28}}]}

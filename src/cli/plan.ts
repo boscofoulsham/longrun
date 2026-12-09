@@ -126,7 +126,7 @@ export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<P
     model: opts.backend.model,
     createdAt: new Date(io.now()).toISOString(),
   });
-  out.progress(`planner done in ${planned.attempts} attempt${planned.attempts === 1 ? "" : "s"} (${formatCost(planned.costUsd)})`);
+  out.progress(`planner done in ${planned.attempts} attempt${planned.attempts === 1 ? "" : "s"} (${planCostText(opts.backend.name, planned.costUsd)})`);
   out.line();
   summariseContract(planned.contract, out);
   out.line(`Draft written to ${opts.contractPath}`);
@@ -191,4 +191,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
   } catch (err) {
     return reportError(err, out, io);
   }
+}
+
+/** Replay calls no model and relay sees no usage, so neither may print a cost of $0.00. */
+function planCostText(backend: string, usd: number): string {
+  if (backend === "relay") return "cost unreported (relay)";
+  if (backend === "replay" || backend === "scripted") return `n/a (${backend})`;
+  return formatCost(usd);
 }

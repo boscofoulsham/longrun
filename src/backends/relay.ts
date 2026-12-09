@@ -10,11 +10,12 @@
 // agent's tools or environment (the request states the tool profile and allowed commands; the answering
 // agent is trusted to follow them, and ownership enforcement catches file changes outside its paths),
 // it enforces no spend cap and gets no token counts or cost, and the evaluator is only as independent
-// as whoever answers the review directory. A worker request never names that directory and the nonce
-// cannot be guessed, so a result cannot be planted ahead of a request; a process running as the same
-// user that watches the review directory can still answer it. See SECURITY.md.
+// as whoever answers the review directory. The nonce cannot be guessed, so a result cannot be planted
+// ahead of a request. It is not a barrier against the worker side: the review directory sits next to the
+// work directory, so any process running as the same user (a worker's answering agent, or code a worker
+// wrote that a check runs) can find it and answer the evaluator. See SECURITY.md.
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { exists, readRegularFile, writeAtomic } from "../core/fs.ts";
@@ -130,8 +131,14 @@ export function createRelayBackend(opts: { dir: string; pollMs?: number; label?:
       await writeAtomic(requestFile, `${JSON.stringify(request, null, 2)}\n`, 0o600);
 
       for (;;) {
-        if (req.signal?.aborted) return fail("aborted", "The relay session was aborted.");
-        if (Date.now() - started > req.timeoutMs) return fail("timeout", `No relay result for ${req.sessionKey} within ${req.timeoutMs} ms.`);
+        if (req.signal?.aborted) {
+          await withdraw(requestFile);
+          return fail("aborted", "The relay session was aborted.");
+        }
+        if (Date.now() - started > req.timeoutMs) {
+          await withdraw(requestFile);
+          return fail("timeout", `No relay result for ${req.sessionKey} within ${req.timeoutMs} ms.`);
+        }
         const read = await readRegularFile(resultFile, RELAY_MAX_RESULT_BYTES);
         if (read.kind === "bad") return fail("relay_bad_result", `The relay result for ${req.sessionKey} was refused: ${read.reason}.`);
         if (read.kind === "ok") {
@@ -160,11 +167,17 @@ export function createRelayBackend(opts: { dir: string; pollMs?: number; label?:
             numTurns: r.numTurns,
             durationMs: Date.now() - started,
             toolCalls: [],
-            ...(r.error !== undefined ? { error: scrubSecrets(r.error) } : {}),
+            // Prefixed so an answer can never pass for one of the harness's own error codes (auth, aborted).
+            ...(r.error !== undefined ? { error: `relay_agent_error: ${scrubSecrets(r.error)}` } : {}),
           };
         }
         await new Promise((r) => setTimeout(r, pollMs));
       }
     },
   };
+}
+
+/** A request nobody answered in time is removed, so a dispatcher does not start an agent for a session that has ended. */
+async function withdraw(requestFile: string): Promise<void> {
+  await rm(requestFile, { force: true }).catch(() => undefined);
 }

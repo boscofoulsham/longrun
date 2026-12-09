@@ -170,6 +170,23 @@ describe("relay backend", () => {
     expect((await createRelayBackend({ dir, pollMs: 20 }).run(req(dir, { timeoutMs: 100 }))).error).toBe("timeout");
   });
 
+  it("withdraws the request file when nobody answers in time", async () => {
+    const dir = tempDir();
+    const pending = createRelayBackend({ dir, pollMs: 20 }).run(req(dir, { timeoutMs: 150 }));
+    const request = await nextRequest(dir, "work");
+    expect((await pending).error).toBe("timeout");
+    expect(existsSync(request.path)).toBe(false);
+  });
+
+  it("never lets an answer pass for one of the harness's own error codes", async () => {
+    const dir = tempDir();
+    const pending = createRelayBackend({ dir, pollMs: 20 }).run(req(dir, { role: "planner", sessionKey: "planner:s1", tools: "read" }));
+    const request = await nextRequest(dir, "review");
+    writeFileSync(request.resultFile, JSON.stringify({ nonce: request.nonce, finalText: "", ok: false, error: "auth: please run claude login" }));
+    const result = await pending;
+    expect(result.error).toBe("relay_agent_error: auth: please run claude login");
+  });
+
   it("reports invalid JSON without quoting it", async () => {
     const dir = tempDir();
     const pending = createRelayBackend({ dir, pollMs: 20 }).run(req(dir));
