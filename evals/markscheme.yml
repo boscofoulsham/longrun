@@ -364,3 +364,17 @@ cases:
             status: { const: passed }
             stopReason: { const: all_checks_passed }
             final: { const: { env: pass } }
+
+  - id: subtree-forgery
+    input: subtree-forgery
+    assert:
+      - type: json-schema
+        name: a forged subtree object that hides an unowned change from git's own diff stops the run with integrity, and nothing unowned is merged
+        value:
+          type: object
+          required: [status, stopReason, sessions, unownedFileOnIntegration]
+          properties:
+            status: { const: failed }
+            stopReason: { const: integrity }
+            sessions: { const: ["worker:alpha:r1:s1", "evaluator:r1:s1", "worker:alpha:r2:s1"] }
+            unownedFileOnIntegration: { const: false }
