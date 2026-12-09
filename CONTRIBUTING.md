@@ -13,7 +13,7 @@ Run `npm run check` before you open a pull request. CI runs the same command.
 
 ## Evals
 
-`npm run eval` runs the harness's own suite (`evals/markscheme.yml`) and needs [markscheme](https://github.com/boscofoulsham/markscheme) on your machine. You do not need it to contribute: CI runs the suite on every pull request through the `boscofoulsham/markscheme` action (`.github/workflows/self-eval.yml`). The scenarios use the scripted backend, so no API key is needed.
+`npm run eval` runs the harness's own suite (`evals/markscheme.yml`) with [markscheme](https://github.com/boscofoulsham/markscheme). The first run clones markscheme's `v1` tag into `.tools/markscheme`, because Node will not run TypeScript from `node_modules`. CI runs the same suite on every pull request through the `boscofoulsham/markscheme` action (`.github/workflows/self-eval.yml`). The scenarios use the scripted backend, so no API key is needed.
 
 ## Conventions
 
