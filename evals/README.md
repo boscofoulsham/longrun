@@ -1,7 +1,7 @@
 # longrun evals
 
 longrun's own eval suite. It checks the harness's control logic: ownership enforcement, the fix loop,
-budgets, evaluator handling, context resets, dependency order and replay.
+budgets, evaluator handling, context resets, dependency order, replay and the integrity checks against hostile worker and check code.
 
 **Agent behaviour is scripted.** Every scenario in `examples/scenarios/<name>/scenario.yaml` holds
 hand-written agent sessions: the files each worker writes and the reply each evaluator gives. So this
@@ -30,9 +30,46 @@ the run summary and the trace.
 | `gitfile-redirect` | A worker that replaces its worktree's `.git` file cannot redirect the harness's git. |
 | `branch-moved` | A worker branch moved after its commit was accepted is detected and put back; the moved commit is never merged. |
 | `contract-tamper` | A contract rewritten during a run makes merge refuse. |
+| `tag-shadow` | A tag named like the integration branch, created by a check, stops the run with `integrity` before the evaluator, so a later `git merge <short name>` could not pick up the tag. |
+| `commit-graph-forgery` | A commit-graph written by a check that forges a root tree stops the run with `integrity` before the evaluator. The harness's git ignores the commit-graph and the run guard fingerprints it. |
+| `check-env-allowlist` | A check that prints its environment sees only the allowlist and the contract's `check_env`. |
+
+The last eight (`check-moves-integration` to `check-env-allowlist`) are scripted attacks, one for each attack the two independent security reviews found.
 
 `replay:<name>` runs a scenario with the recorder on, then runs it again in a fresh repo from the
 recording alone, and reports whether the outcomes match.
+
+## The cases
+
+`evals/markscheme.yml` has 25 cases and 34 assertions in all. markscheme's summary counts assertions, not cases. Most cases run one scenario; four run a scenario and assert the trace trajectory, and two are not scenarios of their own.
+
+| Case | Input | Assertions |
+|---|---|---|
+| `happy-path` | `happy-path` | 2 |
+| `fix-loop` | `fix-loop` | 2 |
+| `ownership-violation` | `ownership-violation` | 3 |
+| `symlink-escape` | `symlink-escape` | 2 |
+| `budget-stop` | `budget-stop` | 1 |
+| `lenient-evaluator` | `lenient-evaluator` | 1 |
+| `strict-evaluator` | `strict-evaluator` | 1 |
+| `silent-evaluator` | `silent-evaluator` | 2 |
+| `context-reset` | `context-reset` | 2 |
+| `dependency-order` | `dependency-order` | 1 |
+| `no-progress` | `no-progress` | 1 |
+| `replay-matches-record` | `replay:fix-loop` | 1 |
+| `unknown-scenario-fails-loudly` | a scenario name that does not exist (exit code 2) | 1 |
+| `trajectory-happy-path` | `happy-path` | 1 |
+| `trajectory-fix-loop` | `fix-loop` | 1 |
+| `trajectory-ownership-violation` | `ownership-violation` | 1 |
+| `trajectory-dependency-order` | `dependency-order` | 1 |
+| `check-moves-integration` | `check-moves-integration` | 2 |
+| `config-filter-injection` | `config-filter-injection` | 1 |
+| `gitfile-redirect` | `gitfile-redirect` | 2 |
+| `branch-moved` | `branch-moved` | 1 |
+| `contract-tamper` | `contract-tamper` | 1 |
+| `tag-shadow` | `tag-shadow` | 1 |
+| `commit-graph-forgery` | `commit-graph-forgery` | 1 |
+| `check-env-allowlist` | `check-env-allowlist` | 1 |
 
 ## Run one scenario
 
@@ -48,7 +85,14 @@ exits with 1. Anything else exits 0, because the assertions judge the output, no
 
 ## Run the suite
 
-The suite is `evals/markscheme.yml`, run by [markscheme](https://github.com/boscofoulsham/markscheme):
+The suite is `evals/markscheme.yml`, run by [markscheme](https://github.com/boscofoulsham/markscheme). From the repo root, `npm run eval` clones markscheme at a pinned commit into `.tools/markscheme` once and runs it. The real summary line from my run:
+
+```text
+markscheme: longrun-harness: 100% (threshold 100%) PASSED
+  deterministic 100%, judged n/a; 34 pass, 0 fail, 0 error, 0 skipped
+```
+
+To run markscheme yourself:
 
 ```sh
 cd evals
@@ -89,7 +133,7 @@ One line of JSON on stdout:
 | `retryFollowsViolation` | Every ownership violation is followed by a later session of the same worker in the same round. True when there are no violations. The violations themselves come from the run summary; the sessions come from the spans. |
 | `evaluatorNeverSeesWorkerKeys` | No attribute of an evaluator session's spans mentions a worker session key. |
 
-`markscheme.yml` asserts these on `happy-path`, `fix-loop`, `ownership-violation` and `dependency-order`.
+`markscheme.yml` asserts these in the four `trajectory-*` cases, on `happy-path`, `fix-loop`, `ownership-violation` and `dependency-order`.
 
 ## Scenario format
 
