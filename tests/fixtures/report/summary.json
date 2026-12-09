@@ -1,0 +1,43 @@
+{
+  "format": "longrun.summary/v1",
+  "runId": "20261209-demo",
+  "goal": "Build a small CSV parser with a command line wrapper",
+  "backend": "scripted",
+  "status": "merged",
+  "stopReason": "all_checks_passed",
+  "startedAt": "2026-12-09T09:00:00.123Z",
+  "endedAt": "2026-12-09T09:05:00.123Z",
+  "durationMs": 300000,
+  "baseCommit": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "integrationBranch": "longrun/20261209-demo",
+  "rounds": [
+    {
+      "round": 1,
+      "workers": [],
+      "violations": [
+        { "workerId": "cli", "round": 1, "session": 1, "paths": ["package.json", "src/parser.ts"], "reason": "unowned" }
+      ],
+      "mergeOrder": ["parser", "cli"],
+      "checks": [],
+      "verdicts": [
+        { "checkId": "unit | lint", "harness": "pass", "evaluator": "pass", "final": "pass", "evidence": "ok", "notesForWorker": "", "owners": ["parser"] },
+        { "checkId": "cli-help", "harness": "pass", "evaluator": "pass", "final": "pass", "evidence": "help text matches", "notesForWorker": "", "owners": ["cli"] }
+      ],
+      "evaluatorOk": true,
+      "evaluatorSummary": "Parser is solid | the CLI help text matches the contract.",
+      "passed": true
+    }
+  ],
+  "costByRole": {
+    "planner": { "costUsd": 0.108, "inputTokens": 12000, "outputTokens": 3000, "sessions": 1, "durationMs": 40000 },
+    "worker": { "costUsd": 0.36, "inputTokens": 80000, "outputTokens": 20000, "sessions": 2, "durationMs": 270000 },
+    "evaluator": { "costUsd": 0.05, "inputTokens": 10000, "outputTokens": 3000, "sessions": 1, "durationMs": 60000 }
+  },
+  "totals": { "costUsd": 0.518, "inputTokens": 102000, "outputTokens": 26000, "sessions": 4, "durationMs": 370000 },
+  "merge": {
+    "into": "main",
+    "commit": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432",
+    "checks": [{ "checkId": "unit | lint", "command": "npm test", "exitCode": 0, "passed": true, "timedOut": false, "durationMs": 4000, "outputTail": "" }],
+    "passed": true
+  }
+}
