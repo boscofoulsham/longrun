@@ -136,7 +136,8 @@ export function synthesiseHandoff(result: AgentResult): Handoff;
 // planner.ts
 export interface PlanOptions { repoDir: string; goal: string; backend: AgentBackend; tracer: Tracer; model: string; maxWorkers?: number; parent?: SpanHandle; timeoutMs?: number }
 /** Runs the planner (session key "planner:s1", one retry "planner:s2" fed the validation errors). Extracts the first ```yaml fenced block from the final text, parses it with parseContract, forces status: draft, runs validateOwnershipLayout. Throws ContractError after the retry fails. */
-export function plan(opts: PlanOptions): Promise<{ contract: Contract; attempts: number; costUsd: number; result: AgentResult }>;
+export interface PlanResult { contract: Contract; attempts: number; costUsd: number; inputTokens: number; outputTokens: number; durationMs: number; sessions: number; result: AgentResult }
+export function plan(opts: PlanOptions): Promise<PlanResult>; // totals summed over both attempts
 
 // evaluator.ts
 export interface EvaluateOptions { contract: Contract; cwd: string; baseCommit: string; headCommit: string; checks: CheckRun[]; round: number; backend: AgentBackend; tracer: Tracer; model: string; parent?: SpanHandle; timeoutMs?: number }
