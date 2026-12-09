@@ -7,6 +7,14 @@ import { globsIntersect, globTokens, matchesAny } from "./glob.ts";
 import type { OwnershipViolation } from "./types.ts";
 
 const SYMLINK_MODE = "120000";
+
+/**
+ * Names refused as a path segment at any depth, compared after foldSegment. ".git" would let a worker
+ * plant git metadata. Claude Code reads ".claude" (settings, hooks, rules) and CLAUDE.md / CLAUDE.local.md
+ * (instructions it injects unfenced): sessions load only user settings, but a worker must still not be
+ * able to leave such files for later sessions, the evaluator or the user's own Claude Code to pick up.
+ */
+const RESERVED_SEGMENTS: readonly string[] = [".git", ".claude", "claude.md", "claude.local.md"];
 const GITLINK_MODE = "160000";
 
 /**
@@ -82,9 +90,12 @@ function patternIssues(workerId: string, p: string): string[] {
     const hit = globsIntersect(probe, reserved, { foldCase: true }) ?? globsIntersect(probe, `${reserved}/**`, { foldCase: true });
     if (hit !== null) {
       issues.push(`${at} could match reserved path ${JSON.stringify(hit)}; the harness owns ${reserved}`);
-      break;
+      return issues;
     }
   }
+  // Literal segments only: "src/*" could match "src/CLAUDE.md" too, but that is refused when committed.
+  const named = segments.find((s) => !/[*?]/.test(s) && RESERVED_SEGMENTS.includes(foldSegment(s)));
+  if (named !== undefined) issues.push(`${at} names ${JSON.stringify(named)}, which no worker may own at any depth`);
   return issues;
 }
 
@@ -108,14 +119,23 @@ function overlapIssue(aId: string, pa: string, bId: string, pb: string): string 
 }
 
 /**
+ * One path segment as a case-insensitive file system may see it: without the invisible code points
+ * HFS+ ignores (so ".g\u200cit" is ".git" there), in NFC, lower-cased. Best effort, like foldName.
+ */
+function foldSegment(segment: string): string {
+  return segment.replace(/\p{Default_Ignorable_Code_Point}/gu, "").normalize("NFC").toLowerCase();
+}
+
+/**
  * A path the harness must never accept, whoever owns it: inside a reserved top-level path, or with
- * a ".git" segment anywhere. Compared without case because macOS and Windows file systems ignore it.
+ * a RESERVED_SEGMENTS segment anywhere. Compared after foldSegment because macOS and Windows file
+ * systems ignore case and Unicode normalisation.
  */
 function isReservedPath(path: string): boolean {
-  const segments = path.toLowerCase().split("/");
+  const segments = path.split("/").map(foldSegment);
   const reserved = RESERVED_PATHS as readonly string[];
   if (reserved.includes(segments[0] as string)) return true;
-  return segments.includes(".git");
+  return segments.some((s) => RESERVED_SEGMENTS.includes(s));
 }
 
 /**
