@@ -56,6 +56,8 @@ process.stdin.on("end", () => {
   };
   if (mode === "auth_error") {
     out({ ...base, subtype: "success", is_error: true, result: "Invalid API key · Please run /login" });
+  } else if (mode === "max_budget") {
+    out({ ...base, subtype: "error_max_budget_usd", is_error: false });
   } else if (mode === "max_turns") {
     out({ ...base, subtype: "error_max_turns", is_error: false });
   } else {

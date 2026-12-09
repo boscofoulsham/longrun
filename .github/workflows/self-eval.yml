@@ -2,7 +2,7 @@ name: Self eval
 
 # Runs longrun's own deterministic eval suite with the markscheme action. No API key is needed:
 # the scenarios use the scripted backend. Pull requests run the suite; only a push to main publishes
-# the badge.
+# the badge, from a separate job that holds the write token.
 on:
   push:
     branches: [main]
@@ -39,13 +39,16 @@ jobs:
           publish-badge: "false"
           artifact-name: longrun-self-eval
 
+  # Two jobs, so that nothing which runs repository code or installs packages holds a write token:
+  #   eval-main  contents: read. npm ci and the scenarios run here; the badge file leaves as an artifact.
+  #   badge      contents: write. Runs no repository code and no action: it downloads one small file,
+  #              checks its shape and pushes it to the `badges` branch with plain git.
   eval-main:
-    name: Eval (main, publishes badge)
+    name: Eval (main)
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    # Only this job can write, and only to push the badges branch.
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -64,5 +67,61 @@ jobs:
         with:
           working-directory: evals
           config: markscheme.yml
-          publish-badge: "true"
+          publish-badge: "false"
           artifact-name: longrun-self-eval
+
+  badge:
+    name: Publish badge
+    needs: eval-main
+    # Also when the suite failed: the badge should show the failing score. Nothing runs without a score file.
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.eval-main.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download the results
+        id: download
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: longrun-self-eval
+          path: results/
+
+      - name: Push the badge to the badges branch
+        if: steps.download.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          file="$(find results -name score.json -type f | head -n 1)"
+          if [ -z "$file" ]; then
+            echo "::warning::No score.json in the artifact, so the badge was not updated."
+            exit 0
+          fi
+          # Re-write the file from known fields only, so nothing else from the artifact is published.
+          node -e '
+            const fs = require("fs");
+            const raw = fs.readFileSync(process.argv[1], "utf8");
+            if (raw.length > 2000) throw new Error("score.json is too large");
+            const j = JSON.parse(raw);
+            const out = { schemaVersion: 1 };
+            for (const k of ["label", "message", "color"]) {
+              if (typeof j[k] !== "string" || j[k].length > 60 || /[^\x20-\x7e]/.test(j[k])) throw new Error("bad " + k);
+              out[k] = j[k];
+            }
+            fs.writeFileSync("/tmp/score.json", JSON.stringify(out) + "\n");
+          ' "$file"
+          tmp="$(mktemp -d)"
+          cp /tmp/score.json "$tmp/score.json"
+          cd "$tmp"
+          git init --quiet
+          git switch --quiet --orphan badges
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add score.json
+          git commit --quiet -m "Update longrun eval badge"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=AUTHORIZATION: basic $auth" \
+            push --force "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/badges
