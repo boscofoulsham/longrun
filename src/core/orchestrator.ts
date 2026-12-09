@@ -1,10 +1,13 @@
 // The build loop (DESIGN.md 3.8). Run files live in <repo>/.longrun/runs/<runId>/; worktrees live in a
-// per-run directory under the system temp dir. Every worker works in its own worktree on its own branch;
-// only commits that pass the ownership check are merged, by sha and without a worktree, into the
-// integration branch, which the harness moves only with a compare-and-swap; checks and the evaluator run
-// in throwaway checkouts of a pinned commit; and after every untrusted step (worker session, check,
-// evaluator session) the run guard verifies that branches, git config and run files are as the harness
-// left them, stopping the run with "integrity" if not. evaluateRun and mergeRun live in their own modules.
+// per-run directory under the system temp dir. Every worker works in its own worktree on its own branch,
+// but controls only file contents: after each session the harness checks the worktree's tree against the
+// worker's ownership and commits it itself, dropping whatever commits the session made. Accepted commits
+// are merged by sha, with a pinned merge base and without a worktree, into the integration branch, which
+// the harness moves only with a compare-and-swap after checking the merge tree to tree. Checks and the
+// evaluator run in throwaway checkouts of a pinned commit, and after every untrusted step (worker session,
+// check, evaluator session) the run guard verifies that branches, refs, git config and run files are as
+// the harness left them, stopping the run with "integrity" if not. evaluateRun and mergeRun live in their
+// own modules.
 import { randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";

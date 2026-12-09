@@ -37,12 +37,15 @@ async function worktreeWithBranch(repoDir: string, branch: string): Promise<stri
 
 /**
  * Refuses unless the summary status is "passed" (or force), the contract matches its recorded hash and
- * the integration branch's history verifies (force skips only the status check). Creates `into`
- * (default longrun/<runId>/result) from the base commit if it does not exist, merges the verified
- * integration commit into it without a worktree, moves `into` with a compare-and-swap, then reruns every
- * check in a throwaway checkout of the merge commit. Status becomes "merged" when every check passes and
+ * the integration branch's history verifies (force skips only the status check); nothing is printed or
+ * merged before that. Then, under a run guard created before the first merge: creates `into` (default
+ * longrun/<runId>/result) from the base commit if it does not exist, merges the verified integration
+ * commit into it without a worktree and with the merge base pinned to the run's base, refuses a merge
+ * that changes paths the run did not, moves `into` with a compare-and-swap, and reruns every check in a
+ * throwaway checkout of the merge commit. Status becomes "merged" when every check passes and
  * "merge_failed" when one fails (the result branch stays, for inspection). Never pushes and never
- * changes a branch that is checked out in any worktree.
+ * changes a branch that is checked out in any worktree; for one that is, it names the verified commit
+ * by its full sha.
  */
 export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
   const repoDir = resolve(opts.repoDir);
