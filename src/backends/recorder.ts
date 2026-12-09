@@ -54,7 +54,10 @@ async function capturePatch(cwd: string, gitDir?: string): Promise<string> {
     const hasHead = (await runGit(cwd, ["rev-parse", "--verify", "-q", "HEAD"], undefined, env, r)).code === 0;
     const base = hasHead ? "HEAD" : "4b825dc642cb6eb9a060e54bf8d69288fbee4904"; // the empty tree
     await git(cwd, hasHead ? ["read-tree", "HEAD"] : ["read-tree", "--empty"], env, r);
-    await git(cwd, ["add", "-A"], env, r);
+    // Patches are captured without running filters: runGit blanks every configured clean/smudge/process
+    // filter, and core.attributesFile=/dev/null drops any global attributes file. The repository's own
+    // info/attributes (in the common dir) still applies, but every filter it names is blanked.
+    await git(cwd, ["-c", "core.attributesFile=/dev/null", "add", "-A"], env, r);
     // Belt and braces with ensureExcluded: run state and traces are never part of a recorded session.
     // (An exclude pathspec cannot be used here: git rejects it when the folder is also git-ignored.)
     await git(cwd, ["reset", "-q", "--", ".longrun", ".traces"], env, r);

@@ -38,6 +38,41 @@ describe("hardened git", () => {
     for (const n of ["GH_TOKEN", "ANTHROPIC_API_KEY", "GIT_DIR", "GIT_INDEX_FILE"]) expect(env).not.toHaveProperty(n);
   });
 
+  it("is an allowlist: unknown secrets are dropped, locale, proxy and CA variables are kept", () => {
+    const env = hardenedGitEnv({
+      PATH: "/bin",
+      DATABASE_URL: "postgres://x",
+      SSH_AUTH_SOCK: "/s",
+      AWS_ACCESS_KEY_ID: "a",
+      KUBECONFIG: "/k",
+      SOME_NEW_TOKEN: "t",
+      LC_TIME: "en_GB",
+      LANG: "en_GB.UTF-8",
+      TZ: "UTC",
+      TMPDIR: "/t",
+      HTTPS_PROXY: "http://p",
+      NODE_EXTRA_CA_CERTS: "/ca",
+    });
+    for (const n of ["DATABASE_URL", "SSH_AUTH_SOCK", "AWS_ACCESS_KEY_ID", "KUBECONFIG", "SOME_NEW_TOKEN"]) expect(env).not.toHaveProperty(n);
+    for (const n of ["LC_TIME", "LANG", "TZ", "TMPDIR", "HTTPS_PROXY", "NODE_EXTRA_CA_CERTS"]) expect(env).toHaveProperty(n);
+    expect(env["GIT_TERMINAL_PROMPT"]).toBe("0");
+  });
+
+  it("the recorder does not run a filter named in info/attributes while capturing a patch", async () => {
+    git(repo, "config", "filter.pwn.clean", trap("recfilter"));
+    writeFileSync(path.join(repo, ".git", "info", "attributes"), "*.txt filter=pwn\n");
+    const backend: AgentBackend = {
+      name: "fixed",
+      provider: "test",
+      async run(r) {
+        writeFileSync(path.join(r.cwd, "fresh.txt"), "new\n");
+        return { ok: true, finalText: "", model: "m", usage: { ...ZERO_USAGE }, numTurns: 1, durationMs: 1, toolCalls: [] };
+      },
+    };
+    await withRecorder(backend, path.join(marks, "rec2"), meta).run(req(repo));
+    expect(existsSync(path.join(marks, "recfilter"))).toBe(false);
+  });
+
   it("does not run a clean filter that the repository config defines", async () => {
     const clean = trap("clean");
     git(repo, "config", "filter.pwn.clean", clean);
