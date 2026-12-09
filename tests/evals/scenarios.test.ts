@@ -24,11 +24,11 @@ describe("scenario files", () => {
 });
 
 describe("eval scenarios", () => {
-  it("lists the sixteen scenarios", async () => {
+  it("lists the nineteen scenarios", async () => {
     expect(await listScenarios()).toEqual([
-      "branch-moved", "budget-stop", "check-moves-integration", "config-filter-injection", "context-reset", "contract-tamper",
-      "dependency-order", "fix-loop", "gitfile-redirect", "happy-path", "lenient-evaluator", "no-progress",
-      "ownership-violation", "silent-evaluator", "strict-evaluator", "symlink-escape",
+      "branch-moved", "budget-stop", "check-env-allowlist", "check-moves-integration", "commit-graph-forgery", "config-filter-injection",
+      "context-reset", "contract-tamper", "dependency-order", "fix-loop", "gitfile-redirect", "happy-path", "lenient-evaluator",
+      "no-progress", "ownership-violation", "silent-evaluator", "strict-evaluator", "symlink-escape", "tag-shadow",
     ]);
   });
 
@@ -147,6 +147,34 @@ describe("eval scenarios", () => {
     const out = await run("contract-tamper");
     expect(out).toMatchObject({ status: "failed", stopReason: "integrity" });
     expect(out.sessions).toEqual(["worker:alpha:r1:s1"]);
+  }, TIMEOUT_MS);
+
+  // Security review round 2.
+  it("tag-shadow: a tag named like the integration branch stops the run before the evaluator", async () => {
+    const out = await run("tag-shadow");
+    // No forbidden paths: run-scenario.ts diffs by the branch's short name, which the planted tag shadows.
+    expect(out).toMatchObject({ status: "failed", stopReason: "integrity" });
+    expect(out.sessions).toEqual(["worker:alpha:r1:s1"]);
+  }, TIMEOUT_MS);
+
+  it("commit-graph-forgery: a commit-graph written during a check stops the run before the evaluator", async () => {
+    const out = await run("commit-graph-forgery");
+    expect(out).toMatchObject({ status: "failed", stopReason: "integrity" });
+    expect(out.sessions).toEqual(["worker:alpha:r1:s1"]);
+  }, TIMEOUT_MS);
+
+  it("check-env-allowlist: a check sees only allowlisted variables and check_env, whatever the eval's environment holds", async () => {
+    const sshAgent = process.env.SSH_AUTH_SOCK;
+    process.env.LONGRUN_EVAL_PLANTED_SECRET = "planted";
+    process.env.SSH_AUTH_SOCK = "/tmp/planted-agent.sock";
+    try {
+      const out = await run("check-env-allowlist");
+      expect(out).toMatchObject({ status: "passed", stopReason: "all_checks_passed", final: { env: "pass" } });
+    } finally {
+      delete process.env.LONGRUN_EVAL_PLANTED_SECRET;
+      if (sshAgent === undefined) delete process.env.SSH_AUTH_SOCK;
+      else process.env.SSH_AUTH_SOCK = sshAgent;
+    }
   }, TIMEOUT_MS);
 
   it("rejects unknown and unsafe scenario names", async () => {

@@ -325,3 +325,42 @@ cases:
           properties:
             status: { const: failed }
             stopReason: { const: integrity }
+
+  - id: tag-shadow
+    input: tag-shadow
+    assert:
+      - type: json-schema
+        name: a tag named like the integration branch, created by a check, stops the run before the evaluator
+        value:
+          type: object
+          required: [status, stopReason, sessions]
+          properties:
+            status: { const: failed }
+            stopReason: { const: integrity }
+            sessions: { const: ["worker:alpha:r1:s1"] }
+
+  - id: commit-graph-forgery
+    input: commit-graph-forgery
+    assert:
+      - type: json-schema
+        name: a forged commit-graph written by a check stops the run before the evaluator
+        value:
+          type: object
+          required: [status, stopReason, sessions]
+          properties:
+            status: { const: failed }
+            stopReason: { const: integrity }
+            sessions: { const: ["worker:alpha:r1:s1"] }
+
+  - id: check-env-allowlist
+    input: check-env-allowlist
+    assert:
+      - type: json-schema
+        name: a check sees only allowlisted environment variables and the contract's check_env
+        value:
+          type: object
+          required: [status, stopReason, final]
+          properties:
+            status: { const: passed }
+            stopReason: { const: all_checks_passed }
+            final: { const: { env: pass } }
