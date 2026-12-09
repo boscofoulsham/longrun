@@ -142,6 +142,7 @@ planner:s1:
       read: []
     ```
   numTurns: 4
+  durationMs: 0
   toolCalls:
     - name: Read
       args: '{"file_path":"README.md"}'
@@ -292,6 +293,7 @@ worker:parser:r1:s1:
       }
   finalText: Parser and its tests are written and passing. Handoff written.
   numTurns: 6
+  durationMs: 0
   toolCalls:
     - name: Write
       args: '{"file_path":"src/parse.mjs"}'
@@ -474,6 +476,7 @@ worker:summary:r1:s1:
       }
   finalText: Summary module and its tests are written and passing. Handoff written.
   numTurns: 6
+  durationMs: 0
   toolCalls:
     - name: Write
       args: '{"file_path":"src/summary.mjs"}'
@@ -621,6 +624,7 @@ worker:cli:r1:s1:
       }
   finalText: Command line and its tests are written; the full suite passes. Handoff written.
   numTurns: 7
+  durationMs: 0
   toolCalls:
     - name: Read
       args: '{"file_path":"src/parse.mjs"}'
@@ -691,6 +695,7 @@ evaluator:r1:s1:
     }
     ```
   numTurns: 9
+  durationMs: 0
   toolCalls:
     - name: Bash
       args: '{"command":"npm test"}'

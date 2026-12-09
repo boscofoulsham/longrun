@@ -85,7 +85,7 @@ describe("scripted.yaml", () => {
   });
 
   it("keeps the em dash out of the script", async () => {
-    expect(await readFile(join(demoDir, "scripted.yaml"), "utf8")).not.toContain("—");
+    expect(await readFile(join(demoDir, "scripted.yaml"), "utf8")).not.toContain(String.fromCharCode(0x2014));
   });
 });
 

@@ -1,0 +1,143 @@
+version: 1
+goal: Build a command-line tool that turns a CSV of daily product metrics into a weekly summary in
+  Markdown, with tests.
+status: approved
+base: HEAD
+deliverables:
+  - id: csv-parser
+    description: "src/parse.mjs: parses the metrics CSV into rows, validating the header, dates and
+      numbers, and throwing errors that name the line."
+    owner: parser
+  - id: weekly-summary
+    description: "src/summary.mjs: groups rows into Monday or Sunday weeks, totals signups and revenue,
+      averages active users and computes week-on-week revenue change, and renders the Markdown."
+    owner: summary
+  - id: cli-tool
+    description: "src/weekly.mjs: the command line entry point, with usage handling, stderr messages and
+      exit code 2 on any input or usage error."
+    owner: cli
+checks:
+  - id: parser-tests
+    description: The parser's own tests pass.
+    run: node --test tests/parse.test.mjs
+    deliverables:
+      - csv-parser
+    timeout_ms: 120000
+  - id: summary-tests
+    description: The summary module's own tests pass.
+    run: node --test tests/summary.test.mjs
+    deliverables:
+      - weekly-summary
+    timeout_ms: 120000
+  - id: cli-tests
+    description: The command line tests pass.
+    run: node --test tests/weekly.test.mjs
+    deliverables:
+      - cli-tool
+    timeout_ms: 120000
+  - id: full-suite
+    description: npm test passes across the whole repo.
+    run: npm test
+    deliverables:
+      - csv-parser
+      - weekly-summary
+      - cli-tool
+    timeout_ms: 120000
+  - id: sample-markdown
+    description: The tool prints one section for each of the five weeks in samples/metrics.csv.
+    run: node src/weekly.mjs samples/metrics.csv | grep -c '^## Week starting' | grep -qx 5
+    deliverables:
+      - weekly-summary
+      - cli-tool
+    timeout_ms: 120000
+  - id: sunday-weeks
+    description: --week-start sunday starts the first week on the Sunday before the first sample row.
+    run: node src/weekly.mjs samples/metrics.csv --week-start sunday | grep -q '^## Week starting
+      2026-01-04$'
+    deliverables:
+      - cli-tool
+    timeout_ms: 120000
+  - id: missing-file-exit
+    description: A missing input file exits with code 2.
+    run: node src/weekly.mjs samples/does-not-exist.csv 2>/dev/null; test $? -eq 2
+    deliverables:
+      - cli-tool
+    timeout_ms: 120000
+workers:
+  - id: parser
+    role: CSV parser and its tests
+    owns:
+      - src/parse.mjs
+      - tests/parse.test.mjs
+    depends_on: []
+    brief: >-
+      Write src/parse.mjs (ES module, Node built-ins only) and tests/parse.test.mjs (node:test).
+
+      Export parseCsv(text) returning rows { line, date, ms, signups, activeUsers, revenuePence },
+      where ms is the UTC midnight timestamp and revenuePence is whole pence. Export a CsvError
+      class with a numeric line property, and parseIsoDate(text).
+
+      The header must be exactly date,signups,active_users,revenue_gbp. Skip blank lines (including
+      whitespace-only lines), accept CRLF, ignore spaces around values, and allow rows in any order.
+
+      Reject a wrong header or an empty file with a message containing 'header' and the line number,
+      and reject a bad row (wrong field count, impossible date such as 2026-02-30, negative or
+      fractional counts, malformed revenue) with a message containing 'line N' where N is the
+      1-based physical line number, counting blank lines.
+
+      Tests must cover each rejection, the line numbering across blank lines, and leap days. Proven
+      by the parser-tests and full-suite checks.
+  - id: summary
+    role: Weekly grouping, statistics and Markdown rendering, with tests
+    owns:
+      - src/summary.mjs
+      - tests/summary.test.mjs
+    depends_on: []
+    brief: >-
+      Write src/summary.mjs and tests/summary.test.mjs. Do not read files or parse text: take rows
+      shaped { ms, signups, activeUsers, revenuePence } (the parser worker produces them).
+
+      Export summarise(rows, weekStart) returning weeks in date order, each { start (YYYY-MM-DD),
+      signups, revenuePence, averageActive, changePct }, with weekStart 'monday' (default) or
+      'sunday'. changePct compares revenue with the calendar week immediately before, and is null
+      for the first week, after a week with no rows and after a week with zero revenue.
+
+      Export renderMarkdown(weeks) producing exactly the layout in the goal: '# Weekly summary',
+      then for each week '## Week starting <date>' and four bullets (Signups, Revenue as £ with two
+      decimals and no thousands separator, Average active users with one decimal, Revenue change
+      with a sign and one decimal, or n/a). With no weeks it prints 'No data.'.
+
+      Weeks that cross a month or year boundary must stay one week. Tests must cover boundaries,
+      unsorted input, gaps, zero revenue, Sunday weeks and the rounding of changes. Proven by the
+      summary-tests and full-suite checks.
+  - id: cli
+    role: Command line entry point and its tests
+    owns:
+      - src/weekly.mjs
+      - tests/weekly.test.mjs
+    depends_on:
+      - parser
+      - summary
+    brief: >-
+      Write src/weekly.mjs and tests/weekly.test.mjs using the merged src/parse.mjs and
+      src/summary.mjs (read them first; do not edit them).
+
+      Usage: node src/weekly.mjs <input.csv> [--week-start monday|sunday]. Print the Markdown to
+      stdout and exit 0. On a missing or unreadable file, a CsvError, or bad usage (no file, unknown
+      option, bad --week-start value) print one line starting 'error: ' to stderr, print nothing to
+      stdout and exit 2.
+
+      Export parseArgs and run(argv, readText) so the logic can be tested without a child process,
+      and add a few tests that spawn the real command. Proven by the cli-tests, full-suite,
+      sample-markdown, sunday-weeks and missing-file-exit checks.
+budgets:
+  max_cost_usd: 3
+  max_tokens: 3000000
+  max_wall_minutes: 30
+  max_rounds: 3
+  max_turns_per_session: 40
+  max_sessions_per_worker: 2
+models: {}
+memory:
+  read: []
+approved_at: 2026-12-09T12:18:19.908Z
