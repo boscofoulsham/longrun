@@ -23,13 +23,13 @@ jobs:
       GITLEAKS_VERSION: "8.30.1"
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # The default token, so the results can be pushed back to this branch.
           token: ${{ github.token }}
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
