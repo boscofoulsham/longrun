@@ -9,7 +9,7 @@ import { ContractError, parseContract } from "../../src/contract/schema.ts";
 import type { Contract, Worker } from "../../src/contract/schema.ts";
 import { HANDOFF_FILE, PROGRESS_FILE } from "../../src/core/handoff.ts";
 import { dependencyLevels, evaluateRun, mergeRun, newRunId, runBuild, runDirFor, runPool } from "../../src/core/orchestrator.ts";
-import type { BuildOptions } from "../../src/core/orchestrator.ts";
+import type { BuildOptions, SessionEvent } from "../../src/core/orchestrator.ts";
 import type { Handoff, RunSummary } from "../../src/core/types.ts";
 import type { SpanAttributes, SpanHandle, SpanOperation, Tracer } from "../../src/trace/types.ts";
 
@@ -502,6 +502,57 @@ describe("runBuild", () => {
     expect(worktreeCount()).toBe(1);
     expect(tracer.spans.every((s) => s.ended)).toBe(true);
     expect(tracer.spans[0]?.attributes["error.type"]).toBe("budget_cost");
+  });
+
+  it("records the planner's spend as role planner and counts it in the totals", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": ok("src/parser.txt"),
+      "worker:cli:r1:s1": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    const planner = { costUsd: 0.4, inputTokens: 5000, outputTokens: 700, durationMs: 9000, sessions: 2 };
+    const { summary } = await build(backend, makeContract(), { planner });
+    expect(summary.costByRole.planner).toEqual(planner);
+    expect(summary.costByRole.worker.sessions).toBe(2);
+    expect(summary.totals.costUsd).toBeCloseTo(0.43, 9);
+    expect(summary.totals.inputTokens).toBe(5000 + 3 * 100);
+    expect(summary.totals.sessions).toBe(5);
+    expect(JSON.parse(await readFile(join(runDir(), "summary.json"), "utf8")).costByRole.planner).toEqual(planner);
+  });
+
+  it("planning spend counts against max_cost_usd before the first worker session", async () => {
+    const backend = new FakeBackend({});
+    const planner = { costUsd: 1.5, inputTokens: 10, outputTokens: 10, durationMs: 1, sessions: 1 };
+    const { summary } = await build(backend, makeContract({ budgets: "budgets: { max_cost_usd: 1 }" }), { planner });
+    expect(summary).toMatchObject({ status: "budget_exhausted", stopReason: "budget_cost" });
+    expect(backend.keys()).toEqual([]);
+    expect(summary.totals.costUsd).toBe(1.5);
+  });
+
+  it("planning tokens count against max_tokens", async () => {
+    const backend = new FakeBackend({});
+    const planner = { costUsd: 0, inputTokens: 600, outputTokens: 500, durationMs: 1, sessions: 1 };
+    const { summary } = await build(backend, makeContract({ budgets: "budgets: { max_tokens: 1000 }" }), { planner });
+    expect(summary).toMatchObject({ status: "budget_exhausted", stopReason: "budget_tokens" });
+    expect(backend.keys()).toEqual([]);
+  });
+
+  it("onEvent reports every session with its tokens, cost and whether a worker's work was accepted", async () => {
+    const backend = new FakeBackend({
+      "worker:parser:r1:s1": { ...ok("src/parser.txt"), costUsd: 0.05, tokens: 300 },
+      "worker:cli:r1:s1": { writes: { "src/other.txt": "x\n" } },
+      "worker:cli:r1:s2": ok("src/cli.txt"),
+      "evaluator:r1:s1": verdicts({ "parser-ok": "pass", "cli-ok": "pass" }),
+    });
+    const events: SessionEvent[] = [];
+    await build(backend, makeContract(), { onEvent: (e) => events.push(e), parallel: 1 });
+    expect(events.map((e) => [e.key, e.role, e.accepted])).toEqual([
+      ["worker:parser:r1:s1", "worker", true],
+      ["worker:cli:r1:s1", "worker", false],
+      ["worker:cli:r1:s2", "worker", true],
+      ["evaluator:r1:s1", "evaluator", undefined],
+    ]);
+    expect(events[0]).toEqual({ kind: "session", key: "worker:parser:r1:s1", role: "worker", accepted: true, costUsd: 0.05, inputTokens: 300, outputTokens: 300, durationMs: 1000 });
   });
 
   it("stops on the wall clock before a context-reset session starts", async () => {

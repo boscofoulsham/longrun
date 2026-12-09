@@ -29,6 +29,16 @@ export class BudgetTracker {
     c.sessions += 1;
   }
 
+  /** Adds work that was done outside this run's sessions, such as the planner's, with its own session count. */
+  addRole(role: AgentRole, r: RoleCost): void {
+    const c = this.#roles[role];
+    c.costUsd += r.costUsd;
+    c.inputTokens += r.inputTokens;
+    c.outputTokens += r.outputTokens;
+    c.durationMs += r.durationMs;
+    c.sessions += r.sessions;
+  }
+
   /**
    * First exceeded budget, checked in order cost, tokens, wall clock; null if none.
    * A budget that has been reached counts as spent: starting another session could only overshoot it.

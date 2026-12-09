@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../../src/cli/main.ts";
@@ -37,6 +37,12 @@ describe("longrun demo", () => {
     expect(c.stdout()).toContain("replayed a recording: no model was called");
     expect(c.stdout()).toContain(join(dir, "contract.yaml"));
     expect(existsSync(join(dir, "contract.yaml"))).toBe(true);
+    expect(existsSync(join(dir, "contract.yaml.plan.json"))).toBe(true);
+    // The planner's session is in the run's summary, passed straight from plan().
+    const runsDir = join(dir, ".longrun", "runs");
+    const [runId] = readdirSync(runsDir);
+    const summary = JSON.parse(readFileSync(join(runsDir, runId ?? "", "summary.json"), "utf8"));
+    expect(summary.costByRole.planner.sessions).toBe(1);
     expect(c.stdout()).toContain("report.html");
     const report = /report:\s+(\S+report\.html)/.exec(c.stdout());
     expect(report?.[1] && readFileSync(report[1], "utf8")).toContain("<html");

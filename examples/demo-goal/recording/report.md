@@ -1,4 +1,4 @@
-# longrun report: 20261209-121819-721d
+# longrun report: 20261209-122738-d5d3
 
 - Goal: Build a command-line tool that turns a CSV of daily product metrics into a weekly summary in Markdown, with tests.
 - Status: merged
@@ -6,7 +6,7 @@
 - Duration: 1s
 - Total cost: $0.0000 (est.)
 - Backend: scripted
-- Integration branch: longrun/20261209-121819-721d/integration (base 807ce0a)
+- Integration branch: longrun/20261209-122738-d5d3/integration (base 4b99a8b)
 
 ## Rounds
 
@@ -30,21 +30,21 @@ Merge order: parser, summary, cli
 
 | Role | Sessions | Tokens in | Tokens out | Cost | Time |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| planner | 0 | 0 | 0 | $0.0000 (est.) | 0ms |
+| planner | 1 | 0 | 0 | $0.0000 (est.) | 0ms |
 | worker | 3 | 0 | 0 | $0.0000 (est.) | 0ms |
 | evaluator | 1 | 0 | 0 | $0.0000 (est.) | 0ms |
-| total | 4 | 0 | 0 | $0.0000 (est.) | 0ms |
+| total | 5 | 0 | 0 | $0.0000 (est.) | 0ms |
 
 ## Timeline
 
-- +82ms: worker:parser (worker), 21ms
-- +104ms: worker:summary (worker), 29ms
-- +237ms: worker:cli (worker), 14ms
+- +107ms: worker:parser (worker), 28ms
+- +150ms: worker:summary (worker), 32ms
+- +298ms: worker:cli (worker), 14ms
 - +1s: evaluator (evaluator), 11ms
 
 ## Merge
 
-Merged into longrun/20261209-121819-721d/result at c3696b3: final checks passed.
+Merged into longrun/20261209-122738-d5d3/result at 37261da: final checks passed.
 
 | Check | Harness | Evaluator | Final |
 | --- | --- | --- | --- |

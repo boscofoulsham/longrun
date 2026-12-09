@@ -53,8 +53,6 @@ export interface DemoRunResult {
   summary: RunSummary;
   contract: Contract;
   contractYaml: string;
-  plannerCostUsd: number;
-  plannerDurationMs: number;
   acceptance: AcceptanceResult;
   /** Which branch acceptance ran on: the merged result, or the integration branch when the run never merged. */
   acceptanceOn: "result" | "integration";
@@ -130,10 +128,6 @@ export async function requireCredentials(backend: "cli" | "sdk"): Promise<void> 
   if (problem) throw new Error(`Refusing to start: ${problem} These scripts call real models and spend money.`);
 }
 
-function emptyRole(): RoleCost {
-  return { costUsd: 0, inputTokens: 0, outputTokens: 0, sessions: 0, durationMs: 0 };
-}
-
 /**
  * Plan, approve, build and merge the demo goal in a throwaway repo, recording every session, then run the
  * held-out acceptance tests on the merged result.
@@ -175,13 +169,9 @@ export async function runDemoGoal(opts: DemoRunOptions): Promise<DemoRunResult> 
     const tracer = createFileTracer(join(repoDir, ".traces", `${runId}.jsonl`));
     let summary: RunSummary;
     let contract: Contract;
-    let plannerCostUsd = 0;
-    let plannerDurationMs = 0;
     try {
       log(`planning with the ${opts.backend} backend`);
       const planned = await plan({ repoDir, goal: goal.trim(), backend, tracer: planTracer, model: opts.model });
-      plannerCostUsd = planned.costUsd;
-      plannerDurationMs = planned.result.durationMs;
       contract = {
         ...planned.contract,
         status: "approved",
@@ -189,7 +179,7 @@ export async function runDemoGoal(opts: DemoRunOptions): Promise<DemoRunResult> 
         budgets: { ...planned.contract.budgets, ...(opts.maxCostUsd !== undefined ? { max_cost_usd: opts.maxCostUsd } : {}) },
       };
       log(`contract approved: ${contract.workers.length} workers, ${contract.checks.length} checks`);
-      summary = await runBuild({ repoDir, contract, backend, tracer, defaultModel: opts.model, runId, log });
+      summary = await runBuild({ repoDir, contract, backend, tracer, defaultModel: opts.model, runId, log, planner: planned });
       if (summary.status === "passed") {
         summary = await mergeRun({ repoDir, runId, tracer });
       }
@@ -210,8 +200,6 @@ export async function runDemoGoal(opts: DemoRunOptions): Promise<DemoRunResult> 
       summary,
       contract,
       contractYaml: stringifyContract(contract),
-      plannerCostUsd,
-      plannerDurationMs,
       acceptance,
       acceptanceOn,
       durationMs: Date.now() - started,
@@ -239,13 +227,9 @@ export function verdictsOf(summary: RunSummary): FinalVerdict[] {
   );
 }
 
-/**
- * Cost by role. The planner runs before runBuild, so when the build summary has no planner sessions its cost
- * comes from the plan result instead.
- */
-export function costByRoleOf(summary: RunSummary, plannerCostUsd: number, plannerDurationMs: number): Record<"planner" | "worker" | "evaluator", RoleCost> {
-  const planner = summary.costByRole.planner.sessions > 0 ? summary.costByRole.planner : { ...emptyRole(), costUsd: plannerCostUsd, sessions: 1, durationMs: plannerDurationMs };
-  return { planner, worker: summary.costByRole.worker, evaluator: summary.costByRole.evaluator };
+/** Cost by role. The planner's spend is in the summary because plan() is passed to runBuild as `planner`. */
+export function costByRoleOf(summary: RunSummary): Record<"planner" | "worker" | "evaluator", RoleCost> {
+  return { planner: summary.costByRole.planner, worker: summary.costByRole.worker, evaluator: summary.costByRole.evaluator };
 }
 
 export function totalCostUsd(byRole: Record<"planner" | "worker" | "evaluator", RoleCost>): number {
@@ -258,7 +242,7 @@ export async function writeRunFiles(
   res: DemoRunResult,
   extra: Record<string, unknown> & { source: "scripted" | "live" },
 ): Promise<void> {
-  const byRole = costByRoleOf(res.summary, res.plannerCostUsd, res.plannerDurationMs);
+  const byRole = costByRoleOf(res.summary);
   const runJson = {
     format: "longrun.demo-run/v1",
     ...extra,
