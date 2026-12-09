@@ -1,0 +1,44 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { main } from "../../src/cli/main.ts";
+import { packageRoot } from "../../src/cli/demo.ts";
+import { cleanupTempDirs, makeIo, tempDir } from "./helpers.ts";
+
+afterEach(cleanupTempDirs);
+
+const RECORDING = join(packageRoot(), "examples", "demo-goal", "recording");
+const haveRecording = existsSync(join(RECORDING, "manifest.json"));
+const title = haveRecording
+  ? "runs plan, build and merge from the committed recording and says no model was called"
+  : "SKIPPED: examples/demo-goal/recording is absent, so the end-to-end demo cannot run in this checkout";
+
+describe("longrun demo", () => {
+  it("resolves the package root from the module, not the working directory", () => {
+    expect(packageRoot()).toBe(resolve(import.meta.dirname, "..", ".."));
+    expect(existsSync(join(packageRoot(), "package.json"))).toBe(true);
+  });
+
+  it("refuses a --dir that already has files", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "x.txt"), "x");
+    const c = makeIo({ cwd: dir });
+    expect(await main(["demo", "--dir", dir], c.io)).toBe(1);
+    expect(c.stderr()).toMatch(/is not empty|demo files are missing/);
+  });
+
+  it.skipIf(!haveRecording)(title, { timeout: 120_000 }, async () => {
+    const dir = join(tempDir(), "demo");
+    const c = makeIo({ cwd: tempDir(), env: { ANTHROPIC_API_KEY: "" } });
+    const code = await main(["demo", "--dir", dir], c.io);
+    expect(c.stderr()).toBe("");
+    expect(code).toBe(0);
+    expect(c.stdout()).toContain("No model is called");
+    expect(c.stdout()).toContain("replayed a recording: no model was called");
+    expect(c.stdout()).toContain(join(dir, "contract.yaml"));
+    expect(existsSync(join(dir, "contract.yaml"))).toBe(true);
+    expect(c.stdout()).toContain("report.html");
+    const report = /report:\s+(\S+report\.html)/.exec(c.stdout());
+    expect(report?.[1] && readFileSync(report[1], "utf8")).toContain("<html");
+  });
+});

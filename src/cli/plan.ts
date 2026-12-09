@@ -1,0 +1,143 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { saveContract, type Contract } from "../contract/schema.ts";
+import {
+  BACKEND_OPTIONS,
+  CliError,
+  backendChoice,
+  flag,
+  helpText,
+  intOption,
+  parseCommandArgs,
+  REPO_OPTION,
+  str,
+  type BackendChoice,
+  type CommandSpec,
+} from "./args.ts";
+import { assertOwnershipLayout, markApproved } from "./approve.ts";
+import {
+  createBackendFor,
+  defaultContractPath,
+  reportError,
+  resolveFrom,
+  resolveRepo,
+  summariseContract,
+} from "./common.ts";
+import { formatCost, Output, type Io } from "./output.ts";
+
+export const spec: CommandSpec = {
+  name: "plan",
+  summary: "Have the planner write a sprint contract for a goal",
+  usage: "plan (--goal <text> | --goal-file <path>) [--out contract.yaml] [--workers <n>] [--yes] [options]",
+  description:
+    "Runs the planner (read-only) over the repository and writes a draft contract, then prints it so you can read\n" +
+    "what will run: workers and the paths they own, deliverables, acceptance checks and budgets. Approving sets\n" +
+    "status: approved. Without a terminal and without --yes the contract stays a draft.",
+  options: {
+    goal: { type: "string", value: "<text>", description: "The goal, as text" },
+    "goal-file": { type: "string", value: "<path>", description: "Read the goal from a file" },
+    out: { type: "string", value: "<path>", description: "Where to write the contract (default: <repo>/contract.yaml)" },
+    workers: { type: "string", value: "<n>", description: "Most workers the planner may use (1 to 16)" },
+    yes: { type: "boolean", description: "Approve without asking" },
+    ...REPO_OPTION,
+    ...BACKEND_OPTIONS,
+  },
+  maxPositionals: 0,
+};
+
+export interface PlanRun {
+  repo: string;
+  goal: string;
+  contractPath: string;
+  maxWorkers?: number;
+  yes: boolean;
+  backend: BackendChoice;
+}
+
+export interface PlanOutcome {
+  contract: Contract;
+  contractPath: string;
+  approved: boolean;
+}
+
+export async function executePlan(opts: PlanRun, io: Io, out: Output): Promise<PlanOutcome> {
+  const { plan } = await import("../core/planner.ts");
+  const { createFileTracer } = await import("../trace/writer.ts");
+  const { newRunId } = await import("../core/orchestrator.ts");
+  const backend = await createBackendFor(opts.backend, io, opts.goal);
+  const tracer = createFileTracer(join(opts.repo, ".traces", `plan-${newRunId(io.now())}.jsonl`));
+  out.progress(`planning with ${opts.backend.name} backend, model ${opts.backend.model}`);
+  let planned;
+  try {
+    const planOpts: Parameters<typeof plan>[0] = {
+      repoDir: opts.repo,
+      goal: opts.goal,
+      backend,
+      tracer,
+      model: opts.backend.model,
+    };
+    if (opts.maxWorkers !== undefined) planOpts.maxWorkers = opts.maxWorkers;
+    planned = await plan(planOpts);
+  } finally {
+    await tracer.flush();
+    await backend.finish();
+  }
+  await assertOwnershipLayout(planned.contract);
+  await saveContract(opts.contractPath, planned.contract);
+  out.progress(`planner done in ${planned.attempts} attempt${planned.attempts === 1 ? "" : "s"} (${formatCost(planned.costUsd)})`);
+  out.line();
+  summariseContract(planned.contract, out);
+  out.line(`Draft written to ${opts.contractPath}`);
+
+  let approve = opts.yes;
+  if (!approve && io.stdinIsTTY) approve = await io.confirm("Approve this contract? [y/N] ");
+  if (!approve) {
+    const hint = opts.yes ? "" : io.stdinIsTTY ? "Not approved." : "No terminal to ask on, so it stays a draft.";
+    out.line(`${hint} To approve it after reading or editing: longrun approve ${opts.contractPath}`.trim());
+    return { contract: planned.contract, contractPath: opts.contractPath, approved: false };
+  }
+  const contract = markApproved(planned.contract, new Date(io.now()));
+  await saveContract(opts.contractPath, contract);
+  out.line(`Approved. Next: longrun build ${opts.contractPath}`);
+  return { contract, contractPath: opts.contractPath, approved: true };
+}
+
+export async function run(argv: string[], io: Io): Promise<number> {
+  const out = new Output(io);
+  try {
+    const parsed = parseCommandArgs(spec, argv);
+    if (parsed.help) {
+      io.stdout(helpText(spec));
+      return 0;
+    }
+    const v = parsed.values;
+    const goalText = str(v, "goal");
+    const goalFile = str(v, "goal-file");
+    if ((goalText === undefined) === (goalFile === undefined)) {
+      throw new CliError("give exactly one of --goal <text> or --goal-file <path>", { exitCode: 2 });
+    }
+    let goal = goalText ?? "";
+    if (goalFile !== undefined) {
+      const path = resolveFrom(io, goalFile);
+      goal = await readFile(path, "utf8").catch(() => {
+        throw new CliError(`cannot read goal file: ${path}`, { hint: "Check the path, or pass the goal with --goal <text>." });
+      });
+    }
+    goal = goal.trim();
+    if (!goal) throw new CliError("the goal is empty", { exitCode: 2 });
+    const repo = await resolveRepo(v, io);
+    const maxWorkers = intOption(v, "workers", 1, 16);
+    const run: PlanRun = {
+      repo,
+      goal,
+      contractPath: str(v, "out") ? resolveFrom(io, str(v, "out") ?? "") : defaultContractPath(repo),
+      yes: flag(v, "yes"),
+      backend: backendChoice(v),
+    };
+    if (maxWorkers !== undefined) run.maxWorkers = maxWorkers;
+    await executePlan(run, io, out);
+    return 0;
+  } catch (err) {
+    return reportError(err, out, io);
+  }
+}
