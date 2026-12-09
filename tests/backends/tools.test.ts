@@ -68,6 +68,11 @@ describe("agentEnv", () => {
     for (const name of Object.keys(secrets)) expect(env).not.toHaveProperty(name);
   });
 
+  it("keeps proxy and CA settings so agents can reach the model from behind a proxy", () => {
+    const net = { HTTPS_PROXY: "http://127.0.0.1:3128", NO_PROXY: "localhost", SSL_CERT_FILE: "/ca.pem", NODE_EXTRA_CA_CERTS: "/ca.pem" };
+    expect(agentEnv({ ...net, GH_TOKEN: "x" })).toEqual(net);
+  });
+
   it("lets ANTHROPIC_BASE_URL through only from extra", () => {
     expect(agentEnv({ ANTHROPIC_BASE_URL: "http://a.invalid" }, { ANTHROPIC_BASE_URL: "http://b.invalid" })["ANTHROPIC_BASE_URL"]).toBe("http://b.invalid");
   });

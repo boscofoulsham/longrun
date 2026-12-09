@@ -48,7 +48,13 @@ export const ALWAYS_DISALLOWED = [
   "WebSearch",
 ];
 
-const PASS_THROUGH = new Set(["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TMPDIR", "TZ"]);
+const PASS_THROUGH = new Set([
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TMPDIR", "TZ",
+  // Network plumbing, not credentials: without these, agents behind a corporate or sandbox proxy
+  // cannot reach the model at all. A proxy URL with a password in it is the user's own choice.
+  "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+]);
 // What Claude Code needs to authenticate. ANTHROPIC_BASE_URL is deliberately absent: it can redirect
 // the key to another server, so it only gets through when the caller passes it in `extra`.
 const AUTH = new Set([
