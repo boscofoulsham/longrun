@@ -803,7 +803,12 @@ workers:
         controller.abort();
       }
     }, 20);
-    const { summary } = await build(backend, contract, { signal: controller.signal });
+    let summary: RunSummary;
+    try {
+      ({ summary } = await build(backend, contract, { signal: controller.signal }));
+    } finally {
+      clearInterval(poll);
+    }
     expect(backend.keys()).toEqual(["worker:parser:r1:s1"]);
     expect(abortedAt).toBeGreaterThan(0);
     expect(Date.now() - abortedAt).toBeLessThan(10_000);
@@ -811,7 +816,6 @@ workers:
     expect(summary.rounds[0]?.checks.map((c) => c.checkId)).toEqual(["slow"]);
     expect(summary.rounds[0]?.verdicts).toEqual([]);
     expect(worktreeCount()).toBe(1);
-    clearInterval(poll);
   }, 60_000);
 
   it("an interrupted merge throws without recording a result", async () => {

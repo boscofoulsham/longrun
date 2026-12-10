@@ -6,7 +6,7 @@
 
 A harness for long agent runs: a planner writes a contract for done, parallel workers build in their own git worktrees, and an evaluator that never saw the work decides whether it ships.
 
-**Status:** v0.1, built December 2026. The package is private: run it from a clone, not from npm.
+**Status:** built December 2026. The first GitHub release is v1.0.0 (9 December 2026); main has had more review fixes since. The package itself is private and versioned 0.1.0: run it from a clone, not from npm.
 **Built by Bosco Foulsham.** It uses [markscheme](https://github.com/boscofoulsham/markscheme) for its own evals and reads and writes a local checkout of an [mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace) memory repo (files, not the MCP server) for shared memory.
 
 It is for founders and operators at AI-first startups, and the engineers who run coding agents for them. Long agent runs drift from the goal, mark their own homework and touch files they should not. longrun puts a written definition of done in front of the work, enforces who may change what in git, and lets a separate evaluator decide, with budgets that stop the run and a trace of every session.
@@ -27,6 +27,7 @@ $ node src/cli.ts demo        # replays a recording: no model, no key, a few sec
 ...
 Merge
   branch: longrun/20261209-161648-31e0/result
+  ...
   all checks passed on the merged branch
 longrun never pushes. To publish it yourself: git push <remote> 710d2805a5e119c2320296f6ff3367b36aae028f:refs/heads/longrun/20261209-161648-31e0/result
 ```
@@ -189,8 +190,8 @@ Typechecks, lints and runs the unit tests. It took about four minutes here. The 
 
 ```text
  Test Files  56 passed (56)
-      Tests  943 passed (943)
-   Duration  222.12s (tests 98%, import 1%)
+      Tests  945 passed (945)
+   Duration  230.84s (tests 98%, import 2%)
 ```
 
 ```sh

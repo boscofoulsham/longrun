@@ -106,7 +106,7 @@ The controls, one by one:
   - The repository's `.claude/settings.json` and `.claude/settings.local.json` are not loaded. Their hooks, `env`, permissions and MCP servers never apply. A `SessionStart` hook would otherwise run inside the planner before you approve anything.
   - The repository's `.mcp.json` is a project source too, so `--setting-sources user` keeps it out. `--strict-mcp-config` is a second guard for it, and the script does not test that flag on its own.
   - Claude Code ties discovery of project instruction files to the project source. So no `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.claude/rules` file in the repository reaches any session, whether at its root, in a subdirectory or in a parent directory. Claude Code reads `AGENTS.md` where it finds no `CLAUDE.md`.
-  - This is checked end to end by `scripts/verify-claude-isolation.ts`, a manual check that is not part of CI.
+  - This is checked end to end by `scripts/verify-claude-isolation.ts`. Run it yourself after a Claude Code upgrade; the paid proof-run workflow also runs it before any model session (pull requests do not).
     - Run `node scripts/verify-claude-isolation.ts /path/to/claude` with a Claude Code install.
     - It needs no key and no network, only a fake key and a local fake Messages API.
     - It builds a throwaway HOME and a repository with a `SessionStart` hook, permissive permission rules, an `.mcp.json` server and `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules` and parent-directory instruction files.
@@ -259,6 +259,7 @@ The controls, one by one:
   - The recorder and replay call git with hooks, fsmonitor and attributes files off, the commit-graph ignored, configured filters blanked and the allowlisted environment above. The filters are listed from the same repository the command runs in, selected with `--git-dir`.
 - **CI keeps the write token away from agents.**
   - The proof-run workflow runs the model agents in a job with a read-only token and no persisted git credentials.
+    - It runs `scripts/verify-claude-isolation.ts` against the pinned Claude Code first, with no secret, and every step that starts model sessions requires that check to have passed (`tests/workflows/proof-run.test.ts` fails if a step does not).
     - It refuses any symlink under `proof/`, because the upload would follow it.
     - It scans every file, binary ones and link targets included (`grep -Ral`), before it uploads `proof/` as an artifact.
   - A second job with write access, which runs no agents, then handles the artifact.

@@ -37,12 +37,13 @@ if (!existsSync(join(tool, "src", "cli.ts"))) {
 }
 
 // Check the copy before every run, not only when it was fetched: a stale checkout from an older pin,
-// or one edited since, is deleted and fetched again on the next run.
+// or one whose tracked files were edited since, is deleted and fetched again on the next run. This
+// guards against drift, not tampering: untracked files and node_modules are not checked.
 const pinned = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tool, encoding: "utf8" }).trim();
 const dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: tool, encoding: "utf8" }).trim();
 if (pinned !== MARKSCHEME_SHA || dirty !== "") {
   rmSync(tool, { recursive: true, force: true });
-  throw new Error(`.tools/markscheme is not a clean checkout of ${MARKSCHEME_SHA.slice(0, 7)} (it was deleted); run again to fetch it`);
+  throw new Error(`.tools/markscheme is not at ${MARKSCHEME_SHA.slice(0, 7)} with its tracked files unchanged (it was deleted); run again to fetch it`);
 }
 
 try {

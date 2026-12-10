@@ -396,7 +396,9 @@ async function main(): Promise<void> {
     keepRepo: values.keep,
     log: (line) => process.stderr.write(`${line}\n`),
   };
+  // A live recording spends real money, so it gets the proof run's cap unless one is given.
   if (maxCost !== undefined) opts.maxCostUsd = maxCost;
+  else if (source === "live") opts.maxCostUsd = 2.5;
   if (values.script) opts.scriptPath = resolve(values.script);
   const res = await runDemoGoal(opts);
 

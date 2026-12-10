@@ -1,6 +1,6 @@
 # Live proof runs: the harness and a solo agent on the demo goal, three runs each, with real model calls.
 # Triggered only by a push to the `proof-run` branch. Results are committed back to that branch under proof/.
-# Spend is bounded and the comparison is fair: 3 harness runs and 3 solo runs, each capped at $2.50
+# Spend is bounded and both arms get the same cap: 3 harness runs and 3 solo runs, each capped at $2.50
 # (in the harness arm the cap covers planning too).
 #
 # Two jobs, so that model agents never run next to a write token:
