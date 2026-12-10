@@ -1,7 +1,7 @@
 // Fast check that every seeded bug still applies: its search text occurs exactly once in its file.
 // It does not run the eval suite; `npm run eval:mutants` does.
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { MUTANTS } from "../../evals/mutants.ts";
 import { applyMutant } from "../../scripts/eval-mutants.ts";
@@ -22,6 +22,17 @@ describe("seeded bugs", () => {
       expect(applyMutant(m, text)).not.toBe(text);
     });
   }
+
+  it("an excluded mutant has a written reason and names a vitest file that exists", () => {
+    const excluded = MUTANTS.filter((m) => m.excluded !== undefined);
+    expect(excluded.length).toBeGreaterThan(0);
+    for (const m of excluded) {
+      expect(m.excluded?.reason.length).toBeGreaterThan(80);
+      const file = (m.excluded?.coveredBy ?? "").split(" ")[0] ?? "";
+      expect(file).toMatch(/^tests\/.+\.test\.ts$/);
+      expect(existsSync(resolve(root, file))).toBe(true);
+    }
+  });
 
   it("applyMutant refuses a missing or ambiguous search text", () => {
     const m = { id: "x", file: "f", description: "d", search: "a", replace: "b" };

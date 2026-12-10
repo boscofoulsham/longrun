@@ -8,6 +8,11 @@ export interface Mutant {
   description: string;
   search: string;
   replace: string;
+  /**
+   * Set when no scenario can reach the bug, with why and the vitest file that covers it. An excluded
+   * mutant is not run and is reported apart: it never counts as caught.
+   */
+  excluded?: { reason: string; coveredBy: string };
 }
 
 export const MUTANTS: readonly Mutant[] = [
@@ -66,6 +71,11 @@ export const MUTANTS: readonly Mutant[] = [
     description: "The integration branch is moved without compare-and-swap, so a moved ref is overwritten",
     search: '`refs/heads/${branch}`, to, old], { cwd: repoDir });',
     replace: '`refs/heads/${branch}`, to], { cwd: repoDir });',
+    excluded: {
+      reason:
+        "The orchestrator moves the integration branch right after the run guard verified it and nothing untrusted runs in between, and mergeRun verifies the guard right before it moves the result branch. A ref moved earlier is an integrity stop, so no scripted run reaches a stale expected value; a scenario would need a background process of a check racing the harness's own git commands. The vitest below covers moveBranch itself.",
+      coveredBy: "tests/core/git.test.ts (moveBranch and branchCommit: a stale expected value is refused)",
+    },
   },
   {
     id: "merge-skips-checks",
@@ -87,6 +97,11 @@ export const MUTANTS: readonly Mutant[] = [
     description: "A worker merge that changes paths the worker does not own is accepted",
     search: "if (problems.length > 0) throw new IntegrityError(`merging ${workerId}`, problems);",
     replace: "",
+    excluded: {
+      reason:
+        "mergeProblems repeats, tree to tree, the ownership check that already accepted the worker's commit. Ownership patterns of different workers cannot overlap and directory renames are off, so a merge of an accepted commit changes only the paths of that commit, and no scripted run could be built that makes the merge touch another path. The check is defence in depth, and the vitest below covers the function, not the orchestrator's call of it.",
+      coveredBy: "tests/core/integrity.test.ts (verifyRunHistory: a merge that changes unowned paths is reported)",
+    },
   },
   {
     id: "untrusted-text-unfenced",

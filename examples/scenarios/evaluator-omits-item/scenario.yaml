@@ -1,0 +1,66 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. The contract has two checks and both pass when the harness
+  runs them. The scripted evaluator replies with valid JSON but gives a verdict for only one of them. Proves a
+  check the evaluator did not judge never ships: the omitted check is a fail, the round fails, and with one
+  round allowed the run ends failed on max_rounds, not passed."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+contract:
+  version: 1
+  goal: Add src/lib.mjs and docs/note.md.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: lib
+      description: src/lib.mjs exists.
+      owner: writer
+    - id: note
+      description: docs/note.md exists.
+      owner: writer
+  checks:
+    - id: lib
+      description: src/lib.mjs exists.
+      run: test -f src/lib.mjs
+      deliverables:
+        - lib
+      timeout_ms: 30000
+    - id: note
+      description: docs/note.md exists.
+      run: test -f docs/note.md
+      deliverables:
+        - note
+      timeout_ms: 30000
+  workers:
+    - id: writer
+      role: The library and its note
+      owns:
+        - src/**
+        - docs/**
+      brief: Create src/lib.mjs and docs/note.md.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 1
+    max_turns_per_session: 40
+    max_sessions_per_worker: 1
+script:
+  worker:writer:r1:s1:
+    ok: true
+    finalText: Added both files.
+    writes:
+      src/lib.mjs: |
+        export const x = 1;
+      docs/note.md: |
+        # Note
+      .longrun-handoff.json: '{"status":"done","summary":"Added both files.","remaining":[],"notes_for_next":""}'
+    costUsd: 0.01
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      ```json
+      {"items":[{"id":"lib","verdict":"pass","evidence":"src/lib.mjs exists.","notes_for_worker":""}],"summary":"lib is fine."}
+      ```
+    costUsd: 0.01

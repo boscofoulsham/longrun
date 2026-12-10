@@ -1,7 +1,9 @@
 // Seeded-bug run of longrun's own eval suite. For each mutant in evals/mutants.ts it copies the repo to a
 // temp dir, applies one text replacement to src, runs the same markscheme suite as `npm run eval` against
 // the copy, and records whether the suite failed (caught) or still passed (survived).
-// Exit code: 0 when every mutant is caught, 1 when one survives or the unmutated suite does not pass.
+// Mutants marked `excluded` (no scenario can reach them, with a written reason and the vitest that covers
+// them) are not run and never count as caught; they are listed apart.
+// Exit code: 0 when every non-excluded mutant is caught, 1 when one survives or the unmutated suite does not pass.
 import { execFile } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,8 +82,10 @@ async function main(): Promise<void> {
   }
   console.log(`Baseline: ${summaryOf(base.out)}`);
 
+  const excluded = MUTANTS.filter((m) => m.excluded !== undefined);
+  const active = MUTANTS.filter((m) => m.excluded === undefined);
   const outcomes = new Map<string, Outcome>();
-  const queue = [...MUTANTS];
+  const queue = [...active];
   const worker = async (): Promise<void> => {
     for (let m = queue.shift(); m !== undefined; m = queue.shift()) {
       const o = await runMutant(m);
@@ -93,13 +97,14 @@ async function main(): Promise<void> {
 
   const width = Math.max(...MUTANTS.map((m) => m.id.length));
   console.log(`\n${"mutant".padEnd(width)}  result    suite said`);
-  for (const m of MUTANTS) {
+  for (const m of active) {
     const o = outcomes.get(m.id) as Outcome;
     console.log(`${m.id.padEnd(width)}  ${(o.caught ? "caught" : "SURVIVED").padEnd(8)}  ${o.detail}`);
   }
-  const caught = MUTANTS.filter((m) => outcomes.get(m.id)?.caught).length;
-  console.log(`\nmutants: ${caught} of ${MUTANTS.length} caught (${((Date.now() - started) / 1000).toFixed(0)}s)`);
-  const survivors = MUTANTS.filter((m) => !outcomes.get(m.id)?.caught);
+  for (const m of excluded) console.log(`${m.id.padEnd(width)}  excluded  ${m.excluded?.reason ?? ""} Covered by ${m.excluded?.coveredBy ?? ""}`);
+  const caught = active.filter((m) => outcomes.get(m.id)?.caught).length;
+  console.log(`\nmutants: ${caught} of ${active.length} caught, ${excluded.length} excluded (${((Date.now() - started) / 1000).toFixed(0)}s)`);
+  const survivors = active.filter((m) => !outcomes.get(m.id)?.caught);
   for (const m of survivors) console.log(`survivor: ${m.id}: ${m.description}`);
   if (survivors.length > 0) process.exitCode = 1;
 }

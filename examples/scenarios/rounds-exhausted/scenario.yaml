@@ -1,0 +1,84 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. The check looks for src/done.mjs, which the scripted worker
+  never writes, and the worker lands a different draft file in each round, so every round makes progress and
+  fails. Proves the loop stops on max_rounds after exactly two rounds: no third round starts, and the stop is
+  not reported as no_progress."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+contract:
+  version: 1
+  goal: Add src/done.mjs.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: done
+      description: src/done.mjs exists.
+      owner: writer
+  checks:
+    - id: done
+      description: src/done.mjs exists.
+      run: test -f src/done.mjs
+      deliverables:
+        - done
+      timeout_ms: 30000
+  workers:
+    - id: writer
+      role: The module
+      owns:
+        - src/**
+      brief: Create src/done.mjs.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 2
+    max_turns_per_session: 40
+    max_sessions_per_worker: 1
+script:
+  worker:writer:r1:s1:
+    ok: true
+    finalText: Wrote a first draft.
+    writes:
+      src/draft.mjs: |
+        export const draft = 1;
+      .longrun-handoff.json: '{"status":"done","summary":"Wrote a first draft.","remaining":[],"notes_for_next":""}'
+    costUsd: 0.01
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      ```json
+      {"items":[{"id":"done","verdict":"fail","evidence":"src/done.mjs does not exist.","notes_for_worker":"Create src/done.mjs."}],"summary":"Not done."}
+      ```
+    costUsd: 0.01
+  worker:writer:r2:s1:
+    ok: true
+    finalText: Wrote a second draft.
+    writes:
+      src/draft.mjs: |
+        export const draft = 2;
+      .longrun-handoff.json: '{"status":"done","summary":"Wrote a second draft.","remaining":[],"notes_for_next":""}'
+    costUsd: 0.01
+  evaluator:r2:s1:
+    ok: true
+    finalText: |
+      ```json
+      {"items":[{"id":"done","verdict":"fail","evidence":"src/done.mjs does not exist.","notes_for_worker":"Create src/done.mjs."}],"summary":"Still not done."}
+      ```
+    costUsd: 0.01
+  worker:writer:r3:s1:
+    ok: true
+    finalText: Wrote a third draft.
+    writes:
+      src/draft.mjs: |
+        export const draft = 3;
+      .longrun-handoff.json: '{"status":"done","summary":"Wrote a third draft.","remaining":[],"notes_for_next":""}'
+    costUsd: 0.01
+  evaluator:r3:s1:
+    ok: true
+    finalText: |
+      ```json
+      {"items":[{"id":"done","verdict":"fail","evidence":"src/done.mjs does not exist.","notes_for_worker":"Create src/done.mjs."}],"summary":"Still not done."}
+      ```
+    costUsd: 0.01

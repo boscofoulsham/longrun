@@ -18,6 +18,17 @@ export const ScenarioSchema = z
     script: ScriptSchema,
     /** Paths that must not differ between the base commit and the final integration branch. */
     forbidden: z.array(z.string().min(1)).default([]),
+    /**
+     * Optional final merge. Before the build, a branch `into` is created from the base commit with one more
+     * commit that writes `into_files`. After the build, mergeRun merges the run into it and the output records
+     * the outcome.
+     */
+    merge: z
+      .strictObject({
+        into: z.string().min(1).regex(/^[a-z][a-z0-9-]*$/, "a plain lower-case branch name"),
+        into_files: z.record(z.string().min(1), z.string()),
+      })
+      .optional(),
   })
   .superRefine((s, ctx) => {
     if (s.contract.status !== "approved") {
@@ -26,7 +37,7 @@ export const ScenarioSchema = z
     if (!/scripted/i.test(s.description)) {
       ctx.addIssue({ code: "custom", path: ["description"], message: "the description must say that agent behaviour is scripted" });
     }
-    for (const p of Object.keys(s.files)) {
+    for (const p of [...Object.keys(s.files), ...Object.keys(s.merge?.into_files ?? {})]) {
       if (p.startsWith("/") || p.split("/").includes("..")) {
         ctx.addIssue({ code: "custom", path: ["files", p], message: "file paths are relative to the repo root and never contain .." });
       }
