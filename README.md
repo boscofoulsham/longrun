@@ -13,6 +13,12 @@ It is for founders and operators at AI-first startups, and the engineers who run
 
 **Why I built it:** I wanted to leave an agent run alone and still trust the result, so the checks that decide "done" are written and approved first, and the harness, not the model, enforces them.
 
+**What you get after a run:**
+
+- a contract you approved before any work started: the deliverables, which worker owns which files, and the shell checks that define done;
+- when the run passes, a local branch where every check passed and an independent evaluator agreed, built from commits the harness made and verified (longrun never pushes);
+- a report (Markdown and HTML) with every check's verdict, and cost and time by role, plus a trace you can open or replay.
+
 ```text
 $ node src/cli.ts demo        # replays a recording: no model, no key, a few seconds
 ...
@@ -330,7 +336,7 @@ Plan, approve, then run rounds. In each round the workers run (dependencies firs
 
 **Every agent in these cases is scripted.** The files each worker writes and the reply each evaluator gives are hand-written in `examples/scenarios/`. So the suite tests the harness's control logic, not a model: a regression suite for the harness that says nothing about model quality. It runs in CI on every pull request and every push to main (`.github/workflows/self-eval.yml`) and publishes the badge at the top.
 
-**Does the suite catch a broken harness?** `npm run eval:mutants` plants 12 hand-picked harness bugs one at a time (an unowned path accepted, a missing evaluator verdict counted as a pass, one round too many, a merge that skips its checks, unfenced prompts and so on) and runs the suite against each. The first run caught only 4 of 12, which is why the six cases above were added. It now catches 10 of 10, with 2 excluded because no scripted run can reach them (the reasons, and the unit tests that cover them, are in [evals/README.md](evals/README.md#seeded-bugs)). It takes about four minutes and runs in CI on every pull request. The bugs are chosen by hand, so this shows the suite catches these bugs, not every bug.
+**Does the suite catch a broken harness?** `npm run eval:mutants` plants 12 hand-picked harness bugs one at a time (an unowned path accepted, a missing evaluator verdict counted as a pass, one round too many, a merge that skips its checks, unfenced prompts and so on) and runs the suite against each. The first run caught only 4 of 12, which is why the six cases above were added. Of the 12, 10 can be reached by a scripted run and all 10 are now caught; the other 2 cannot be reached by any scripted run and are excluded (the reasons, and the unit tests that cover them, are in [evals/README.md](evals/README.md#seeded-bugs)). It takes about four minutes and runs in CI on every pull request. The bugs are chosen by hand, so this shows the suite catches these bugs, not every bug.
 
 ## Safety
 
@@ -349,29 +355,13 @@ The threat model is in [SECURITY.md](SECURITY.md); it is the one place to read i
   - A process that outlives the run is out of reach, and SIGKILL of longrun leaves its sessions running.
 - **The real boundary for untrusted goals is a container or disposable VM with no credentials in it.**
 
-What agents and checks can see:
+What agents and checks can see, in short:
 
-- Agents and checks are started with an allowlisted environment, not yours.
-- Agent sessions load only your user-level Claude Code settings.
-  - They never load the repository's `.claude/` settings, hooks, `.mcp.json`, `CLAUDE.md` or `AGENTS.md` files.
-  - So files in the repository cannot run code in the planner or put instructions in front of the evaluator through Claude Code.
-- Your own hooks, auto memory, output style and main-session `agent` are switched off in every agent session.
-  - This uses `--settings` with `disableAllHooks`, auto memory off and moved under `~/.claude`, `outputStyle` set to a name no style file has, and `agent: ""`.
-- Still applied: your user `CLAUDE.md` and its imports, `~/.claude/rules/` and `~/.claude/settings.json`.
-  - From `settings.json` that means its `env`, permissions, `apiKeyHelper`, `otelHeadersHelper` and keys that add text to the prompt, such as `language` and `attribution`.
-  - A plugin's forced output style applies too.
-- Agents' file tools are refused outside their working directory in every case the verify script tries.
-  - This includes your `autoMemoryDirectory`, which Claude Code would otherwise let them into.
-  - Reads and writes under `~/.claude` (or `CLAUDE_CONFIG_DIR`) are denied outright.
-  - Your own settings can widen this. An allow rule in `~/.claude/settings.json` lets agents read and write there. `permissions.additionalDirectories` lets them read.
-- Code that checks and allowed commands run is not confined.
-  - It can write your user-level `~/.claude` files, which later sessions load.
-  - The run guard watches the ones sessions still load: `settings.json`, `CLAUDE.md`, every file under `rules/` and every file they import. It stops the run if one changes.
-  - Not watched: skills, agents, commands, plugins, `~/.claude.json`, `~/.claude/.credentials.json`, the scripts an `apiKeyHelper` or `otelHeadersHelper` names, and managed settings.
-  - Managed settings (`/etc/claude-code`) are writable by check code when longrun runs as root, as in many containers.
-- `HOME` is passed, so code they run can use your `~/.ssh` keys and `gh` login. longrun itself never pushes.
+- They start with an allowlisted environment, not yours, but `HOME` is passed, so code they run can use your `~/.ssh` keys and `gh` login. longrun itself never pushes.
+- Agent sessions load your user-level Claude Code settings only, never the repository's `.claude/`, `.mcp.json`, `CLAUDE.md` or `AGENTS.md`. Your hooks, auto memory, output style and main-session agent are switched off in them.
+- Agents' file tools stay in their working directory and cannot touch `~/.claude`, unless your own allow rules widen them. Code that checks run is not confined, and the run guard stops the run if a Claude Code file that sessions load changes.
 
-Details: [DESIGN section 6](docs/DESIGN.md#6-safety) and [3.9](docs/DESIGN.md#39-what-the-checks-guarantee-and-where-they-stop).
+[SECURITY.md](SECURITY.md) lists exactly what still loads, what is watched and what was verified against a real Claude Code. Details: [DESIGN section 6](docs/DESIGN.md#6-safety) and [3.9](docs/DESIGN.md#39-what-the-checks-guarantee-and-where-they-stop).
 
 ## Limits
 
