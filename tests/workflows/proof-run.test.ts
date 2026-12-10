@@ -1,5 +1,5 @@
 // The paid proof-run workflow must never start a model session on a Claude Code that failed the
-// isolation check. This reads the workflow and checks every step that can see a secret.
+// isolation check. This reads every job of the workflow and checks every step that can see a secret.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -19,46 +19,52 @@ interface Job {
 }
 
 const workflow = parse(readFileSync(".github/workflows/proof-run.yml", "utf8")) as { env?: Record<string, string>; jobs: Record<string, Job> };
-const run = workflow.jobs["run"];
 
-const seesSecret = (value: unknown): boolean => JSON.stringify(value ?? {}).includes("secrets.");
-const name = (s: Step): string => s.name ?? s.id ?? "(unnamed step)";
+// Any mention of the secrets context: `secrets.X`, `secrets['X']`, `toJSON(secrets)`.
+const seesSecret = (value: unknown): boolean => /\bsecrets\b/.test(JSON.stringify(value ?? {}));
+const name = (job: string, s: Step): string => `${job}/${s.id ?? s.name ?? "(unnamed step)"}`;
+// The scrub steps get the key only to search the results for it; they must not be able to start anything.
+const STARTS_NOTHING = /\b(node|npx|npm|claude|bash|sh|python|env|exec|eval)\b/;
 
 describe("proof-run workflow", () => {
-  it("keeps secrets off the workflow and the run job as a whole", () => {
-    expect(run).toBeDefined();
+  it("keeps secrets off the workflow and every job as a whole", () => {
     expect(seesSecret(workflow.env)).toBe(false);
-    expect(seesSecret(run?.env)).toBe(false);
+    for (const [id, job] of Object.entries(workflow.jobs)) expect(seesSecret(job.env), id).toBe(false);
   });
 
-  it("runs the isolation check with no secret, no condition and no way to carry on after it fails", () => {
-    const verify = run?.steps.find((s) => s.id === "verify");
+  it("runs the isolation check exactly as written, with no secret, no condition and no way to carry on after it fails", () => {
+    const verify = workflow.jobs["run"]?.steps.find((s) => s.id === "verify");
     expect(verify).toBeDefined();
-    expect(verify?.run ?? "").toContain("scripts/verify-claude-isolation.ts");
+    expect(verify?.run).toBe('node scripts/verify-claude-isolation.ts "$(command -v claude)"');
     expect(verify?.if).toBeUndefined();
     expect(verify?.["continue-on-error"]).toBeUndefined();
     expect(verify?.env).toBeUndefined();
     expect(seesSecret(verify)).toBe(false);
   });
 
-  it("puts every step that can see a secret after the check, and gates every one that can start a session on it", () => {
-    const steps = run?.steps ?? [];
-    const verifyAt = steps.findIndex((s) => s.id === "verify");
-    const keyed = steps.map((s, i) => ({ s, i })).filter(({ s }) => seesSecret(s));
-    // The harness and solo steps, plus the scrub step that only greps the results for the key.
-    // A new step that sees a secret has to be added here on purpose.
-    expect(keyed.map(({ s }) => s.id).sort()).toEqual(["harness", "scrub", "solo"]);
-    for (const { s, i } of keyed) {
-      expect(i, `${name(s)}: runs before the isolation check`).toBeGreaterThan(verifyAt);
-      expect(s["continue-on-error"], name(s)).toBeUndefined();
-      if (s.id === "scrub") {
-        // The scrub runs after a failed check too, so it must not be able to start anything.
-        expect(s.run ?? "", name(s)).not.toMatch(/\b(node|npx|npm|claude|bash|sh|python)\b/);
+  it("lets only the known steps see a secret, and gates every one that can start a session on the check", () => {
+    const keyed: { job: string; step: Step; at: number }[] = [];
+    for (const [job, { steps }] of Object.entries(workflow.jobs)) {
+      steps.forEach((step, at) => {
+        if (seesSecret(step)) keyed.push({ job, step, at });
+      });
+    }
+    // A new step, in any job, that sees a secret has to be added here on purpose.
+    expect(keyed.map(({ job, step }) => name(job, step)).sort()).toEqual(["publish/scrub", "run/harness", "run/scrub", "run/solo"]);
+
+    const runSteps = workflow.jobs["run"]?.steps ?? [];
+    const verifyAt = runSteps.findIndex((s) => s.id === "verify");
+    for (const { job, step, at } of keyed) {
+      expect(step["continue-on-error"], name(job, step)).toBeUndefined();
+      if (step.id === "scrub") {
+        expect(step.run ?? "", name(job, step)).not.toMatch(STARTS_NOTHING);
         continue;
       }
+      expect(job, `${name(job, step)}: a session step outside the run job`).toBe("run");
+      expect(at, `${name(job, step)}: runs before the isolation check`).toBeGreaterThan(verifyAt);
       // No `if` means it runs only when every earlier step, the check included, succeeded. Any `if`
       // must still require the check, with no `||` that could skip it.
-      if (s.if !== undefined) expect(s.if, name(s)).toMatch(/^always\(\) && steps\.verify\.outcome == 'success'( && [^|]+)?$/);
+      if (step.if !== undefined) expect(step.if, name(job, step)).toMatch(/^always\(\) && steps\.verify\.outcome == 'success'( && [^|]+)?$/);
     }
   });
 });
