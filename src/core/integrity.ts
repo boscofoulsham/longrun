@@ -465,7 +465,15 @@ async function userClaudeFiles(claudeDir: string, home: string): Promise<ClaudeF
  */
 export function userClaudeDir(env: NodeJS.ProcessEnv = process.env): string {
   const dir = env["CLAUDE_CONFIG_DIR"];
-  if (dir === undefined || dir === "") return join(homedir(), ".claude");
+  if (dir === undefined || dir === "") {
+    const home = homedir();
+    if (!isAbsolute(home)) {
+      throw new Error(
+        `HOME must be an absolute path, not ${JSON.stringify(home)}: Claude Code would resolve ~/.claude against each session's working directory.`,
+      );
+    }
+    return join(home, ".claude");
+  }
   if (!isAbsolute(dir)) {
     throw new Error(
       `CLAUDE_CONFIG_DIR must be an absolute path, not ${JSON.stringify(dir)}: Claude Code would resolve it against each session's working directory, so sessions would load user settings and hooks from the repository they work in. Set it to an absolute path or unset it.`,

@@ -104,6 +104,7 @@ describe("cli backend", () => {
     expect(at).toBeLessThan(argv.indexOf("--allowedTools"));
     expect(JSON.parse(argv[at + 1] as string)).toEqual({
       disableAllHooks: true,
+      agent: "",
       autoMemoryEnabled: false,
       autoMemoryDirectory: `${process.env["CLAUDE_CONFIG_DIR"]}/longrun-no-memory`,
       outputStyle: "default",

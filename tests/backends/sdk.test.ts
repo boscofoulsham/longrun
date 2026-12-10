@@ -74,6 +74,7 @@ describe("sdk backend", () => {
     // The same --settings as the CLI backend: no hooks, no auto memory, no output style.
     expect(JSON.parse((o["extraArgs"] as { settings: string }).settings)).toEqual({
       disableAllHooks: true,
+      agent: "",
       autoMemoryEnabled: false,
       autoMemoryDirectory: `${process.env["CLAUDE_CONFIG_DIR"]}/longrun-no-memory`,
       outputStyle: "default",

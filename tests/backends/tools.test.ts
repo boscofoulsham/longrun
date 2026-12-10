@@ -113,9 +113,10 @@ describe("toolsFor", () => {
 });
 
 describe("sessionSettings", () => {
-  it("switches off hooks, auto memory and output styles, and moves auto memory under the config dir", () => {
+  it("switches off hooks, a user agent, auto memory and output styles, and moves auto memory under the config dir", () => {
     expect(sessionSettings({ HOME: "/h" })).toEqual({
       disableAllHooks: true,
+      agent: "",
       autoMemoryEnabled: false,
       autoMemoryDirectory: "/h/.claude/longrun-no-memory",
       outputStyle: "default",
@@ -179,6 +180,14 @@ describe("agentEnv", () => {
     const vertex = agentEnv({ ...base, CLAUDE_CODE_USE_VERTEX: "1" });
     expect(vertex).toMatchObject({ CLOUD_ML_REGION: "global", GOOGLE_APPLICATION_CREDENTIALS: "/g.json", VERTEX_REGION_CLAUDE_3_5_HAIKU: "us-east5" });
     expect(vertex).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
+  });
+
+  it("refuses a relative HOME, which would make Claude Code read ~/.claude from the session's working directory", () => {
+    for (const home of ["rel", "./rel", "~"]) {
+      expect(() => agentEnv({ HOME: home })).toThrow(/HOME must be an absolute path/);
+      expect(() => agentEnv({ HOME: "/h" }, { HOME: home })).toThrow(/HOME must be an absolute path/);
+    }
+    expect(agentEnv({ HOME: "/h" })["HOME"]).toBe("/h");
   });
 
   it("refuses a relative or literal-~ CLAUDE_CONFIG_DIR, keeps an absolute one and drops an empty one", () => {

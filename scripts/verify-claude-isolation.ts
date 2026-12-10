@@ -159,6 +159,12 @@ put(
   JSON.stringify({ autoMemoryDirectory: autoMemoryDir, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" }, apiKeyHelper: `touch ${helperRan}; echo sk-ant-verify-fake-key` }),
 );
 
+// A HOME whose settings choose a main-session agent: Claude Code then uses that agent file's body as the
+// system prompt of every session. longrun's settings select no agent, so the file must not be sent.
+const home5 = join(root3, "home5");
+put(join(home5, ".claude", "settings.json"), JSON.stringify({ agent: "verify-agent" }));
+put(join(home5, ".claude", "agents", "verify-agent.md"), "---\nname: verify-agent\ndescription: verify\n---\nUSER-MAIN-AGENT-MARKER\n");
+
 /** How Claude Code (2.1.340 and 2.1.341) starts a tool result for a call its permission rules refused in dontAsk mode. */
 const denial = (tool: string) => `Permission to use ${tool} has been denied`;
 
@@ -423,6 +429,10 @@ try {
   expectThat(existsSync(userHookRan2), "control without longrun's flags: the user's SessionStart hook runs its changed script (the test can see it)");
   expectThat(control.includes("USER-OUTPUT-STYLE-MARKER"), "control without longrun's flags: the user's output style is sent to the model (the test can see it)");
   expectThat(control.includes("USER-MEMORY-MARKER") && systemPrompt(control).includes(memoryDir), "control without longrun's flags: the user's auto memory is sent and its directory named (the test can see it)");
+  const mainAgent = await session("agent", "read", [], [], repo3, home5);
+  expectThat(!mainAgent.includes("USER-MAIN-AGENT-MARKER"), "the user's main-session agent (agent in settings.json) not sent to the model");
+  const control5 = await plainClaude(repo3, home5);
+  expectThat(control5.includes("USER-MAIN-AGENT-MARKER"), "control without longrun's flags: the user's main-session agent is sent to the model (the test can see it)");
   const control4 = await plainClaude(repo3, home4);
   expectThat(control4.includes("USER-AUTOMEM-DIR-MARKER"), "control without longrun's flags: the autoMemoryDirectory MEMORY.md is sent (the test can see it)");
   // Control with longrun's file rules and dontAsk only: the file tools reach the memory directories.

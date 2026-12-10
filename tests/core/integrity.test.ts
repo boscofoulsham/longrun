@@ -273,6 +273,14 @@ describe("RunGuard: the user's Claude Code files", () => {
 
   it("refuses a relative or literal-~ CLAUDE_CONFIG_DIR, which Claude Code resolves per session", () => {
     for (const dir of ["cfg", "./cfg", "~/cc", "~"]) expect(() => userClaudeDir({ CLAUDE_CONFIG_DIR: dir })).toThrow(/CLAUDE_CONFIG_DIR must be an absolute path/);
+    const saved = process.env["HOME"];
+    try {
+      process.env["HOME"] = "rel-home";
+      expect(() => userClaudeDir({})).toThrow(/HOME must be an absolute path/);
+    } finally {
+      if (saved === undefined) delete process.env["HOME"];
+      else process.env["HOME"] = saved;
+    }
   });
 
   it("normalises CLAUDE_CONFIG_DIR, and refuses one with glob characters or parentheses, as the sessions' deny rules do", () => {

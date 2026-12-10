@@ -97,6 +97,9 @@ export function claudeConfigDir(env: NodeJS.ProcessEnv): string {
 export function sessionSettings(env: NodeJS.ProcessEnv): Record<string, unknown> {
   return {
     disableAllHooks: true,
+    // A user `agent` setting makes ~/.claude/agents/<name>.md the main system prompt of every session,
+    // and that file is not watched; the empty string selects the default prompt (checked with 2.1.341).
+    agent: "",
     autoMemoryEnabled: false,
     autoMemoryDirectory: join(claudeConfigDir(env), NO_MEMORY_DIR),
     outputStyle: "default",
@@ -205,6 +208,12 @@ export function agentEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> 
   Object.assign(env, extra);
   // Set after extra on purpose: no caller turns auto memory back on (see sessionSettings).
   env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
+  const home = env["HOME"];
+  if (home !== undefined && home !== "" && !isAbsolute(home)) {
+    throw new Error(
+      `HOME must be an absolute path, not ${JSON.stringify(home)}: Claude Code would resolve ~/.claude against each session's working directory, so sessions would load user settings, helpers and CLAUDE.md from the repository they work in.`,
+    );
+  }
   const configDir = env["CLAUDE_CONFIG_DIR"];
   if (configDir === "") delete env["CLAUDE_CONFIG_DIR"];
   else if (configDir !== undefined && !isAbsolute(configDir)) {
