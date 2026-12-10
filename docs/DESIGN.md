@@ -41,11 +41,38 @@ Every agent session writes OpenTelemetry GenAI-style spans to `.traces/<runId>.j
 | `src/core/planner.ts` | `plan()`. |
 | `src/core/evaluator.ts` | `evaluate()` and verdict combination. |
 | `src/core/orchestrator.ts` | `runBuild()`, `mergeRun()`, run directory and state. |
-| `src/backends/{sdk,cli,replay,relay,recorder,scripted,tools,git,index}.ts` | The backends. |
-| `src/trace/{writer,cost,validate}.ts` | Tracers, cost estimates, trace shape validation. |
-| `src/report/{markdown,html,load}.ts` | Run reports. |
-| `src/integrations/{memory,handback}.ts` | mcp-commonplace memory context and handback records. |
-| `src/cli.ts`, `src/cli/*.ts` | Command line. |
+| `src/backends/index.ts` | Builds a backend from a spec: the one place the CLI flags turn into backend objects. |
+| `src/backends/cli.ts` | Backend over the `claude` command line in print mode. Uses the user's Claude login or API key. |
+| `src/backends/sdk.ts` | Backend over the Claude Agent SDK, imported only on first use. |
+| `src/backends/relay.ts` | Hands each session to an agent outside longrun through request and result files. |
+| `src/backends/replay.ts` | Serves recorded sessions by key and re-applies their patches. |
+| `src/backends/recorder.ts` | Wraps a backend and writes each session, with the patch it produced, to a recording directory. |
+| `src/backends/scripted.ts` | Hand-written agent behaviour for tests, eval scenarios and the no-key demo. |
+| `src/backends/tools.ts` | Maps a tool profile to tool lists, plus the stream-message accumulator the `sdk` and `cli` backends share. |
+| `src/backends/git.ts` | A small hardened git runner for the recorder and replay backends. |
+| `src/trace/writer.ts` | Span writers: an in-memory tracer for tests and a file tracer that appends one JSON line per ended span. |
+| `src/trace/cost.ts` | List prices per million tokens and cost estimates. |
+| `src/trace/validate.ts` | Structural checks for a trace file, so a broken trace is caught before anything ingests it. |
+| `src/report/load.ts` | Loads a finished run: `summary.json` plus its trace. |
+| `src/report/markdown.ts` | Markdown run report. The view model is shared with the HTML renderer. |
+| `src/report/html.ts` | Self-contained HTML run report: inline CSS, no scripts, no external requests. |
+| `src/integrations/memory.ts` | Reads memory files from a local mcp-commonplace clone and renders them, fenced, for worker prompts. |
+| `src/integrations/handback.ts` | Writes the lead's end-of-run handback in markscheme's `markscheme.handback/v1` format. |
+| `src/version.ts` | The version string. |
+| `src/cli.ts` | Entry point: wires the real terminal and environment to `main`. |
+| `src/cli/main.ts` | Command dispatch. Commands load on demand, so `--help` and `--version` never pull in the backends. |
+| `src/cli/args.ts` | Argument parsing: one spec per command drives parsing and the help text. |
+| `src/cli/common.ts` | Helpers several commands share: repo and path resolution, backend construction, contract summary. |
+| `src/cli/output.ts` | Terminal output: elapsed-time progress lines, optional colour, and a sanitiser for untrusted text. |
+| `src/cli/plan.ts` | `longrun plan`. |
+| `src/cli/approve.ts` | `longrun approve`. |
+| `src/cli/baseline.ts` | Runs every check on the untouched base commit before a human approves. |
+| `src/cli/build.ts` | `longrun build`. |
+| `src/cli/evaluate.ts` | `longrun evaluate`. |
+| `src/cli/merge.ts` | `longrun merge`. |
+| `src/cli/report.ts` | `longrun report`, and writing the reports after a run. |
+| `src/cli/runs.ts` | `longrun runs`: lists the runs in a repository. |
+| `src/cli/demo.ts` | `longrun demo`: replays the bundled recording in a temporary repository. |
 
 Runtime dependencies: `yaml` and `zod` only. The Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`) is loaded with a dynamic `import()` only when `--backend sdk` is used, and is not a dependency; users install it themselves. Node 22.18 or newer runs the TypeScript directly (type stripping), so there is no build step. Code must use erasable syntax only: no enums, no namespaces, no constructor parameter properties, and imports use the `.ts` extension.
 
