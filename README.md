@@ -359,7 +359,9 @@ What agents and checks can see, in short:
 
 - They start with an allowlisted environment, not yours, but `HOME` is passed, so code they run can use your `~/.ssh` keys and `gh` login. longrun itself never pushes.
 - Agent sessions load your user-level Claude Code settings only, never the repository's `.claude/`, `.mcp.json`, `CLAUDE.md` or `AGENTS.md`. Your hooks, auto memory, output style and main-session agent are switched off in them.
-- Agents' file tools stay in their working directory and cannot touch `~/.claude`, unless your own allow rules widen them. Code that checks run is not confined, and the run guard stops the run if a Claude Code file that sessions load changes.
+- Agents' file tools stay in their working directory and cannot touch `~/.claude`, unless your own allow rules widen them. Code that checks run is not confined, and the run guard stops the run if one of the Claude Code files it lists changes (skills, agents, commands, plugins and managed settings are not watched).
+- Agents can read your Anthropic key, so use one with a spend limit. Your `settings.json` can still run commands (`apiKeyHelper`, `otelHeadersHelper`) and add text to the prompt (`language`, `attribution`).
+- All of this is for the `cli` backend, checked against a real Claude Code. The `relay` backend enforces none of the tool, command, environment or spend limits, and the `sdk` backend has not been run live.
 
 [SECURITY.md](SECURITY.md) lists exactly what still loads, what is watched and what was verified against a real Claude Code. Details: [DESIGN section 6](docs/DESIGN.md#6-safety) and [3.9](docs/DESIGN.md#39-what-the-checks-guarantee-and-where-they-stop).
 

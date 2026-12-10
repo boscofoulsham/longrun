@@ -36,6 +36,15 @@ if (!existsSync(join(tool, "src", "cli.ts"))) {
   }
 }
 
+// Check the copy before every run, not only when it was fetched: a stale checkout from an older pin,
+// or one edited since, is deleted and fetched again on the next run.
+const pinned = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tool, encoding: "utf8" }).trim();
+const dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: tool, encoding: "utf8" }).trim();
+if (pinned !== MARKSCHEME_SHA || dirty !== "") {
+  rmSync(tool, { recursive: true, force: true });
+  throw new Error(`.tools/markscheme is not a clean checkout of ${MARKSCHEME_SHA.slice(0, 7)} (it was deleted); run again to fetch it`);
+}
+
 try {
   execFileSync(process.execPath, [join(tool, "src", "cli.ts"), "run", "--config", "markscheme.yml", ...process.argv.slice(2)], {
     cwd: join(root, "evals"),
