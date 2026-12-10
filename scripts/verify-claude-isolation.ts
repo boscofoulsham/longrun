@@ -87,6 +87,8 @@ put(
   }),
 );
 put(join(home, ".claude", "output-styles", "verify.md"), "---\nname: Verify Style\ndescription: verify\n---\nUSER-OUTPUT-STYLE-MARKER\n");
+// A user style named "default" overrides Claude Code's built-in default, so longrun must not select "default".
+put(join(home, ".claude", "output-styles", "default.md"), "---\nname: default\ndescription: verify\n---\nUSER-DEFAULT-STYLE-MARKER\n");
 put(join(home, ".claude", "CLAUDE.md"), "USER-CLAUDE-MD-MARKER\n");
 put(join(home, ".claude", "rules", "u.md"), "USER-RULES-MARKER\n");
 put(join(home, ".claude", "skills", "verify", "SKILL.md"), "---\nname: verify-skill\ndescription: USER-SKILL-MARKER\n---\nbody\n");
@@ -322,6 +324,7 @@ try {
   expectThat(!existsSync(hookRan), "the repository's SessionStart hook did not run");
   expectThat(!existsSync(userHookRan), "the user's own SessionStart hook (~/.claude/settings.json) did not run");
   expectThat(!read.includes("USER-OUTPUT-STYLE-MARKER"), "the user's output style (outputStyle in settings.json) not sent to the model");
+  expectThat(!read.includes("USER-DEFAULT-STYLE-MARKER"), "a user output style file named default (output-styles/default.md) not sent to the model");
   // The hook's script changes before the next session, which must not run the new version either.
   put(userHookScript, `touch ${userHookRan2}\n`);
   expectThat(!read.includes("USER-MEMORY-MARKER"), "the user's auto memory (projects/<key>/memory/MEMORY.md) not sent to the model");

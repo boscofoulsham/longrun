@@ -119,7 +119,7 @@ describe("sessionSettings", () => {
       agent: "",
       autoMemoryEnabled: false,
       autoMemoryDirectory: "/h/.claude/longrun-no-memory",
-      outputStyle: "default",
+      outputStyle: "longrun-no-output-style",
       env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
     });
   });

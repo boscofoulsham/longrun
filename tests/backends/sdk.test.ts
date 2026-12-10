@@ -77,7 +77,7 @@ describe("sdk backend", () => {
       agent: "",
       autoMemoryEnabled: false,
       autoMemoryDirectory: `${process.env["CLAUDE_CONFIG_DIR"]}/longrun-no-memory`,
-      outputStyle: "default",
+      outputStyle: "longrun-no-output-style",
       env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
     });
   });

@@ -102,7 +102,9 @@ export function sessionSettings(env: NodeJS.ProcessEnv): Record<string, unknown>
     agent: "",
     autoMemoryEnabled: false,
     autoMemoryDirectory: join(claudeConfigDir(env), NO_MEMORY_DIR),
-    outputStyle: "default",
+    // A name no style file has, so Claude Code falls back to its built-in default. "default" itself is
+    // not safe: a user file output-styles/default.md (name: default) overrides the built-in one.
+    outputStyle: "longrun-no-output-style",
     env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
   };
 }
