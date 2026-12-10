@@ -358,7 +358,7 @@ What agents and checks can see:
 - Your own hooks, auto memory, output style and main-session `agent` are switched off in every agent session.
   - This uses `--settings` with `disableAllHooks`, auto memory off and moved under `~/.claude`, `outputStyle` set to a name no style file has, and `agent: ""`.
 - Still applied: your user `CLAUDE.md` and its imports, `~/.claude/rules/` and `~/.claude/settings.json`.
-  - From `settings.json` that means its `env`, permissions, `apiKeyHelper` and `otelHeadersHelper`.
+  - From `settings.json` that means its `env`, permissions, `apiKeyHelper`, `otelHeadersHelper` and keys that add text to the prompt, such as `language` and `attribution`.
   - A plugin's forced output style applies too.
 - Agents' file tools are refused outside their working directory in every case the verify script tries.
   - This includes your `autoMemoryDirectory`, which Claude Code would otherwise let them into.

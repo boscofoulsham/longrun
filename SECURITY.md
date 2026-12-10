@@ -118,6 +118,7 @@ The controls, one by one:
   - What still loads is yours and outside the repository, as seen in the requests with 2.1.341:
     - `~/.claude/CLAUDE.md` and the files it imports, and `~/.claude/rules/`.
     - `~/.claude/settings.json` applies too: its `env` and permission rules apply. Its `apiKeyHelper` still runs its command at the start of every session, even when `ANTHROPIC_API_KEY` is set (checked with 2.1.341 by the verify script).
+    - Some settings put your text into the prompt: `language` and `attribution` did, and an `env` entry such as `CLAUDE_CODE_EXTRA_BODY` changes the request itself (seen in a review with 2.1.341). They live in the watched `settings.json`, so a change during a run stops it. `systemPrompt`, `appendSystemPrompt`, `customInstructions`, `companyAnnouncements` and `model` did not reach the model.
     - Of the other settings that name a command, `otelHeadersHelper` ran in a `-p` session too. `statusLine`, `fileSuggestion`, `awsAuthRefresh` and `awsCredentialExport` did not. This was checked by hand in a review with 2.1.341, not by the script, and a later release could run them.
   - **Switched off in every session: hooks, auto memory, output styles and a main-session agent.**
     - Every session gets `--settings '{"disableAllHooks":true,"agent":"","autoMemoryEnabled":false,"autoMemoryDirectory":"<config dir>/longrun-no-memory","outputStyle":"longrun-no-output-style","env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1"}}'`.
