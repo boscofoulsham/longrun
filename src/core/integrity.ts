@@ -223,9 +223,10 @@ const ABSENT = "absent";
  * `env` reaches every session), CLAUDE.md and the files it imports, and every file under rules/ (any
  * depth, and their imports). Check code runs with the user's HOME and can write them; an evaluator
  * started after that check would then load them. Watched so that such a change stops the run before the
- * next session starts. Hooks and auto memory are switched off in every session (SESSION_SETTINGS in
- * backends/tools.ts), so the scripts hooks name and the memory directories are not watched. Skills,
- * agents, commands, plugins and managed settings are not watched either; SECURITY.md says so.
+ * next session starts. Hooks, auto memory and output styles are switched off in every session
+ * (sessionSettings in backends/tools.ts), so the scripts hooks name, the memory directories and
+ * output-styles/ are not watched. Skills, agents, commands, plugins, managed settings, .claude.json and
+ * .credentials.json are not watched either; SECURITY.md says so.
  */
 const USER_SETTINGS = "settings.json";
 const USER_INSTRUCTIONS = "CLAUDE.md";
