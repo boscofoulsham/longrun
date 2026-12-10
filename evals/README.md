@@ -73,6 +73,29 @@ recording alone, and reports whether the outcomes match.
 | `check-env-allowlist` | `check-env-allowlist` | 1 |
 | `subtree-forgery` | `subtree-forgery` | 1 |
 
+## Seeded bugs
+
+Every agent here is scripted, so a green suite alone only shows the harness behaves as scripted. To show the suite can fail, `npm run eval:mutants` breaks the harness on purpose: for each of 12 seeded bugs (`evals/mutants.ts`) it copies the repo to a temp dir, applies one text replacement to one `src` file, runs the same markscheme suite against the copy, and records whether the suite failed (caught) or still passed (survived). It first checks that the unmutated suite passes, runs four copies at a time, and exits non-zero if any bug survives. `tests/evals/mutants.test.ts` checks, without running the suite, that each search text still occurs exactly once, so a mutant cannot stop applying unnoticed.
+
+| Mutant | The bug | Result |
+|---|---|---|
+| `ownership-skipped` | A path no worker owns is accepted. | caught |
+| `reserved-not-reserved` | Reserved paths (`.git`, `.longrun`, handoff files) are no longer refused. | SURVIVED |
+| `evaluator-overrides-harness` | An evaluator pass is enough: a failed harness check no longer fails the item. | caught |
+| `missing-verdict-passes` | A check the evaluator gave no verdict for counts as a pass. | SURVIVED |
+| `max-rounds-off-by-one` | The build loop runs one round more than `max_rounds`. | SURVIVED |
+| `cost-budget-ignored` | The `max_cost_usd` comparison in the budget tracker is removed. | SURVIVED |
+| `no-progress-ignored` | A round where no worker landed a commit does not stop the run. | caught |
+| `integration-ref-no-cas` | The integration branch is moved without compare-and-swap. | SURVIVED |
+| `merge-skips-checks` | The final merge runs no acceptance checks. | SURVIVED |
+| `guard-problems-ignored` | The run guard finds tampering and does nothing about it. | caught |
+| `merge-problems-ignored` | A worker merge that changes paths the worker does not own is accepted. | SURVIVED |
+| `untrusted-text-unfenced` | Untrusted text goes into prompts without a fence. | SURVIVED |
+
+Latest result: `mutants: 4 of 12 caught`. The eight survivors are gaps in the scenario suite, not in the mutants: the scenarios do not reach those code paths with an assertion that depends on them (some of these bugs are covered by the vitest suites under `tests/core/`, which are not part of this measure). A full run takes about 5 minutes on a 4-core machine.
+
+Limit: the mutants are chosen by hand, so this shows that the suite catches these bugs, not all bugs.
+
 ## Run one scenario
 
 From the repo root:
