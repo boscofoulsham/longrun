@@ -188,9 +188,9 @@ npm run check
 Typechecks, lints and runs the unit tests. It took about four minutes here. The last lines include:
 
 ```text
- Test Files  55 passed (55)
-      Tests  942 passed (942)
-   Duration  231.45s (tests 98%, import 1%)
+ Test Files  56 passed (56)
+      Tests  943 passed (943)
+   Duration  222.12s (tests 98%, import 1%)
 ```
 
 ```sh
@@ -271,7 +271,7 @@ What the run showed:
 - **The rules were instructions, not limits.** The subagents had ordinary Claude Code tools on this host. Staying in their worktree, keeping to the allowed commands and not reading the acceptance tests or the demo's scripted reference solution were in their brief, not enforced. [`proof/relay-2026-12-09/README.md`](proof/relay-2026-12-09/README.md) has the brief and how sessions were dispatched.
 - **No cost or time comparison.** To keep spending down, the agents were Claude Code subagents (Sonnet 5.5), answering through the `relay` backend, not the paid API. That backend reports no tokens or cost. The reports committed here predate the fix that marks this as unreported, so they show $0; reports from the current code say "unreported". Wall-clock times are mostly the wait for each subagent to be started, so they are left out.
 
-Everything is in [`proof/relay-2026-12-09`](proof/relay-2026-12-09): results, contracts, reports, logs, recordings and the solo patches. The files were scanned with gitleaks and read by hand before commit. For a paid run on the API, use [`.github/workflows/proof-run.yml`](.github/workflows/proof-run.yml). Both arms get the same $2.50 budget per run, and each script makes one cheap call first to check the credentials. The paid run has not been done.
+Everything is in [`proof/relay-2026-12-09`](proof/relay-2026-12-09): results, contracts, reports, logs, recordings and the solo patches. The files were scanned with gitleaks and read by hand before commit. For a paid run on the API, use [`.github/workflows/proof-run.yml`](.github/workflows/proof-run.yml). Both arms get the same $2.50 budget per run (in the harness arm it covers planning too), and each script makes one cheap call first to check the credentials. The paid run has not been done.
 
 ## How it works
 

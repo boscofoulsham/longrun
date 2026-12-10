@@ -243,7 +243,16 @@ export async function runDemoGoal(opts: DemoRunOptions): Promise<DemoRunResult> 
         log(`warning: ${RELAY_LIMITS_WARNING}`);
       }
       log(`planning with the ${opts.backend} backend`);
-      const planned = await plan({ repoDir, goal: goal.trim(), backend, tracer: planTracer, model: opts.model });
+      // The planner shares the run's budget, so a run's cap covers planning too and the two arms of the
+      // proof run get the same spend.
+      const planned = await plan({
+        repoDir,
+        goal: goal.trim(),
+        backend,
+        tracer: planTracer,
+        model: opts.model,
+        ...(opts.maxCostUsd !== undefined ? { maxBudgetUsd: opts.maxCostUsd } : {}),
+      });
       contract = {
         ...planned.contract,
         status: "approved",

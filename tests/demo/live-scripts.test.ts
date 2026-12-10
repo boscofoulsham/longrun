@@ -166,7 +166,8 @@ describe("with a fake claude on the path", () => {
 
   it("proof-run records a failed run instead of crashing when the planner produces no contract", async () => {
     const out = join(tmp, "proof-out");
-    const r = await runScript("proof-run.ts", ["--runs", "1", "--backend", "cli", "--out", out], {
+    await writeFile(argvLog, "");
+    const r = await runScript("proof-run.ts", ["--runs", "1", "--backend", "cli", "--out", out, "--max-cost-usd", "2.5"], {
       HOME: tmp,
       ANTHROPIC_API_KEY: "test-key-not-real",
       PATH: `${fakeBin}:${process.env["PATH"] ?? ""}`,
@@ -183,6 +184,9 @@ describe("with a fake claude on the path", () => {
     expect(results.note).toMatch(/anecdotal/i);
     expect(results.runs[0]?.status).toBe("error");
     expect(results.runs[0]?.error).toBeTruthy();
+    // The planner's sessions are capped by the run's budget, like every other session.
+    const planner = (await readFile(argvLog, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as string[])[1] ?? [];
+    expect(planner[planner.indexOf("--max-budget-usd") + 1]).toBe("2.5");
     expect(results.summary.runsCompleted).toBe(0);
   }, 180_000);
 });
