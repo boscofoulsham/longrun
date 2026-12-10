@@ -73,7 +73,8 @@ describe("cli backend", () => {
     expect(allowed).toEqual(["Read(./**)", "Edit(./**)", "Bash(npm test:*)"]);
     const disallowed = argv.slice(argv.indexOf("--disallowedTools") + 1, argv.indexOf("--append-system-prompt"));
     // The last rule is for the CLAUDE_CONFIG_DIR tests/setup.ts sets.
-    expect(disallowed).toEqual(["Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "Edit(~/.claude/**)", "WebFetch", "WebSearch", `Edit(/${process.env["CLAUDE_CONFIG_DIR"]}/**)`]);
+    const cfg = process.env["CLAUDE_CONFIG_DIR"];
+    expect(disallowed).toEqual(["Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "Edit(~/.claude/**)", "Read(~/.claude/**)", "WebFetch", "WebSearch", `Edit(/${cfg}/**)`, `Read(/${cfg}/**)`]);
     expect(call.env.ANTHROPIC_BASE_URL).toBeNull();
     expect(call.cwd).toBe(dir);
   });
@@ -95,13 +96,19 @@ describe("cli backend", () => {
     }
   });
 
-  it("switches hooks and auto memory off in every session with --settings, and in the environment", async () => {
+  it("switches hooks, auto memory and output styles off in every session with --settings, and in the environment", async () => {
     await backend("success").run(req(dir));
     const { argv, env } = JSON.parse(readFileSync(out, "utf8")) as { argv: string[]; env: Record<string, string | null> };
     const at = argv.indexOf("--settings");
     expect(at).toBeGreaterThan(0);
     expect(at).toBeLessThan(argv.indexOf("--allowedTools"));
-    expect(JSON.parse(argv[at + 1] as string)).toEqual({ disableAllHooks: true, autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(JSON.parse(argv[at + 1] as string)).toEqual({
+      disableAllHooks: true,
+      autoMemoryEnabled: false,
+      autoMemoryDirectory: `${process.env["CLAUDE_CONFIG_DIR"]}/longrun-no-memory`,
+      outputStyle: "default",
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+    });
     expect(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).toBe("1");
   });
 

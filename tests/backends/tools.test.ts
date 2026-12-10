@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SessionAccumulator, agentEnv, configDirDenials, containsSecret, scrubSecrets, toolsFor } from "../../src/backends/tools.ts";
+import { SessionAccumulator, agentEnv, claudeConfigDir, configDirDenials, containsSecret, scrubSecrets, sessionSettings, toolsFor } from "../../src/backends/tools.ts";
 
 describe("toolsFor", () => {
   it("read has only Read, Glob and Grep, approved inside the working directory only", () => {
@@ -36,25 +39,62 @@ describe("toolsFor", () => {
     }
   });
 
-  it("always disallows push, remote, config, writes under ~/.claude and web tools", () => {
+  it("always disallows push, remote, config, reads and writes under ~/.claude and web tools", () => {
     for (const profile of ["read", "check", "edit"] as const) {
       expect(toolsFor(profile, []).disallowed).toEqual([
         "Bash(git push:*)",
         "Bash(git remote:*)",
         "Bash(git config:*)",
         "Edit(~/.claude/**)",
+        "Read(~/.claude/**)",
         "WebFetch",
         "WebSearch",
       ]);
     }
   });
 
-  it("denies writes under an absolute CLAUDE_CONFIG_DIR, in Claude Code's //absolute rule form", () => {
+  it("denies reads and writes under an absolute CLAUDE_CONFIG_DIR, in Claude Code's //absolute rule form", () => {
     expect(configDirDenials({})).toEqual([]);
     expect(configDirDenials({ CLAUDE_CONFIG_DIR: "" })).toEqual([]);
     expect(configDirDenials({ CLAUDE_CONFIG_DIR: "rel" })).toEqual([]);
-    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/opt/cc/" })).toEqual(["Edit(//opt/cc/**)"]);
-    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/a (b)" })).toEqual(["Edit(//a \\(b\\)/**)"]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/opt/cc/" })).toEqual(["Edit(//opt/cc/**)", "Read(//opt/cc/**)"]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/" })).toEqual(["Edit(//**)", "Read(//**)"]);
+  });
+
+  it("normalises the config dir, so doubled slashes and . segments cannot make the rule match nothing", () => {
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/w//cfg/./" })).toEqual(["Edit(//w/cfg/**)", "Read(//w/cfg/**)"]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/w/x/../cfg" })).toEqual(["Edit(//w/cfg/**)", "Read(//w/cfg/**)"]);
+  });
+
+  it("adds the real path when the config dir is reached through a symlink", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "longrun-cfgdir-")));
+    try {
+      symlinkSync(root, join(root, "link"));
+      const link = join(root, "link");
+      expect(configDirDenials({ CLAUDE_CONFIG_DIR: `${link}/` })).toEqual([`Edit(/${link}/**)`, `Read(/${link}/**)`, `Edit(/${root}/**)`, `Read(/${root}/**)`]);
+      // No duplicate when the path is already real.
+      expect(configDirDenials({ CLAUDE_CONFIG_DIR: root })).toEqual([`Edit(/${root}/**)`, `Read(/${root}/**)`]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a config dir with glob characters, parentheses or a backslash, which a rule cannot name exactly", () => {
+    for (const dir of ["/a/*", "/a/c?g", "/a/[cfg]", "/a/{x,y}", "/a (b)", "/a(", "/a\\b"]) {
+      expect(() => configDirDenials({ CLAUDE_CONFIG_DIR: dir })).toThrow(/must not contain/);
+      expect(() => agentEnv({ CLAUDE_CONFIG_DIR: dir })).toThrow(/must not contain/);
+    }
+  });
+
+  it("refuses a config dir whose real path holds a glob character, though the path given is plain", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "longrun-cfgdir-")));
+    try {
+      mkdirSync(join(root, "real[1]"));
+      symlinkSync(join(root, "real[1]"), join(root, "plain"));
+      expect(() => configDirDenials({ CLAUDE_CONFIG_DIR: join(root, "plain") })).toThrow(/must not contain/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("escapes parentheses so a command cannot close its rule early", () => {
@@ -69,6 +109,30 @@ describe("toolsFor", () => {
 
   it("deduplicates repeated commands", () => {
     expect(toolsFor("check", ["x", "x"]).allowed.filter((t) => t.startsWith("Bash"))).toHaveLength(1);
+  });
+});
+
+describe("sessionSettings", () => {
+  it("switches off hooks, auto memory and output styles, and moves auto memory under the config dir", () => {
+    expect(sessionSettings({ HOME: "/h" })).toEqual({
+      disableAllHooks: true,
+      autoMemoryEnabled: false,
+      autoMemoryDirectory: "/h/.claude/longrun-no-memory",
+      outputStyle: "default",
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+    });
+  });
+
+  it("puts the memory directory under a CLAUDE_CONFIG_DIR, normalised, where configDirDenials denies every file tool", () => {
+    const env = { HOME: "/h", CLAUDE_CONFIG_DIR: "/w//cfg/./" };
+    expect(claudeConfigDir(env)).toBe("/w/cfg");
+    expect(sessionSettings(env)["autoMemoryDirectory"]).toBe("/w/cfg/longrun-no-memory");
+    expect(configDirDenials(env)).toContain("Read(//w/cfg/**)");
+  });
+
+  it("falls back to the process's home directory when HOME is missing or relative", () => {
+    expect(claudeConfigDir({})).toMatch(/\/\.claude$/);
+    expect(claudeConfigDir({ HOME: "rel" })).not.toContain("rel");
   });
 });
 

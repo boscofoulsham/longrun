@@ -1,7 +1,7 @@
 // Backend over the Claude Agent SDK. The SDK is not a dependency of longrun: it is imported only on first use.
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
 import { BackendError } from "./types.ts";
-import { SESSION_SETTINGS, SETTING_SOURCES, SessionAccumulator, agentEnv, configDirDenials, toolsFor } from "./tools.ts";
+import { SETTING_SOURCES, SessionAccumulator, agentEnv, configDirDenials, sessionSettings, toolsFor } from "./tools.ts";
 
 export type QueryFn = (params: { prompt: string; options: Record<string, unknown> }) => AsyncIterable<unknown>;
 
@@ -65,8 +65,8 @@ export function createSdkBackend(opts: { query?: QueryFn } = {}): AgentBackend {
         // The same sources as the CLI backend's --setting-sources: the user's own settings, never the repo's.
         settingSources: [...SETTING_SOURCES],
         // extraArgs become CLI flags of the Claude Code process the SDK starts: the same --settings as the
-        // CLI backend (no hooks, no auto memory). Not confirmed against a live SDK run.
-        extraArgs: { settings: JSON.stringify(SESSION_SETTINGS) },
+        // CLI backend (no hooks, auto memory or output style). Not confirmed against a live SDK run.
+        extraArgs: { settings: JSON.stringify(sessionSettings(env)) },
         abortController: controller,
         env,
       };

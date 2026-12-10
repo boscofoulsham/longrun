@@ -275,6 +275,11 @@ describe("RunGuard: the user's Claude Code files (round 8, L2)", () => {
     for (const dir of ["cfg", "./cfg", "~/cc", "~"]) expect(() => userClaudeDir({ CLAUDE_CONFIG_DIR: dir })).toThrow(/CLAUDE_CONFIG_DIR must be an absolute path/);
   });
 
+  it("normalises CLAUDE_CONFIG_DIR, and refuses one with glob characters or parentheses, as the sessions' deny rules do", () => {
+    expect(userClaudeDir({ CLAUDE_CONFIG_DIR: "/w//cfg/./" })).toBe("/w/cfg");
+    for (const dir of ["/a/*", "/a/[b]", "/a/{b}", "/a/?", "/a (b)"]) expect(() => userClaudeDir({ CLAUDE_CONFIG_DIR: dir })).toThrow(/must not contain/);
+  });
+
   it("also watches the path cut at the first # or ?, which is what Claude Code loads", () => {
     const from = "/h/.claude/CLAUDE.md";
     expect(importedPaths("Frag: @frag.md#section\n", from, "/h")).toContain("/h/.claude/frag.md");

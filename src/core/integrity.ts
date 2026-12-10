@@ -12,6 +12,7 @@ import type { Contract, Worker } from "../contract/schema.ts";
 import { GitError, LONGRUN_EMAIL, LONGRUN_NAME, ObjectIntegrityError, assertNotOption, assertSha, changedTreePaths, git, gitOk, readCommit, treePaths, verifiedTree } from "./git.ts";
 import { exists, json, writeAtomic } from "./fs.ts";
 import { checkOwnership } from "./ownership.ts";
+import { assertRuleSafeConfigDir } from "../backends/tools.ts";
 import { mergeTree } from "./worktree.ts";
 
 /** Something an untrusted step could change did change. `problems` says what, one line each. */
@@ -457,7 +458,9 @@ async function userClaudeFiles(claudeDir: string, home: string): Promise<ClaudeF
  * Claude Code's user config dir: CLAUDE_CONFIG_DIR, else ~/.claude. A relative CLAUDE_CONFIG_DIR (a
  * literal `~` included) is refused: Claude Code resolves it against each session's own working
  * directory, so it names a different directory per session, and none of them is the one the guard
- * would watch. agentEnv refuses it for the same reason.
+ * would watch. agentEnv refuses it for the same reason. So is one with glob characters, parentheses
+ * or a backslash, which the sessions' deny rules for it could not name (configDirDenials in
+ * backends/tools.ts): refusing here stops `build` before anything is made.
  */
 export function userClaudeDir(env: NodeJS.ProcessEnv = process.env): string {
   const dir = env["CLAUDE_CONFIG_DIR"];
@@ -467,7 +470,9 @@ export function userClaudeDir(env: NodeJS.ProcessEnv = process.env): string {
       `CLAUDE_CONFIG_DIR must be an absolute path, not ${JSON.stringify(dir)}: Claude Code would resolve it against each session's working directory, so sessions would load user settings and hooks from the repository they work in. Set it to an absolute path or unset it.`,
     );
   }
-  return resolve(dir);
+  const out = resolve(dir);
+  assertRuleSafeConfigDir(out);
+  return out;
 }
 
 export interface RunGuardOptions {
