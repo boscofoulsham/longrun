@@ -44,7 +44,7 @@ async function main(): Promise<void> {
       backend: { type: "string", default: "cli" },
       model: { type: "string", default: DEFAULT_MODEL },
       out: { type: "string", default: "proof" },
-      "max-cost-usd": { type: "string", default: "3" },
+      "max-cost-usd": { type: "string", default: "2.5" },
       "relay-dir": { type: "string" },
       "relay-label": { type: "string", default: "claude-sonnet-5-5 (Claude Code subagent via relay)" },
       help: { type: "boolean", default: false },
@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   });
   if (values.help) {
     process.stdout.write(
-      "usage: node scripts/proof-run.ts [--runs 3] [--backend cli|sdk|relay] [--model <id>] [--out proof/] [--max-cost-usd 3]\n" +
+      "usage: node scripts/proof-run.ts [--runs 3] [--backend cli|sdk|relay] [--model <id>] [--out proof/] [--max-cost-usd 2.5]\n" +
         "         [--relay-dir <dir>] [--relay-label <who answers>]\n" +
         "  --backend relay writes each session as a request under <relay-dir>/harness-<i>/ for another agent to answer;\n" +
         "  cost is unreported and --max-cost-usd is not enforced under it.\n",

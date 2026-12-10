@@ -108,7 +108,7 @@ describe("plan", () => {
     git("commit", "-q", "-m", "init");
   });
   afterAll(async () => {
-    await rm(repo, { recursive: true, force: true });
+    await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("returns a draft contract from a valid first reply", async () => {

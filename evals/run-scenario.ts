@@ -2,6 +2,7 @@
 // scripted: git, worktrees, ownership enforcement, acceptance checks and traces are all real.
 // Usage: node evals/run-scenario.ts <name> | replay:<name>   (also MARKSCHEME_INPUT or stdin)
 import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -10,13 +11,19 @@ import { createReplayBackend } from "../src/backends/replay.ts";
 import { withRecorder } from "../src/backends/recorder.ts";
 import { createScriptedBackend } from "../src/backends/scripted.ts";
 import type { AgentBackend, AgentRequest, AgentResult } from "../src/backends/types.ts";
-import { runBuild } from "../src/core/orchestrator.ts";
+import { mergeRun, runBuild } from "../src/core/orchestrator.ts";
 import type { OwnershipViolation, RunSummary } from "../src/core/types.ts";
 import type { SpanRecord } from "../src/trace/types.ts";
 import { createMemoryTracer } from "../src/trace/writer.ts";
 import { validateTraceLines } from "../src/trace/validate.ts";
 import { loadScenario } from "./scenario-format.ts";
 import type { Scenario } from "./scenario-format.ts";
+
+// The run guard reads Claude Code's user config dir. Scenarios start no Claude Code session, so they get
+// a fresh empty one and never read the developer's real ~/.claude (HOME is kept, for git's identity).
+const CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "longrun-eval-claude-"));
+process.env["CLAUDE_CONFIG_DIR"] = CLAUDE_CONFIG_DIR;
+process.on("exit", () => rmSync(CLAUDE_CONFIG_DIR, { recursive: true, force: true }));
 
 const execFileAsync = promisify(execFile);
 const HERE = import.meta.dirname;
@@ -37,6 +44,8 @@ export interface ScenarioOutput {
   costUsd: number;
   trace: { valid: boolean; errors: string[]; spans: number; orphans: number; invokeAgent: number };
   trajectory: Trajectory;
+  /** Only for scenarios with a merge step: what mergeRun did with the run. */
+  merge?: { status: string; passed: boolean | null; error: string | null };
   replayMatches?: boolean;
 }
 
@@ -53,12 +62,62 @@ export interface Trajectory {
    * final text from this run. Read from the captured requests, not from the spans.
    */
   evaluatorPromptClean: boolean;
+  /**
+   * Untrusted text sits inside the nonce fence in the prompts the backend received. Each evaluator prompt
+   * must hold that round's check output, and each worker prompt after round 1 the previous round's check
+   * output and, when it was carried, the worker's previous handoff summary; every such text must lie
+   * between an opening and a closing tag that carries the nonce named in that request's system prompt.
+   */
+  untrustedTextFenced: boolean;
 }
 
-/** What the backend wrapper saw: every request, and the text each worker session produced. */
+/** What the backend wrapper saw: every request, the text each worker session produced, and every check's output. */
 export interface Captured {
   requests: AgentRequest[];
   workerTexts: string[];
+  /** Output tails of the harness's check runs, by round. */
+  checkOutputs: Array<{ round: number; text: string }>;
+}
+
+const FENCE_TAG = "untrusted-data";
+
+/** True when `needle` occurs in `prompt` and every occurrence lies inside a fence tagged with `nonce`. */
+function onlyInsideFence(prompt: string, nonce: string, needle: string): boolean {
+  const tag = `${FENCE_TAG}-${nonce}`;
+  let at = prompt.indexOf(needle);
+  if (at === -1) return false;
+  for (; at !== -1; at = prompt.indexOf(needle, at + 1)) {
+    const open = prompt.lastIndexOf(`<${tag} `, at);
+    const close = prompt.lastIndexOf(`</${tag}>`, at);
+    if (open === -1 || open < close || prompt.indexOf(`</${tag}>`, at) === -1) return false;
+  }
+  return true;
+}
+
+/** Each request's prompt must carry its untrusted texts only inside fences; there must be something to check for both roles. */
+function untrustedTextFenced(captured: Captured): boolean {
+  const roundOf = (key: string): number => Number(/:r(\d+):/.exec(key)?.[1] ?? 0);
+  let evaluatorChecked = 0;
+  let workerChecked = 0;
+  for (const r of captured.requests) {
+    const nonce = new RegExp(`<${FENCE_TAG}-([0-9a-f]+)>`).exec(r.systemPrompt)?.[1];
+    if (nonce === undefined) return false;
+    const round = roundOf(r.sessionKey);
+    const needles =
+      r.role === "evaluator"
+        ? captured.checkOutputs.filter((o) => o.round === round).map((o) => o.text)
+        : r.role === "worker" && round > 1
+          ? [...captured.checkOutputs.filter((o) => o.round === round - 1).map((o) => o.text), ...captured.workerTexts]
+          : [];
+    for (const needle of needles.filter((n) => n !== "")) {
+      // A text that is not in this prompt at all is not this prompt's to fence.
+      if (!r.prompt.includes(needle)) continue;
+      if (!onlyInsideFence(r.prompt, nonce, needle)) return false;
+      if (r.role === "evaluator") evaluatorChecked++;
+      else workerChecked++;
+    }
+  }
+  return evaluatorChecked > 0 && workerChecked > 0;
 }
 
 const attr = (s: SpanRecord, key: string): unknown => (s.attributes as unknown as Record<string, unknown>)[key];
@@ -102,7 +161,7 @@ export function computeTrajectory(spans: SpanRecord[], sessions: string[], viola
   const evaluatorPromptClean =
     evaluatorPrompts.length > 0 && captured.workerTexts.length > 0 && !evaluatorPrompts.some((p) => captured.workerTexts.some((t) => p.includes(t)));
 
-  return { checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorPromptClean };
+  return { checksBeforeEvaluator, oneInvokeAgentPerSession, retryFollowsViolation, evaluatorPromptClean, untrustedTextFenced: untrustedTextFenced(captured) };
 }
 
 /** Thrown for a scenario name that does not exist, so the CLI can exit 2 rather than 1. */
@@ -145,6 +204,28 @@ async function makeRepo(scenario: Scenario): Promise<{ dir: string; base: string
   return { dir, base: await git(dir, ["rev-parse", "HEAD"]) };
 }
 
+/** Creates the branch the final merge goes into: the base commit plus one commit of `into_files`, then back on main. */
+async function makeIntoBranch(dir: string, merge: NonNullable<Scenario["merge"]>): Promise<void> {
+  await git(dir, ["checkout", "-q", "-b", merge.into]);
+  for (const [path, content] of Object.entries(merge.into_files)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), content, "utf8");
+  }
+  await git(dir, ["add", "-A"]);
+  await git(dir, ["commit", "-q", "-m", "scenario result branch"]);
+  await git(dir, ["checkout", "-q", "main"]);
+}
+
+/** Merges the finished run into `into` with the real mergeRun. A refusal (an exception) is reported, not thrown. */
+async function runMerge(dir: string, runId: string, into: string): Promise<NonNullable<ScenarioOutput["merge"]>> {
+  try {
+    const merged = await mergeRun({ repoDir: dir, runId, into });
+    return { status: merged.status, passed: merged.merge?.passed ?? null, error: null };
+  } catch (err) {
+    return { status: "refused", passed: null, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /** The worker's handoff summary, read from its worktree after the session; empty when there is none. */
 async function readHandoffSummary(cwd: string): Promise<string> {
   try {
@@ -177,7 +258,8 @@ async function runOnce(name: string, scenario: Scenario, makeBackend: () => Agen
   const { dir, base } = await makeRepo(scenario);
   try {
     const sessions: string[] = [];
-    const captured: Captured = { requests: [], workerTexts: [] };
+    const captured: Captured = { requests: [], workerTexts: [], checkOutputs: [] };
+    if (scenario.merge) await makeIntoBranch(dir, scenario.merge);
     const tracer = createMemoryTracer();
     const summary = await runBuild({
       repoDir: dir,
@@ -190,6 +272,8 @@ async function runOnce(name: string, scenario: Scenario, makeBackend: () => Agen
     await tracer.flush();
     const trace = validateTraceLines(tracer.lines());
     const violations = summary.rounds.flatMap((r) => r.violations);
+    for (const r of summary.rounds) for (const c of r.checks) captured.checkOutputs.push({ round: r.round, text: c.outputTail.trim() });
+    const merge = scenario.merge ? await runMerge(dir, summary.runId, scenario.merge.into) : undefined;
 
     let unowned = false;
     if (scenario.forbidden.length > 0) {
@@ -211,6 +295,7 @@ async function runOnce(name: string, scenario: Scenario, makeBackend: () => Agen
       costUsd: Math.round(summary.totals.costUsd * 1e6) / 1e6,
       trace: { valid: trace.valid, errors: trace.errors, spans: trace.spans, orphans: trace.orphans, invokeAgent: trace.invokeAgent },
       trajectory: computeTrajectory(tracer.records(), sessions, violations, captured),
+      ...(merge ? { merge } : {}),
     };
   } finally {
     await rm(dir, { recursive: true, force: true });

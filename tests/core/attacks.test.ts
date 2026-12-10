@@ -46,8 +46,8 @@ beforeEach(async () => {
   git("commit", "-q", "-m", "base");
 });
 afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
-  await rm(scratch, { recursive: true, force: true });
+  await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function contract(checks = '  - { id: tests, description: t, run: "sh tests/check.sh", deliverables: [feat] }'): Contract {
@@ -396,7 +396,7 @@ describe("mergeRun's final checks", () => {
 });
 
 // Security review round 2: each attack now fails closed or has no effect.
-describe("round 2, C1: a forged commit-graph", () => {
+describe("a forged commit-graph", () => {
   it("stops the run when a worker writes a commit-graph, and nothing unowned reaches the integration branch", async () => {
     const backend = new FakeBackend({
       "worker:alpha:r1:s1": {
@@ -429,7 +429,7 @@ describe("round 2, C1: a forged commit-graph", () => {
   });
 });
 
-describe("round 2, H1 and M1: workers control file contents only, never history", () => {
+describe("workers control file contents only, never history", () => {
   const extraParentCommit = (cwd: string, parent: string): void => {
     // Commit the worktree's content with an extra parent and point the worker's branch at it.
     execFileSync("git", ["add", "-A"], { cwd });
@@ -518,7 +518,7 @@ describe("round 2, H1 and M1: workers control file contents only, never history"
   });
 });
 
-describe("round 2, H2: refs that shadow the run's branch names", () => {
+describe("refs that shadow the run's branch names", () => {
   it("a check that creates a tag named like the integration branch stops the run", async () => {
     const attack = `set -e
 ref=$(git for-each-ref --format='%(refname)' 'refs/heads/longrun/*/integration')
@@ -554,7 +554,7 @@ mkdir -p "$common/longrun/run1" && git rev-parse HEAD > "$common/longrun/run1/in
   });
 });
 
-describe("round 2, M2: secrets that escape a name denylist", () => {
+describe("secrets that escape a name denylist", () => {
   const planted: Record<string, string> = {
     DATABASE_URL: "postgres://admin:hunter2pw@db.internal:5432/prod",
     STRIPE_APIKEY: "sk_live_51Hplantedstripekey000",
@@ -595,7 +595,7 @@ describe("round 2, M2: secrets that escape a name denylist", () => {
   });
 });
 
-describe("round 2, L6: merge guards its own merge and checks", () => {
+describe("merge guards its own merge and checks", () => {
   it("a final check that plants a tag is an integrity failure of the merge", async () => {
     const checks = `  - id: tests
     description: t

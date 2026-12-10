@@ -1,6 +1,7 @@
 # Live proof runs: the harness and a solo agent on the demo goal, three runs each, with real model calls.
 # Triggered only by a push to the `proof-run` branch. Results are committed back to that branch under proof/.
-# Spend is bounded and the comparison is fair: 3 harness runs and 3 solo runs, each capped at $2.50.
+# Spend is bounded and both arms get the same cap: 3 harness runs and 3 solo runs, each capped at $2.50
+# (in the harness arm the cap covers planning too).
 #
 # Two jobs, so that model agents never run next to a write token:
 #   run      read-only token, no persisted credentials, holds ANTHROPIC_API_KEY, uploads proof/ as an artifact.
@@ -27,7 +28,7 @@ jobs:
     env:
       CI: "1"
       # Exact version, so a new release cannot change what runs with the API key.
-      CLAUDE_CODE_VERSION: "2.1.337"
+      CLAUDE_CODE_VERSION: "2.1.341"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -45,6 +46,12 @@ jobs:
       - name: Install the Claude Code CLI
         run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
+      # The isolation the docs claim was checked against this Claude Code version; check it again here,
+      # before any paid session. It needs no key: it talks to a local fake API.
+      - name: Verify agent isolation
+        id: verify
+        run: node scripts/verify-claude-isolation.ts "$(command -v claude)"
+
       - name: Set git identity
         run: |
           git config user.name "longrun proof run"
@@ -59,7 +66,9 @@ jobs:
       - name: Solo runs (3, one agent, no planner, no evaluator)
         # The same $2.50 per-run cap as the harness arm, so neither arm has a bigger budget.
         id: solo
-        if: always()
+        # Run even if the harness arm failed, but never if the isolation check failed: no model
+        # session may start on a Claude Code that did not pass it.
+        if: always() && steps.verify.outcome == 'success'
         run: node scripts/solo-run.ts --runs 3 --backend cli --max-budget-usd 2.5 --out proof/
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

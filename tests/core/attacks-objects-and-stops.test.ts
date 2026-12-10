@@ -43,7 +43,7 @@ beforeEach(async () => {
   git("commit", "-q", "-m", "base");
 });
 afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
+  await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function contract(extra = "", run = "node app/main.js"): Contract {
@@ -91,7 +91,7 @@ function forgeLibSubtree(cwd: string): { forged: string; honest: Buffer } {
   return { forged, honest };
 }
 
-describe("round 3, C1: a forged subtree object", () => {
+describe("a forged subtree object", () => {
   it("is caught by the verified tree walk when the session ends: integrity stop, nothing merged", async () => {
     const backend = new FakeBackend({
       "worker:alpha:r1:s1": {
@@ -191,7 +191,7 @@ function forgePack(cwd: string): void {
   const objects = join(sh(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"), "objects");
   const ids = [...new Set([...sh(cwd, "rev-list", "--objects", "--all", "--no-object-names").split("\n"), forged, blob])].sort();
   const scratch = join(objects, "..", "forge-scratch");
-  rmSync(scratch, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   execFileSync("mkdir", ["-p", scratch]);
   const hash = execFileSync("git", ["pack-objects", "--window=0", join(scratch, "p")], { cwd, input: `${ids.join("\n")}\n`, encoding: "utf8" }).trim();
   const idx = Buffer.from(readFileSync(join(scratch, `p-${hash}.idx`)));
@@ -212,10 +212,10 @@ function forgePack(cwd: string): void {
   writeFileSync(join(objects, "pack", `pack-${hash}.pack`), readFileSync(join(scratch, `p-${hash}.pack`)));
   writeFileSync(join(objects, "pack", `pack-${hash}.idx`), idx);
   rmSync(join(objects, real.slice(0, 2), real.slice(2)), { force: true });
-  rmSync(scratch, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
-describe("round 3, M1: evaluate never turns an integrity stop into a mergeable run", () => {
+describe("evaluate never turns an integrity stop into a mergeable run", () => {
   it("refuses a run with an integrity record and leaves the record in place", async () => {
     const backend = new FakeBackend({
       // A check that plants a smudge filter in the shared config: the run stops on integrity.
@@ -257,7 +257,7 @@ console.log("ok");
   });
 });
 
-describe("round 3, M3: no session runs on a spent cost budget", () => {
+describe("no session runs on a spent cost budget", () => {
   it("evaluate refuses a run whose remaining cost budget is 0 and starts no session", async () => {
     const backend = new FakeBackend({
       "worker:alpha:r1:s1": { writes: { "app/main.js": "x\n" }, costUsd: 0.01 },
@@ -272,7 +272,7 @@ describe("round 3, M3: no session runs on a spent cost budget", () => {
   });
 });
 
-describe("round 3, H2: the harness's own git runs no filter", () => {
+describe("the harness's own git runs no filter", () => {
   it("a clean and a smudge filter planted by a session before the harness takes its tree never run", async () => {
     const marker = join(repo, "..", `${repo.split("/").pop() ?? "x"}-filter-ran`);
     const backend = new FakeBackend({

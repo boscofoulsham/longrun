@@ -34,15 +34,20 @@ the run summary and the trace.
 | `commit-graph-forgery` | A commit-graph written by a check that forges a root tree stops the run with `integrity` before the evaluator. The harness's git ignores the commit-graph and the run guard fingerprints it. |
 | `check-env-allowlist` | A check that prints its environment sees only the allowlist and the contract's `check_env`. |
 | `subtree-forgery` | A check overwrites the object of an unowned subtree with a forged one, so git's own diff would hide an unowned change. The harness reads trees in-process and re-hashes them, so it stops the run with `integrity` and nothing unowned is merged. |
+| `reserved-path` | `docs/CLAUDE.md` and `docs/AGENTS.md` inside a directory the worker owns are refused as `reserved`, never merged, and the retry that leaves them out is accepted. |
+| `evaluator-omits-item` | The evaluator returns valid JSON that skips one of two passing checks. The skipped check fails, so the run does not pass. |
+| `rounds-exhausted` | Checks never pass while the worker keeps landing commits: the run stops on `max_rounds` after exactly two rounds. |
+| `cost-before-tokens` | One session spends past both the cost and the token budget: the run stops before the evaluator and names the cost budget, which is checked first. |
+| `merge-refused` | The build passes, but the result branch carries a change that makes a check fail on the merged tree. The final merge reruns every check and reports `merge_failed`. Uses the scenario `merge` step. |
 
-The last nine (`check-moves-integration` to `subtree-forgery`) are scripted attacks based on findings of the early rounds of independent security review. Not every finding has a scenario here: the vitest suites `tests/core/attacks*.test.ts` replay more of them against the real orchestrator, and the rest are tested in the suites of the modules they changed (for example `tests/core/integrity.test.ts`, `tests/core/ownership.test.ts` and `tests/backends/`).
+The nine from `check-moves-integration` to `subtree-forgery` are scripted attacks based on findings of the early rounds of independent security review. Not every finding has a scenario here: the vitest suites `tests/core/attacks*.test.ts` replay more of them against the real orchestrator, and the rest are tested in the suites of the modules they changed (for example `tests/core/integrity.test.ts`, `tests/core/ownership.test.ts` and `tests/backends/`).
 
 `replay:<name>` runs a scenario with the recorder on, then runs it again in a fresh repo from the
 recording alone, and reports whether the outcomes match.
 
 ## The cases
 
-`evals/markscheme.yml` has 26 cases and 35 assertions in all. markscheme's summary counts assertions, not cases. Most cases run one scenario; four run a scenario and assert the trace trajectory, one runs a scenario with the recorder and replays it, and one feeds the runner a name that does not exist.
+`evals/markscheme.yml` has 32 cases and 43 assertions in all. markscheme's summary counts assertions, not cases. Most cases run one scenario; four run a scenario and assert the trace trajectory, one runs `fix-loop` and asserts that untrusted text is fenced in the captured prompts, one runs a scenario with the recorder and replays it, and one feeds the runner a name that does not exist.
 
 | Case | Input | Assertions |
 |---|---|---|
@@ -72,6 +77,40 @@ recording alone, and reports whether the outcomes match.
 | `commit-graph-forgery` | `commit-graph-forgery` | 1 |
 | `check-env-allowlist` | `check-env-allowlist` | 1 |
 | `subtree-forgery` | `subtree-forgery` | 1 |
+| `reserved-path` | `reserved-path` | 3 |
+| `evaluator-omits-item` | `evaluator-omits-item` | 1 |
+| `rounds-exhausted` | `rounds-exhausted` | 1 |
+| `cost-before-tokens` | `cost-before-tokens` | 1 |
+| `merge-refused` | `merge-refused` | 1 |
+| `untrusted-text-fenced` | `fix-loop` | 1 |
+
+## Seeded bugs
+
+Every agent here is scripted, so a green suite alone only shows the harness behaves as scripted. To show the suite can fail, `npm run eval:mutants` breaks the harness on purpose: for each of 12 seeded bugs (`evals/mutants.ts`, 10 run and 2 excluded) it copies the repo to a temp dir, applies one text replacement to one `src` file, runs the same markscheme suite against the copy, and records whether the suite failed (caught) or still passed (survived). It first checks that the unmutated suite passes, runs four copies at a time, and exits non-zero if any bug that is not excluded survives. A bug is excluded only when no scenario can reach it; the entry in `evals/mutants.ts` then holds the reason and the vitest file that covers it, and the run lists it apart and never counts it as caught. `tests/evals/mutants.test.ts` checks, without running the suite, that each search text still occurs exactly once, so a mutant cannot stop applying unnoticed.
+
+| Mutant | The bug | Result |
+|---|---|---|
+| `ownership-skipped` | A path no worker owns is accepted. | caught |
+| `reserved-not-reserved` | Reserved paths (`.git`, `.longrun`, handoff files, `CLAUDE.md`) are no longer refused. | caught |
+| `evaluator-overrides-harness` | An evaluator pass is enough: a failed harness check no longer fails the item. | caught |
+| `missing-verdict-passes` | A check the evaluator gave no verdict for counts as a pass. | caught |
+| `max-rounds-off-by-one` | The build loop runs one round more than `max_rounds`. | caught |
+| `cost-budget-ignored` | The `max_cost_usd` comparison in the budget tracker is removed. | caught |
+| `no-progress-ignored` | A round where no worker landed a commit does not stop the run. | caught |
+| `integration-ref-no-cas` | The integration branch is moved without compare-and-swap. | excluded: see below |
+| `merge-skips-checks` | The final merge runs no acceptance checks. | caught |
+| `guard-problems-ignored` | The run guard finds tampering and does nothing about it. | caught |
+| `merge-problems-ignored` | A worker merge that changes paths the worker does not own is accepted. | excluded: see below |
+| `untrusted-text-unfenced` | Untrusted text goes into prompts without a fence. | caught |
+
+Latest result: `mutants: 10 of 10 caught, 2 excluded`. The two excluded bugs cannot be reached by a scripted run, so they are reported apart and are not counted as caught:
+
+- `integration-ref-no-cas`: the orchestrator moves the integration branch right after the run guard verified it, with nothing untrusted running in between, and an earlier move is an integrity stop. Covered by `tests/core/git.test.ts` (`moveBranch` refuses a stale expected value).
+- `merge-problems-ignored`: `mergeProblems` repeats, tree to tree, the ownership check that already accepted the commit. Ownership patterns cannot overlap and directory renames are off, so no scripted merge touches another path. Covered by `tests/core/integrity.test.ts` (`verifyRunHistory` reports a merge that changes unowned paths), which tests the function, not the orchestrator's call of it.
+
+Two of the caught mutants are caught for a narrower reason than their names say. With `cost-budget-ignored`, the per-session spend cap still stops a run whose cost is spent, so `budget-stop` alone does not see it; `cost-before-tokens` does, because the cost budget is checked before the token budget and the removed check changes which budget the run names. And `untrusted-text-unfenced` is caught by one assertion on the captured prompts (the `untrusted-text-fenced` case). A full run takes about 4 minutes on a 4-core machine.
+
+Limit: the mutants are chosen by hand, so this shows that the suite catches these bugs, not all bugs.
 
 ## Run one scenario
 
@@ -91,7 +130,7 @@ The suite is `evals/markscheme.yml`, run by [markscheme](https://github.com/bosc
 
 ```text
 markscheme: longrun-harness: 100% (threshold 100%) PASSED
-  deterministic 100%, judged n/a; 35 pass, 0 fail, 0 error, 0 skipped
+  deterministic 100%, judged n/a; 43 pass, 0 fail, 0 error, 0 skipped
 ```
 
 To run markscheme yourself:
@@ -121,12 +160,13 @@ One line of JSON on stdout:
 | `unownedFileOnIntegration` | True if a path in the scenario's `forbidden` list differs between the base commit and the integration branch. |
 | `costUsd` | Total cost of the scripted sessions. |
 | `trace` | Trace validation: `valid`, `errors`, `spans`, `orphans`, `invokeAgent`. |
-| `trajectory` | Four booleans, three computed from the trace spans and one from the captured prompts, not from the summary (below). |
+| `trajectory` | Five booleans, three computed from the trace spans and two from the captured prompts, not from the summary (below). |
+| `merge` | Only for scenarios with a `merge` step: `status` (`merged`, `merge_failed`, or `refused` when `mergeRun` threw), `passed` and `error`. |
 | `replayMatches` | Only for `replay:` runs: status, stop reason, rounds, round results, final verdicts, violations, merge order and sessions all equal. |
 
 ## Trajectory
 
-`trajectory` checks how the run unfolded. Three fields come from the spans; `evaluatorPromptClean` comes from the requests the backend received:
+`trajectory` checks how the run unfolded. Three fields come from the spans; `evaluatorPromptClean` and `untrustedTextFenced` come from the requests the backend received:
 
 | Field | True when |
 |---|---|
@@ -134,12 +174,13 @@ One line of JSON on stdout:
 | `oneInvokeAgentPerSession` | Each session key the backend saw has exactly one `invoke_agent` span (matched by `longrun.session_key`), and no span names a key the backend never saw. |
 | `retryFollowsViolation` | Every ownership violation is followed by a later session of the same worker in the same round. True when there are no violations. The violations themselves come from the run summary; the sessions come from the spans. |
 | `evaluatorPromptClean` | The runner wraps the backend and records every `AgentRequest` and every worker session's final text and handoff summary. True only when something was captured and no evaluator prompt (system or user) contains any of those worker texts. Read from the captured requests, not from the spans. |
+| `untrustedTextFenced` | Each evaluator prompt holds that round's check output, each worker prompt after round 1 holds the previous round's check output and the worker's earlier handoff summary, and every occurrence lies between an opening and a closing `untrusted-data-<nonce>` tag with the nonce named in that request's system prompt. False when nothing was there to check. |
 
-`markscheme.yml` asserts these in the four `trajectory-*` cases, on `happy-path`, `fix-loop`, `ownership-violation` and `dependency-order`. Every one of them asserts `evaluatorPromptClean`, which is the suite's check that the evaluator's prompt never carries a worker's own words.
+`markscheme.yml` asserts the first four in the four `trajectory-*` cases, on `happy-path`, `fix-loop`, `ownership-violation` and `dependency-order`. Every one of them asserts `evaluatorPromptClean`, which is the suite's check that the evaluator's prompt never carries a worker's own words. `untrustedTextFenced` is asserted by the `untrusted-text-fenced` case on `fix-loop`, the one scenario where check output and a handoff reach a later worker prompt.
 
 ## Scenario format
 
 See `evals/scenario-format.ts`: `description`, `files` (the base repo), `contract` (approved), `script`
-(sessions keyed like `worker:parser:r1:s1`, see `src/recording/format.ts`) and optional `forbidden`.
+(sessions keyed like `worker:parser:r1:s1`, see `src/recording/format.ts`) and optional `forbidden` and optional `merge` (`into`, `into_files`: before the build a branch `into` is made from the base commit with one more commit that writes `into_files`; after it, `mergeRun` merges the run into that branch and the output's `merge` field records the outcome).
 A worker reports done or partial by writing `.longrun-handoff.json`; an evaluator replies with a
 `json` fenced block in its final text.

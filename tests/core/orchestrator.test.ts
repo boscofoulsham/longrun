@@ -33,7 +33,7 @@ beforeEach(async () => {
   git("commit", "-q", "-m", "base");
 });
 afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
+  await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function makeContract(opts: { budgets?: string; cliDependsOnParser?: boolean; status?: "approved" | "draft"; extra?: string } = {}): Contract {
@@ -777,6 +777,7 @@ describe("interrupts", () => {
 
   it("an abort during the checks stops before the evaluator, and the aborted check is not recorded as a verdict", async () => {
     const controller = new AbortController();
+    const slowStarted = join(await mkdtemp(join(tmpdir(), "longrun-slow-")), "started");
     const backend = new FakeBackend({
       "worker:parser:r1:s1": ok("src/parser.txt"),
       "evaluator:r1:s1": verdicts({ slow: "pass", never: "pass" }),
@@ -788,21 +789,34 @@ status: approved
 deliverables:
   - { id: parser, description: d, owner: parser }
 checks:
-  - { id: slow, description: s, run: "sleep 20", deliverables: [parser] }
+  - { id: slow, description: s, run: "touch ${JSON.stringify(slowStarted).slice(1, -1)}; sleep 20", deliverables: [parser] }
   - { id: never, description: n, run: "true", deliverables: [parser] }
 workers:
   - { id: parser, role: p, owns: ["src/parser.txt"], brief: b }
 `);
-    const started = Date.now();
-    setTimeout(() => controller.abort(), 1500);
-    const { summary } = await build(backend, contract, { signal: controller.signal });
+    // Abort once the slow check has really started, not after a fixed delay that a busy machine can outrun.
+    let abortedAt = 0;
+    const poll = setInterval(() => {
+      if (existsSync(slowStarted)) {
+        clearInterval(poll);
+        abortedAt = Date.now();
+        controller.abort();
+      }
+    }, 20);
+    let summary: RunSummary;
+    try {
+      ({ summary } = await build(backend, contract, { signal: controller.signal }));
+    } finally {
+      clearInterval(poll);
+    }
     expect(backend.keys()).toEqual(["worker:parser:r1:s1"]);
-    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(abortedAt).toBeGreaterThan(0);
+    expect(Date.now() - abortedAt).toBeLessThan(10_000);
     expect(summary).toMatchObject({ status: "failed", stopReason: "interrupted" });
     expect(summary.rounds[0]?.checks.map((c) => c.checkId)).toEqual(["slow"]);
     expect(summary.rounds[0]?.verdicts).toEqual([]);
     expect(worktreeCount()).toBe(1);
-  }, 20_000);
+  }, 60_000);
 
   it("an interrupted merge throws without recording a result", async () => {
     const backend = new FakeBackend({
@@ -828,7 +842,7 @@ workers:
   });
 });
 
-describe("round 3 review: budgets, conflicts and worker commands", () => {
+describe("budgets, conflicts and worker commands", () => {
   const dfContract = () =>
     parseContract(`
 version: 1

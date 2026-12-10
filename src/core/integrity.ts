@@ -4,13 +4,15 @@
 // The harness cannot stop that without a container, but it can notice: it keeps what it expects in
 // memory, compares after every untrusted step, and stops the run (fail closed) on any difference.
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readFile, readdir, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Contract, Worker } from "../contract/schema.ts";
 import { GitError, LONGRUN_EMAIL, LONGRUN_NAME, ObjectIntegrityError, assertNotOption, assertSha, changedTreePaths, git, gitOk, readCommit, treePaths, verifiedTree } from "./git.ts";
 import { exists, json, writeAtomic } from "./fs.ts";
 import { checkOwnership } from "./ownership.ts";
+import { assertRuleSafeConfigDir } from "../backends/tools.ts";
 import { mergeTree } from "./worktree.ts";
 
 /** Something an untrusted step could change did change. `problems` says what, one line each. */
@@ -54,7 +56,11 @@ async function fingerprint(path: string, depth = 0): Promise<string> {
   }
   try {
     if (st.isSymbolicLink()) return `symlink:${await readlink(path)}`;
-    if (st.isFile()) return `file:${st.mode.toString(8)}:${sha256(await readFile(path))}`;
+    if (st.isFile()) {
+      // Opened without following links or blocking: a FIFO swapped in after lstat is not read.
+      const opened = await openRegular(path, false);
+      return opened.kind === "file" ? `file:${opened.mode.toString(8)}:${sha256(opened.data)}` : `other:${st.mode.toString(8)}`;
+    }
     if (st.isDirectory()) {
       if (depth > 0) return "dir";
       const names = (await readdir(path)).sort();
@@ -212,38 +218,109 @@ async function allRefs(repoDir: string): Promise<Map<string, string>> {
 const ABSENT = "absent";
 
 /**
- * The user-level Claude Code files that every later session of the run loads: instructions (CLAUDE.md
- * and the files it imports) and settings, whose hooks run commands. Check code runs with the user's
- * HOME and can write them; an evaluator started after that check would then load them. Watched so that
- * such a change stops the run before the next session starts. Other user-level files (rules, skills,
- * agents, commands, auto memory, plugins) are not watched; SECURITY.md says so.
+ * The user-level Claude Code files that every later session of the run loads, checked with Claude Code
+ * 2.1.340 and 2.1.341 in a throwaway HOME: settings.json (its apiKeyHelper still runs a command and its
+ * `env` reaches every session), CLAUDE.md and the files it imports, and every file under rules/ (any
+ * depth, and their imports). Check code runs with the user's HOME and can write them; an evaluator
+ * started after that check would then load them. Watched so that such a change stops the run before the
+ * next session starts. Hooks, auto memory and output styles are switched off in every session
+ * (sessionSettings in backends/tools.ts), so the scripts hooks name, the memory directories and
+ * output-styles/ are not watched. Skills, agents, commands, plugins, managed settings, .claude.json and
+ * .credentials.json are not watched either; SECURITY.md says so.
  */
 const USER_SETTINGS = "settings.json";
 const USER_INSTRUCTIONS = "CLAUDE.md";
+const USER_RULES = "rules";
 
 /**
- * Like fingerprint, but a symlink also carries its real path and the fingerprint of what it points at.
- * Dotfile managers often make ~/.claude/settings.json or CLAUDE.md a link, and Claude Code reads through
- * it, so a change to the target must show up as well as a change to the link.
+ * The largest user-level Claude Code file the guard hashes, and so the largest instruction file it
+ * searches for imports. Claude Code loads imports from anywhere in a file, so a larger file is not
+ * skimmed: it is a guard problem when the snapshot is taken (and at every check after), and the run does
+ * not start. A real CLAUDE.md, rule or settings.json is far smaller.
  */
-async function fingerprintThroughLinks(path: string): Promise<string> {
-  let link;
+export const MAX_INSTRUCTION_BYTES = 1024 * 1024;
+/** The most files the guard walks under rules/ (settings.json and CLAUDE.md are not counted); more is a guard problem, not a silent skip. */
+export const MAX_TREE_FILES = 10_000;
+/** How many directory levels under rules/ the guard walks; deeper is a guard problem too. */
+export const MAX_TREE_DEPTH = 16;
+
+/** One opened file, read without blocking and without trusting the name: what fstat says about the opened file. */
+type Opened = { kind: "file"; mode: number; data: Buffer } | { kind: "other"; mode: number } | { kind: "large"; size: number };
+
+/**
+ * Opens path for reading with O_NONBLOCK, so a FIFO or a device cannot hang the guard, and with
+ * O_NOFOLLOW unless follow is set, so a symlink swapped in after lstat fails to open instead of being
+ * read. What is read is decided by fstat on the opened file: a non-regular file is not read, and a
+ * regular file larger than cap (when given) is not read either. Throws what open throws.
+ */
+async function openRegular(path: string, follow: boolean, cap?: number): Promise<Opened> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | (follow ? 0 : constants.O_NOFOLLOW));
   try {
-    if (!(await lstat(path)).isSymbolicLink()) return fingerprint(path);
-    link = await readlink(path);
-  } catch {
-    return fingerprint(path);
-  }
-  try {
-    const real = await realpath(path);
-    return `symlink:${link}:${real}:${await fingerprint(real)}`;
-  } catch (err) {
-    return `symlink:${link}:${(err as NodeJS.ErrnoException).code === "ENOENT" ? "dangling" : "unreadable"}`;
+    const st = await handle.stat();
+    if (!st.isFile()) return { kind: "other", mode: st.mode };
+    if (cap !== undefined && st.size > cap) return { kind: "large", size: st.size };
+    const data = await handle.readFile();
+    if (cap !== undefined && data.length > cap) return { kind: "large", size: data.length };
+    return { kind: "file", mode: st.mode, data };
+  } finally {
+    await handle.close();
   }
 }
 
+/** One watched Claude Code file: its fingerprint, and its text when it is a regular file the guard read. */
+interface ClaudeFile {
+  fp: string;
+  /** The file's content, for the import search; absent for anything that is not a regular file within the cap. */
+  text?: string;
+  /** The real path of what was read, which relative imports resolve from. */
+  real?: string;
+}
+
 /**
- * How many import hops from ~/.claude/CLAUDE.md are followed. Claude Code 2.1.340 loads files up to four
+ * Fingerprints one user-level Claude Code file. A symlink carries its target text, its real path and the
+ * fingerprint of what it points at: dotfile managers often make ~/.claude/settings.json or CLAUDE.md a
+ * link, and Claude Code reads through it, so a change to the target must show up as well as a change to
+ * the link. A file over MAX_INSTRUCTION_BYTES is added to problems.
+ */
+async function claudeFile(path: string, problems: string[]): Promise<ClaudeFile> {
+  let st;
+  try {
+    st = await lstat(path);
+  } catch (err) {
+    return { fp: (err as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable" };
+  }
+  if (st.isDirectory()) return { fp: await fingerprint(path) };
+  let prefix = "";
+  let real = path;
+  const follow = st.isSymbolicLink();
+  if (follow) {
+    let link;
+    try {
+      link = await readlink(path);
+      real = await realpath(path);
+    } catch (err) {
+      return { fp: `symlink:${link ?? ""}:${(err as NodeJS.ErrnoException).code === "ENOENT" ? "dangling" : "unreadable"}` };
+    }
+    prefix = `symlink:${link}:${real}:`;
+  }
+  let opened: Opened;
+  try {
+    opened = await openRegular(path, follow, MAX_INSTRUCTION_BYTES);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    // A symlink that appeared after lstat is refused by O_NOFOLLOW (ELOOP); it shows as a change.
+    return { fp: `${prefix}${code === "ENOENT" ? "absent" : code === "EISDIR" ? "dir" : "unreadable"}` };
+  }
+  if (opened.kind === "other") return { fp: `${prefix}other:${opened.mode.toString(8)}` };
+  if (opened.kind === "large") {
+    problems.push(`${path} is larger than ${MAX_INSTRUCTION_BYTES} bytes: the guard does not hash or search a file that large (Claude Code loads imports from anywhere in it); make it smaller`);
+    return { fp: `${prefix}large:${opened.size}` };
+  }
+  return { fp: `${prefix}file:${opened.mode.toString(8)}:${sha256(opened.data)}`, text: opened.data.toString("utf8"), real };
+}
+
+/**
+ * How many import hops from ~/.claude/CLAUDE.md are followed. Claude Code 2.1.340 and 2.1.341 load files up to four
  * hops away (checked with scripts in a throwaway HOME); one more is followed here in case a release
  * allows five, as its documentation says.
  */
@@ -255,16 +332,22 @@ const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
 
 /**
  * The paths a CLAUDE.md-style file imports, resolved as Claude Code resolves them: `~/` from the home
- * directory, absolute as is, anything else from the directory of the importing file's real path. This
- * errs towards watching more: it does not skip imports inside code spans, code blocks or HTML comments,
- * which Claude Code ignores, and it keeps both the path as written and the path with trailing
- * punctuation dropped.
+ * directory, absolute as is, anything else from the directory of the importing file's real path. Each
+ * import yields several candidates, so the guard watches every file Claude Code could have meant: the
+ * path as written, with trailing punctuation dropped, and cut at the first `#` or `?` (Claude Code loads
+ * `@notes.md#section` as notes.md). It does not skip imports inside code spans, code blocks or HTML
+ * comments, which Claude Code ignores. The extra candidates are only ever more paths to watch.
  */
 export function importedPaths(text: string, importerRealPath: string, home: string): string[] {
   const out = new Set<string>();
   for (const m of text.matchAll(IMPORT)) {
     const raw = (m[1] as string).replace(/\\ /g, " ");
-    for (const p of new Set([raw, raw.replace(TRAILING_PUNCTUATION, "")])) {
+    const candidates = new Set<string>();
+    for (const p of [raw, raw.split("#")[0] as string, raw.split("?")[0] as string, raw.split(/[#?]/)[0] as string]) {
+      candidates.add(p);
+      candidates.add(p.replace(TRAILING_PUNCTUATION, ""));
+    }
+    for (const p of candidates) {
       if (p === "" || p === "~") continue;
       out.add(p.startsWith("~/") ? join(home, p.slice(2)) : resolve(dirname(importerRealPath), p));
     }
@@ -272,47 +355,133 @@ export function importedPaths(text: string, importerRealPath: string, home: stri
   return [...out];
 }
 
-/**
- * At most this much of an instruction file is searched for imports, so a huge file cannot stall the guard.
- * An import past the first megabyte of a file is not watched (the file itself still is).
- */
-const MAX_INSTRUCTION_BYTES = 1024 * 1024;
+interface ClaudeFiles {
+  /** Fingerprint by absolute path. */
+  files: Map<string, string>;
+  /** What the guard could not watch in full; non-empty means it cannot vouch for these files. */
+  problems: string[];
+}
+
+/** State of one walk under rules/. */
+interface Walk {
+  files: Map<string, string>;
+  /** Text of each regular .md file found, by path, for the import search. */
+  md: Map<string, ClaudeFile>;
+  problems: string[];
+  seen: Set<string>;
+  /** Files counted so far against MAX_TREE_FILES. */
+  count: number;
+  /** Set once MAX_TREE_FILES is passed: the walk stops there. */
+  full: boolean;
+}
 
 /**
- * Fingerprints the user's settings.json and CLAUDE.md, through symlinks, and every file CLAUDE.md
- * imports, transitively up to MAX_IMPORT_HOPS hops. A missing import is recorded as absent, so creating
- * it later shows up too.
+ * Adds every file under dir (following symlinked files and directories, as Claude Code reads through
+ * them) to the walk's files, keyed by its path under dir. Empty directories leave no trace, so Claude
+ * Code creating one is not a change.
  */
-async function userClaudeFiles(claudeDir: string, home: string): Promise<Map<string, string>> {
+async function walkTree(dir: string, w: Walk, depth = 0): Promise<void> {
+  let names: string[];
+  try {
+    const real = await realpath(dir);
+    if (w.seen.has(real)) return;
+    w.seen.add(real);
+    names = (await readdir(dir)).sort();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") w.files.set(dir, "unreadable");
+    return;
+  }
+  for (const name of names) {
+    if (w.full) return;
+    const path = join(dir, name);
+    let isDir = false;
+    try {
+      isDir = (await stat(path)).isDirectory();
+    } catch {
+      // A dangling link or an unreadable entry: fingerprinted as a file below, so it shows as such.
+    }
+    if (isDir) {
+      if (depth + 1 > MAX_TREE_DEPTH) {
+        w.problems.push(`${path} is nested more than ${MAX_TREE_DEPTH} directories deep: the guard does not watch that deep`);
+        continue;
+      }
+      await walkTree(path, w, depth + 1);
+      continue;
+    }
+    if (w.count >= MAX_TREE_FILES) {
+      w.full = true;
+      w.problems.push(`more than ${MAX_TREE_FILES} files under ${dir.split(`${sep}${USER_RULES}`)[0]}${sep}${USER_RULES}: the guard does not watch that many`);
+      return;
+    }
+    w.count++;
+    const f = await claudeFile(path, w.problems);
+    w.files.set(path, f.fp);
+    if (name.endsWith(".md")) w.md.set(path, f);
+  }
+}
+
+/**
+ * Fingerprints the user's settings.json, CLAUDE.md and every file under rules/ (through symlinks), and
+ * every file CLAUDE.md or a rules file imports, transitively up to MAX_IMPORT_HOPS hops. A missing import
+ * is recorded as absent, so creating it later shows up too. Imports are searched in the same bytes that
+ * were hashed.
+ */
+async function userClaudeFiles(claudeDir: string, home: string): Promise<ClaudeFiles> {
   const out = new Map<string, string>();
+  const problems: string[] = [];
   const settings = join(claudeDir, USER_SETTINGS);
-  out.set(settings, await fingerprintThroughLinks(settings));
-  let frontier = [join(claudeDir, USER_INSTRUCTIONS)];
+  out.set(settings, (await claudeFile(settings, problems)).fp);
+  const walk: Walk = { files: out, md: new Map(), problems, seen: new Set(), count: 0, full: false };
+  await walkTree(join(claudeDir, USER_RULES), walk);
+
+  // Imports: rule files are already fingerprinted, but their imports are followed like CLAUDE.md's.
+  let frontier = [join(claudeDir, USER_INSTRUCTIONS), ...walk.md.keys()];
+  const scanned = new Set<string>();
   for (let hop = 0; hop <= MAX_IMPORT_HOPS && frontier.length > 0; hop++) {
     const next: string[] = [];
     for (const path of frontier) {
-      if (out.has(path)) continue;
-      out.set(path, await fingerprintThroughLinks(path));
-      if (hop === MAX_IMPORT_HOPS) continue;
-      try {
-        const real = await realpath(path);
-        const st = await stat(real);
-        if (!st.isFile()) continue;
-        const text = (await readFile(real)).subarray(0, MAX_INSTRUCTION_BYTES).toString("utf8");
-        next.push(...importedPaths(text, real, home));
-      } catch {
-        // Missing or unreadable: its fingerprint above already says so.
+      if (scanned.has(path)) continue;
+      scanned.add(path);
+      let f = walk.md.get(path);
+      if (f === undefined) {
+        f = await claudeFile(path, problems);
+        if (!out.has(path)) out.set(path, f.fp);
       }
+      if (hop < MAX_IMPORT_HOPS && f.text !== undefined && f.real !== undefined) next.push(...importedPaths(f.text, f.real, home));
     }
     frontier = next;
   }
-  return out;
+  return { files: out, problems: [...new Set(problems)] };
 }
 
-/** Claude Code's user config dir, as it resolves it: CLAUDE_CONFIG_DIR, else ~/.claude. */
+/**
+ * Claude Code's user config dir: CLAUDE_CONFIG_DIR, else ~/.claude. A relative CLAUDE_CONFIG_DIR (a
+ * literal `~` included) is refused: Claude Code resolves it against each session's own working
+ * directory, so it names a different directory per session, and none of them is the one the guard
+ * would watch. agentEnv refuses it for the same reason. So is one with glob characters, parentheses
+ * or a backslash, which the sessions' deny rules for it could not name (configDirDenials in
+ * backends/tools.ts): refusing here stops `build` before anything is made.
+ */
 export function userClaudeDir(env: NodeJS.ProcessEnv = process.env): string {
   const dir = env["CLAUDE_CONFIG_DIR"];
-  return dir !== undefined && dir !== "" ? resolve(dir) : join(homedir(), ".claude");
+  if (dir === undefined || dir === "") {
+    const home = homedir();
+    if (!isAbsolute(home)) {
+      throw new Error(
+        `HOME must be an absolute path, not ${JSON.stringify(home)}: Claude Code would resolve ~/.claude against each session's working directory.`,
+      );
+    }
+    return join(home, ".claude");
+  }
+  if (!isAbsolute(dir)) {
+    throw new Error(
+      `CLAUDE_CONFIG_DIR must be an absolute path, not ${JSON.stringify(dir)}: Claude Code would resolve it against each session's working directory, so sessions would load user settings and hooks from the repository they work in. Set it to an absolute path or unset it.`,
+    );
+  }
+  const out = resolve(dir);
+  assertRuleSafeConfigDir(out);
+  return out;
 }
 
 export interface RunGuardOptions {
@@ -371,8 +540,10 @@ export class RunGuard {
     const loose = await fingerprint(join(config.commonDir, "longrun"));
     const dir = opts.claudeDir ?? userClaudeDir();
     const home = opts.homeDir ?? homedir();
-    const files = await userClaudeFiles(dir, home);
-    return new RunGuard(repoDir, config, baseCommit, baseTree, refs, loose, opts.runId, { dir, home, files });
+    const claude = await userClaudeFiles(dir, home);
+    // Fail closed: a file the guard cannot watch in full would leave a way to change what sessions load.
+    if (claude.problems.length > 0) throw new IntegrityError("taking the guard snapshot", claude.problems);
+    return new RunGuard(repoDir, config, baseCommit, baseTree, refs, loose, opts.runId, { dir, home, files: claude.files });
   }
 
   /**
@@ -479,11 +650,12 @@ export class RunGuard {
     }
     // Recomputed whole, so an import added during the run shows up as well as a changed file.
     const claudeNow = await userClaudeFiles(this.#claudeDir, this.#homeDir);
-    for (const path of new Set([...this.#claudeFiles.keys(), ...claudeNow.keys()])) {
-      if (claudeNow.get(path) !== this.#claudeFiles.get(path)) {
-        problems.push(`${path} changed during the run: every later Claude Code session loads it (instructions, an import of ~/.claude/CLAUDE.md, or hooks that run commands); inspect it before running claude again`);
+    for (const path of new Set([...this.#claudeFiles.keys(), ...claudeNow.files.keys()])) {
+      if (claudeNow.files.get(path) !== this.#claudeFiles.get(path)) {
+        problems.push(`${path} changed during the run: every later Claude Code session loads it (settings, instructions, a rule or an import); inspect it before running claude again`);
       }
     }
+    problems.push(...claudeNow.problems);
     problems.push(...(await gitConfigChanges(this.config)));
     return problems;
   }

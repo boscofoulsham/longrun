@@ -66,13 +66,13 @@ async function main(): Promise<void> {
       "relay-label": { type: "string", default: "claude-sonnet-5-5 (Claude Code subagent via relay)" },
       model: { type: "string", default: DEFAULT_MODEL },
       out: { type: "string", default: "proof" },
-      "max-budget-usd": { type: "string", default: "1.5" },
+      "max-budget-usd": { type: "string", default: "2.5" },
       help: { type: "boolean", default: false },
     },
   });
   if (values.help) {
     process.stdout.write(
-      "usage: node scripts/solo-run.ts [--runs 3] [--backend cli|sdk|relay] [--model <id>] [--out proof/] [--max-budget-usd 1.5]\n" +
+      "usage: node scripts/solo-run.ts [--runs 3] [--backend cli|sdk|relay] [--model <id>] [--out proof/] [--max-budget-usd 2.5]\n" +
         "         [--relay-dir <dir>] [--relay-label <who answers>]\n" +
         "  --backend relay writes the session as a request under <relay-dir>/ for another agent to answer;\n" +
         "  cost is unreported and --max-budget-usd is not enforced under it.\n",

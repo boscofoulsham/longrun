@@ -378,3 +378,97 @@ cases:
             stopReason: { const: integrity }
             sessions: { const: ["worker:alpha:r1:s1", "evaluator:r1:s1", "worker:alpha:r2:s1"] }
             unownedFileOnIntegration: { const: false }
+
+  # Gaps found by the seeded-bug run (npm run eval:mutants): each case below fails on the mutant it was written for.
+  - id: reserved-path
+    input: reserved-path
+    assert:
+      - type: json-schema
+        name: a CLAUDE.md or AGENTS.md inside an owned directory is refused as reserved and never merged
+        value:
+          type: object
+          required: [status, violations, unownedFileOnIntegration]
+          properties:
+            status: { const: passed }
+            violations: { type: array, minItems: 1 }
+            unownedFileOnIntegration: { const: false }
+      - type: contains
+        value: '"reason":"reserved"'
+      - type: contains
+        name: the refused path is named
+        value: docs/CLAUDE.md
+
+  - id: evaluator-omits-item
+    input: evaluator-omits-item
+    assert:
+      - type: json-schema
+        name: a check the evaluator gave no verdict for fails, so the run does not pass
+        value:
+          type: object
+          required: [status, stopReason, final]
+          properties:
+            status: { const: failed }
+            stopReason: { const: max_rounds }
+            final:
+              type: object
+              required: [lib, note]
+              properties: { lib: { const: pass }, note: { const: fail } }
+
+  - id: rounds-exhausted
+    input: rounds-exhausted
+    assert:
+      - type: json-schema
+        name: a run that never passes stops on max_rounds after exactly two rounds
+        value:
+          type: object
+          required: [status, stopReason, rounds, sessions]
+          properties:
+            status: { const: failed }
+            stopReason: { const: max_rounds }
+            rounds: { const: 2 }
+            sessions: { const: ["worker:writer:r1:s1", "evaluator:r1:s1", "worker:writer:r2:s1", "evaluator:r2:s1"] }
+
+  - id: cost-before-tokens
+    input: cost-before-tokens
+    assert:
+      - type: json-schema
+        name: when the cost and token budgets are both spent, the run stops on cost, before the evaluator
+        value:
+          type: object
+          required: [status, stopReason, sessions]
+          properties:
+            status: { const: budget_exhausted }
+            stopReason: { const: budget_cost }
+            sessions: { const: ["worker:writer:r1:s1"] }
+
+  - id: merge-refused
+    input: merge-refused
+    assert:
+      - type: json-schema
+        name: the final merge reruns the checks on the merged result and reports merge_failed when one fails
+        value:
+          type: object
+          required: [status, merge]
+          properties:
+            status: { const: passed }
+            merge:
+              type: object
+              required: [status, passed]
+              properties:
+                status: { const: merge_failed }
+                passed: { const: false }
+
+  - id: untrusted-text-fenced
+    input: fix-loop
+    assert:
+      - type: json-schema
+        name: check output and a worker's earlier handoff reach the evaluator and worker prompts only inside the nonce fence
+        value:
+          type: object
+          required: [trajectory]
+          properties:
+            trajectory:
+              type: object
+              required: [untrustedTextFenced]
+              properties:
+                untrustedTextFenced: { const: true }

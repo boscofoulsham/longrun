@@ -8,55 +8,266 @@ Please report it privately with a GitHub private security advisory on this repos
 
 longrun runs coding agents and shell commands. Where the boundary sits:
 
-- **Enforced against agents acting through their tools.** An agent's file tools reach only its own working directory and its Bash tool runs only the allowed command prefixes (next points), ownership is checked on every commit, the harness's integrity checks run after every session and check, and every object reachable from the result is verified before anything is merged.
-- **Only detected, with a backstop, for code that deliberately attacks git or the harness while running on the same host.** Worker-written code that checks run (and anything an agent starts) has the user's permissions. Parallel sessions can race the guard, because it verifies between sessions and not during them. Forging objects in the object store is caught by the verified tree walk and `git fsck` before merge, not prevented. The final guard check and `git fsck` before `merge` moves its result branch run with no process the harness started still in its process groups; a process that left its group (`setsid`) or outlives the run is out of reach. SIGKILL of longrun leaves its sessions running.
+- **Enforced against agents acting through their tools.**
+  - An agent's file tools reach only its own working directory.
+  - Its Bash tool runs only the allowed command prefixes (see "Agents' tools stay in their working directory" below).
+  - Ownership is checked on every commit.
+  - The harness's integrity checks run after every session and check.
+  - Every object reachable from the result is verified before anything is merged.
+- **Only detected, with a backstop, for code that deliberately attacks git or the harness while running on the same host.**
+  - Worker-written code that checks run has the user's permissions, and so does anything an agent starts.
+  - Parallel sessions can race the guard, because it verifies between sessions and not during them.
+  - Forging objects in the object store is caught by the verified tree walk and `git fsck` before merge, not prevented.
+  - The final guard check and `git fsck` before `merge` moves its result branch run with no process the harness started still in its process groups.
+  - A process that left its group (`setsid`) or outlives the run is out of reach.
+  - SIGKILL of longrun leaves its sessions running.
 - **The real boundary for untrusted goals is a container or disposable VM with no credentials in it.**
 
-- **Ownership is enforced on commits.** A worker may only change the paths the approved contract gives it. The harness checks every worker commit and rejects unowned paths, reserved paths (the harness's own files, plus `.git`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` and `.claude` as a path segment at any depth, compared without case, in NFC and ignoring the invisible code points HFS+ ignores), symlinks, submodules and added paths that differ only in case or Unicode normalisation from an unowned path, or whose directories differ that way from a directory holding an unowned path (`.husky/post-checkout` next to an unowned `.Husky/`): they would collide on macOS and Windows. The case comparison is JavaScript lower-casing, not full Unicode case folding, so some pairs that a case-insensitive file system treats as equal (final sigma `ς` against `σ`, `ß` against `ss`) are not caught. The prompt is not the control; the git check is.
-- **Agents' tools stay in their working directory.** Each session's tool rules approve `Read(./**)`, plus `Edit(./**)` for workers, relative to the session's working directory (a worker's worktree, or the planner's or evaluator's checkout), and `Bash(<command>:*)` for each allowed command.
+The controls, one by one:
+
+- **Ownership is enforced on commits.** A worker may only change the paths the approved contract gives it. The harness checks every worker commit.
+  - It rejects unowned paths.
+  - It rejects reserved paths: the harness's own files, plus `.git`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` and `.claude` as a path segment at any depth. The comparison ignores case, uses NFC and ignores the invisible code points HFS+ ignores.
+  - It rejects symlinks and submodules.
+  - It rejects added paths that differ only in case or Unicode normalisation from an unowned path. It also rejects paths whose directories differ that way from a directory holding an unowned path, such as `.husky/post-checkout` next to an unowned `.Husky/`. They would collide on macOS and Windows.
+  - The case comparison is JavaScript lower-casing, not full Unicode case folding. Some pairs that a case-insensitive file system treats as equal are not caught: final sigma `ς` against `σ`, and `ß` against `ss`.
+  - The prompt is not the control; the git check is.
+- **Agents' tools stay in their working directory.** Each session's tool rules approve `Read(./**)`, plus `Edit(./**)` for workers.
+  - The rules are relative to the session's working directory: a worker's worktree, or the planner's or evaluator's checkout. Each allowed command also gets `Bash(<command>:*)`.
   - In Claude Code, `Read(...)` rules also govern Glob and Grep, and `Edit(...)` rules also govern Write.
-  - Sessions run with `--permission-mode dontAsk`, so whatever no rule approves is denied. `--tools` lists the only built-in tools that exist (Read, Glob, Grep, plus Write and Edit for workers, plus Bash when there are allowed commands), so NotebookEdit, the web tools, Task and the rest cannot be called.
-  - `scripts/verify-claude-isolation.ts` (below) checks this against Claude Code 2.1.340. For every outside step it requires the tool result to start with Claude Code's permission denial ("Permission to use Read has been denied", and so on), so the permission check is what refused it, not an earlier check. Refused that way: Read, Glob and Grep of `~/.ssh`, of the home directory and of `../outside`; Read and Write through a symlink inside the directory that points outside it; Write of new files in `../outside`, `~/.local/lib/python3.x/site-packages/*.pth`, `~/.config/systemd/user/`, `~/.ssh/authorized_keys`, `~/.claude/rules/`, a new `~/.claude/CLAUDE.md`, a new `~/.claude/settings.json`, a new `CLAUDE.md` in the parent directory and `/var/tmp`; an Edit that would create a file in `../outside`; a Bash command outside the allowed prefixes, and a compound command such as `echo hi && touch /elsewhere`. Inside the directory everything works.
-  - The outside writes are all new files on purpose: Claude Code refuses a Write or Edit of an existing file the session has not read ("File has not been read yet") before it asks the rules, and Read outside is denied, so such a step would not show what the rule does.
-  - With the rules made bare again (`Read`, `Glob`, `Grep`, `Edit`, `Write`), the script fails on every Read, Glob and Grep outside, every Write outside except those under `~/.claude` and the one through the symlink, the Edit outside and the parent-directory `CLAUDE.md`. Claude Code refuses writes under `~/.claude` and that symlinked write on its own even then, so for those the script shows that Claude Code's permission check refuses them, not that longrun's rule is what does.
-  - A Bash prefix approves every argument that follows it, including options that read or write files elsewhere: with `git diff` allowed, `git diff --output=/elsewhere/file` writes outside the directory (shown in a later review). So the Bash limit is on which program runs, not on what it touches. Allow only narrow commands, such as `npm test` or `node --test`, and never bare `git`, `node`, `npx` or a command that takes an output path.
-  - The SDK backend passes the same `tools`, `allowedTools` and `permissionMode`; it was not run against a live SDK. Earlier versions used bare `Read`, `Write` and `Edit` rules, which approved every path on the machine.
-- **Worktrees are not a sandbox.** That confinement is Claude Code's permission check on its own tools, nothing more. Check commands and allowed commands run code the worker wrote (a test file, a build script), and that code can do anything the host user can: read `~/.ssh` and `~/.aws`, write outside the worktree (your home directory, a sibling's worktree, `~/.claude`), use the network, start processes. The edit profile, which allows commands such as `npm test`, is close to a shell for the same reason.
-- **Agents start with an allowlisted environment.** longrun starts the claude process with only `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `LC_*`, `TMPDIR`, `TZ`, the proxy and CA settings (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NODE_EXTRA_CA_CERTS`) and the Anthropic credentials (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`, the `CLAUDE_CODE_USE_*` flags). AWS, Google Cloud and Foundry variables pass only when the matching `CLAUDE_CODE_USE_*` flag is set. `GH_TOKEN`, `GITHUB_TOKEN`, other cloud keys, `OPENAI_API_KEY` and everything else are dropped. `ANTHROPIC_BASE_URL` from your environment is always dropped by the CLI (only code calling `createCliBackend` directly can pass it, through `extraEnv`), and the repository's settings cannot set it, because they are not loaded (next point). Two things outside the repository add to that environment: Claude Code sets its own variables for the tools it runs (`CLAUDECODE`, the session id and the like), and the `env` block of your own `~/.claude/settings.json` applies, including an `ANTHROPIC_BASE_URL` you put there yourself. The Anthropic credential itself is visible to the agent, so a worker can read it; use a key with a spend limit.
-- **Sessions load only your user settings, never the repository's.** Every `claude` invocation gets `--setting-sources user`, and the SDK backend sets `settingSources: ["user"]` explicitly. The repository's `.claude/settings.json` and `.claude/settings.local.json` are not loaded, so their hooks (a `SessionStart` hook would otherwise run inside the planner before you approve anything), `env`, permissions and MCP servers never apply. `--strict-mcp-config` keeps the repository's `.mcp.json` out as well.
-  - Claude Code ties discovery of project instruction files to the project source, so no `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` (which Claude Code reads where it finds no `CLAUDE.md`) or `.claude/rules` file in the repository, at its root, in a subdirectory or in a parent directory, reaches any session either.
-  - This is checked end to end by `scripts/verify-claude-isolation.ts`, a manual check that is not part of CI: run `node scripts/verify-claude-isolation.ts /path/to/claude` with a Claude Code install. It needs no key and no network (a fake key and a local fake Messages API), builds a throwaway HOME and a repository with a `SessionStart` hook, permissive permission rules, an `.mcp.json` server and `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules` and parent-directory instruction files, runs read, edit and check sessions through longrun's own CLI backend, and exits 1 if anything loads or any file tool reaches outside the working directory.
-  - With Claude Code 2.1.340 every expectation held; a control session of plain `claude -p` in the same repository ran the hook and sent those files to the model, so the check can see them.
-  - What still loads is yours and outside the repository. Seen in the requests with 2.1.340: `~/.claude/CLAUDE.md`, `~/.claude/rules/` and auto memory under `~/.claude/projects/<project>/memory/`; `~/.claude/settings.json` applies too (its hooks run in every session, the planner's included, and its `env` and permission rules apply).
-  - Managed policy settings (`managed-settings.json`, MDM or server-managed settings) are not one of the sources `--setting-sources` selects; Claude Code documents them as applying above every other level, so they apply to every session.
-  - User skills, subagents and commands (`~/.claude/skills`, `~/.claude/agents`, `~/.claude/commands`) were not sent to the model in a longrun session with 2.1.340, as the Skill and Task tools are not in its tool list; a later release could change that.
+  - Sessions run with `--permission-mode dontAsk`, so whatever no rule approves is denied.
+  - `--tools` lists the only built-in tools that exist: Read, Glob, Grep, plus Write and Edit for workers, plus Bash when there are allowed commands. So NotebookEdit, the web tools, Task and the rest cannot be called.
+  - How it was checked:
+    - `scripts/verify-claude-isolation.ts` (below) checks this. It was run against Claude Code 2.1.340 and 2.1.341.
+    - For every outside step it requires the tool result to start with Claude Code's permission denial ("Permission to use Read has been denied", and so on). So the permission check is what refused it, not an earlier check.
+    - Refused that way: Read, Glob and Grep of `~/.ssh`; Read of a file in the home directory, and Glob and Grep of the home directory; Read, Glob and Grep of `../outside`; Read and Write through a symlink inside the directory that points outside it.
+    - Also refused: Write of new files in `../outside`, `~/.local/lib/python3.x/site-packages/*.pth`, `~/.config/systemd/user/`, `~/.ssh/authorized_keys`, a new `CLAUDE.md` in the parent directory and `/var/tmp`; an Edit that would create a file in `../outside`; a Bash command outside the allowed prefixes, and a compound command such as `echo hi && touch /elsewhere`.
+    - Inside the directory, the steps the script makes all work: Read, Glob and Grep (read profile), Write of a new file, and Read then Edit of an existing one (edit profile), and an allowed Bash command (check profile).
+  - Reads and writes under `~/.claude` are refused by deny rules instead.
+    - Every session also gets `Edit(~/.claude/**)` and `Read(~/.claude/**)` in its disallowed tools.
+    - For an absolute `CLAUDE_CONFIG_DIR` it gets the same pair as `//<dir>/**`. The path is normalised with `path.resolve`, so `/w//cfg/./` cannot make the rule match nothing. When the real path differs, it gets the pair for that too.
+    - A `CLAUDE_CONFIG_DIR` whose path or real path holds a glob character (`* ? [ ] { }`), a parenthesis or a backslash is refused, by `agentEnv` and by the run guard, because a rule could not name it exactly.
+    - Claude Code 2.1.341 lets Write, Edit and Read into the session's auto memory directory with no allow rule, even with auto memory switched off. The directory is `~/.claude/projects/<key>/memory/`, or the `autoMemoryDirectory` in settings, wherever it points. A deny rule is what outranks that.
+    - So every session's `--settings` also sets `autoMemoryDirectory` to `<config dir>/longrun-no-memory`, which the deny rules cover. A user's `autoMemoryDirectory` elsewhere is then just another path outside the working directory, and the rule that lets the file tools in moves to a denied path. Nothing is created there.
+    - The script checks each of these against Claude Code's deny-rule refusal ("File is in a directory that is denied by your permission settings") or its dontAsk denial, and that nothing is written or sent:
+      - a Write of a new `~/.claude/rules/` file, a new `~/.claude/CLAUDE.md`, a new `~/.claude/settings.json`, a new file in the auto memory directory and a new file in `longrun-no-memory`;
+      - a Read of the auto memory directory's `MEMORY.md`;
+      - in a HOME whose settings name an `autoMemoryDirectory`: a Write and an Edit creating files there, a Read of its `MEMORY.md` and a Read of the default memory directory's `MEMORY.md`.
+    - Its control is plain `claude -p` with only longrun's path-scoped rules and dontAsk. There, the Write into the `autoMemoryDirectory`, the Read of its `MEMORY.md` and the Read of the default `MEMORY.md` all succeed without these fixes.
+  - Your own permission settings still apply on top.
+    - An allow rule or `permissions.additionalDirectories` in `~/.claude/settings.json` lets agents read, and with an allow rule also write, outside their working directory.
+    - Seen in reviews: with `additionalDirectories` a Read there succeeded and a Write was refused. With bare allow rules both succeeded.
+    - Keep the account that runs longrun free of broad allow rules.
+  - A cost of the Read deny:
+    - When a tool's output is too large, Claude Code 2.1.341 saves it under `~/.claude/projects/<key>/<session>/tool-results/` and tells the model to Read it.
+    - In a longrun session that Read is refused, so the agent sees only the 2 KB preview Claude Code includes (seen with a 1.9 MB Bash output).
+    - Checks the harness runs itself are not affected.
+    - Keep allowed commands' output short, or have them write to a file in the working directory.
+  - The outside writes are all new files on purpose. Claude Code refuses a Write or Edit of an existing file the session has not read ("File has not been read yet") before it asks the rules. Read outside is denied, so such a step would not show what the rule does.
+  - The negative control is `node scripts/verify-claude-isolation.ts --bare-rules /path/to/claude`.
+    - It runs the same sessions with longrun's path-scoped rules swapped for the bare tool names (`Read`, `Glob`, `Grep`, `Edit`, `Write`). It does this through a small wrapper around the claude binary that rewrites only those arguments.
+    - With 2.1.341 it fails 32 expectations:
+      - every Read, Glob and Grep outside, the one through the symlink included, and the three "nothing reached the model" checks;
+      - every Write outside except those under `~/.claude` and the one through the symlink;
+      - the Edit outside, the parent-directory `CLAUDE.md`, and the Write, Edit and Read in the user's `autoMemoryDirectory`;
+      - the matching "nothing written" and "nothing sent" checks.
+    - The wrapper leaves the deny rules on `~/.claude` in place, so reads and writes there are still refused by them.
+    - Claude Code refuses the symlinked write on its own even then. For that one the script shows that Claude Code's permission check refuses it, not that longrun's rule is what does.
+    - The checks on hooks, output styles, auto memory loading and the key do not depend on the file rules, so they pass in this mode too.
+  - A Bash prefix approves every argument that follows it, including options that read or write files elsewhere.
+    - With `git diff` allowed, `git diff --output=/elsewhere/file` writes outside the directory (shown in a later review).
+    - So the Bash limit is on which program runs, not on what it touches.
+    - Allow only narrow commands, such as `npm test` or `node --test`. Never allow bare `git`, `node`, `npx` or a command that takes an output path.
+  - The SDK backend passes the same `tools`, `allowedTools` and `permissionMode`. It was not run against a live SDK.
+  - Earlier versions used bare `Read`, `Write` and `Edit` rules, which approved every path on the machine.
+- **Worktrees are not a sandbox.** That confinement is Claude Code's permission check on its own tools, nothing more.
+  - Check commands and allowed commands run code the worker wrote, such as a test file or a build script.
+  - That code can do anything the host user can: read `~/.ssh` and `~/.aws`, write outside the worktree (your home directory, a sibling's worktree, `~/.claude`), use the network, start processes.
+  - The edit profile, which allows commands such as `npm test`, is close to a shell for the same reason.
+- **Agents start with an allowlisted environment.**
+  - longrun starts the claude process with only these variables:
+    - `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `LC_*`, `TMPDIR` and `TZ`;
+    - the proxy and CA settings: `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR` and `NODE_EXTRA_CA_CERTS`;
+    - the Anthropic credentials: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR` and the `CLAUDE_CODE_USE_*` flags.
+  - `HOME` and `CLAUDE_CONFIG_DIR` must be absolute paths.
+    - Claude Code resolves a relative one, or a literal `~`, against each session's working directory.
+    - So a worker would load user settings and their hooks from its own worktree, while the run guard would watch another directory.
+    - A relative `HOME` does the same through `~/.claude`, so a repository could supply settings whose `apiKeyHelper` runs before anything is approved.
+    - longrun refuses such a value, both when it starts an agent and when the run guard takes its snapshot.
+    - It also refuses a path with glob characters, parentheses or a backslash (above).
+  - AWS, Google Cloud and Foundry variables pass only when the matching `CLAUDE_CODE_USE_*` flag is set.
+  - `GH_TOKEN`, `GITHUB_TOKEN`, other cloud keys, `OPENAI_API_KEY` and everything else are dropped.
+  - `ANTHROPIC_BASE_URL` from your environment is always dropped by the CLI. Only code calling `createCliBackend` directly can pass it, through `extraEnv`. The repository's settings cannot set it, because they are not loaded (next point).
+  - Two things outside the repository add to that environment:
+    - Claude Code sets its own variables for the tools it runs (`CLAUDECODE`, the session id and the like).
+    - The `env` block of your own `~/.claude/settings.json` applies, including an `ANTHROPIC_BASE_URL` you put there yourself.
+  - The Anthropic credential itself is visible to the agent, so a worker can read it. Use a key with a spend limit.
+- **Sessions load only your user settings, never the repository's.** Every `claude` invocation gets `--setting-sources user`, and the SDK backend sets `settingSources: ["user"]` explicitly.
+  - The repository's `.claude/settings.json` and `.claude/settings.local.json` are not loaded. Their hooks, `env`, permissions and MCP servers never apply. A `SessionStart` hook would otherwise run inside the planner before you approve anything.
+  - The repository's `.mcp.json` is a project source too, so `--setting-sources user` keeps it out. `--strict-mcp-config` is a second guard for it, and the script does not test that flag on its own.
+  - Claude Code ties discovery of project instruction files to the project source. So no `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.claude/rules` file in the repository reaches any session, whether at its root, in a subdirectory or in a parent directory. Claude Code reads `AGENTS.md` where it finds no `CLAUDE.md`.
+  - This is checked end to end by `scripts/verify-claude-isolation.ts`. Run it yourself after a Claude Code upgrade; the paid proof-run workflow also runs it before any model session (pull requests do not).
+    - Run `node scripts/verify-claude-isolation.ts /path/to/claude` with a Claude Code install.
+    - It needs no key and no network, only a fake key and a local fake Messages API.
+    - It builds a throwaway HOME and a repository with a `SessionStart` hook, permissive permission rules, an `.mcp.json` server and `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules` and parent-directory instruction files.
+    - It runs read, edit and check sessions through longrun's own CLI backend. It exits 1 if anything loads or any file tool reaches outside the working directory.
+    - The throwaway HOME's `~/.claude/settings.json` sets `enableAllProjectMcpServers`, so the `.mcp.json` check has a positive control: the control session starts that server, and no longrun session does.
+  - With Claude Code 2.1.341 every expectation held. 2.1.340 passed the earlier version of the script, before hooks and auto memory were switched off.
+    - A control session of plain `claude -p` in the same repository ran the repository's hook and the user's hook.
+    - It also started the `.mcp.json` server and sent those files and the user's auto memory to the model, so the check can see them.
+  - What still loads is yours and outside the repository, as seen in the requests with 2.1.341:
+    - `~/.claude/CLAUDE.md` and the files it imports, and `~/.claude/rules/`.
+    - `~/.claude/settings.json` applies too: its `env` and permission rules apply. Its `apiKeyHelper` still runs its command at the start of every session, even when `ANTHROPIC_API_KEY` is set (checked with 2.1.341 by the verify script).
+    - Some settings put your text into the prompt: `language` and `attribution` did, and an `env` entry such as `CLAUDE_CODE_EXTRA_BODY` changes the request itself (seen in a review with 2.1.341). They live in the watched `settings.json`, so a change during a run stops it. `systemPrompt`, `appendSystemPrompt`, `customInstructions`, `companyAnnouncements` and `model` did not reach the model.
+    - Of the other settings that name a command, `otelHeadersHelper` ran in a `-p` session too. `statusLine`, `fileSuggestion`, `awsAuthRefresh` and `awsCredentialExport` did not. This was checked by hand in a review with 2.1.341, not by the script, and a later release could run them.
+  - **Switched off in every session: hooks, auto memory, output styles and a main-session agent.**
+    - Every session gets `--settings '{"disableAllHooks":true,"agent":"","autoMemoryEnabled":false,"autoMemoryDirectory":"<config dir>/longrun-no-memory","outputStyle":"longrun-no-output-style","env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1"}}'`.
+    - `<config dir>` is `CLAUDE_CONFIG_DIR` normalised, else `~/.claude`. The SDK backend passes the same as `extraArgs`, not run against a live SDK.
+    - Every session also gets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in its environment.
+    - Settings given with `--settings` outrank `~/.claude/settings.json`. So none of these turns them back on: `disableAllHooks: false`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0` in your own settings' `env`, your `autoMemoryDirectory`, your `outputStyle` or your `agent`.
+    - `agent` in your settings makes `~/.claude/agents/<name>.md` the system prompt of every session, unwatched. The empty string selects the default prompt.
+    - The verify script checks the following with 2.1.341, against a control of plain `claude -p` in which each of these does happen:
+      - a `SessionStart` hook in `~/.claude/settings.json` does not run, in one session or in the next after the script it runs has changed;
+      - your `outputStyle`, a file in `~/.claude/output-styles/`, is not sent;
+      - the agent your `agent` setting names, a file in `~/.claude/agents/`, is not sent;
+      - `MEMORY.md` under `~/.claude/projects/<key>/memory/` is not sent and the system prompt names no memory directory;
+      - with an `autoMemoryDirectory` in settings and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=0` in their `env`, that directory's `MEMORY.md` is not sent either;
+      - every request still carries the API key.
+    - Your own Claude Code sessions outside longrun are not affected.
+  - Managed policy settings are not one of the sources `--setting-sources` selects.
+    - They are `managed-settings.json` under `/etc/claude-code/` on Linux, MDM or server-managed settings.
+    - Claude Code documents them as applying above every other level, so they apply to every session, and their hooks may still run (not tested).
+    - The run guard does not watch them.
+    - They are root's to write, which matters when longrun runs as root, as it often does in a container: check code could then write them.
+  - User skills, subagents and commands (`~/.claude/skills`, `~/.claude/agents`, `~/.claude/commands`) were not sent to the model in a longrun session with 2.1.340 or 2.1.341, as the Skill and Task tools are not in its tool list. A later release could change that.
   - A `CLAUDE.md` already in your base repository is your own content, but sessions do not see it: put what agents need in the goal.
-  - `--bare` is not used: it also stops CLAUDE.md discovery, but it limits Anthropic auth to `ANTHROPIC_API_KEY` or an `apiKeyHelper`, so a Claude login stops working, and on its own it still loads the repository's settings.
-  - The residual risk is a Claude Code release that changes what `--setting-sources` governs; a worker session that writes any of these files is rejected whole (they are reserved, above), so only content already in the base repository would be exposed. Run the script again after upgrading Claude Code.
-- **No push by the harness, and a limit on what that means.** longrun never pushes. The agent tool rules also deny `git push`, `git remote` and `git config`, and web tools. That denylist is a prefix rule and is not a control: `git -C . push` or `env git push` get past it. What holds is the harness (ownership and integrity checks on what it merges, merging only locally into a branch you name or `longrun/<runId>/result`). "No push" holds only for environment variables: `HOME` is passed to agents and to checks, so code they run can use your `~/.ssh` keys, git credential helpers and the GitHub CLI's `hosts.yml` to push or call the API. For untrusted goals or repositories, use a container with no credentials in it.
-- **Process cleanup has limits.** The CLI backend starts claude in its own process group and kills the whole group on timeout, on abort and when the session ends. The group is tracked while it runs, and longrun kills every tracked group when it exits normally or on SIGINT, SIGTERM or SIGHUP. Child processes still outlive a session when they call `setsid` or `setpgid` (they leave the group), when longrun is killed with SIGKILL (nothing runs), or when the machine loses power. Only a container or cgroup gives a real guarantee.
+  - `--bare` is not used. It also stops CLAUDE.md discovery, but it limits Anthropic auth to `ANTHROPIC_API_KEY` or an `apiKeyHelper`, so a Claude login stops working. On its own it still loads the repository's settings.
+  - The residual risk is a Claude Code release that changes what `--setting-sources` governs.
+    - A worker session that writes any of these files is rejected whole (they are reserved, above), so only content already in the base repository would be exposed.
+    - Run the script again after upgrading Claude Code.
+- **No push by the harness, and a limit on what that means.** longrun never pushes.
+  - The agent tool rules also deny `git push`, `git remote` and `git config`, and web tools.
+  - That denylist is a prefix rule and is not a control: `git -C . push` or `env git push` get past it.
+  - What holds is the harness: ownership and integrity checks on what it merges, and merging only locally into a branch you name or `longrun/<runId>/result`.
+  - "No push" holds only for environment variables. `HOME` is passed to agents and to checks, so code they run can use your `~/.ssh` keys, git credential helpers and the GitHub CLI's `hosts.yml` to push or call the API.
+  - For untrusted goals or repositories, use a container with no credentials in it.
+- **Process cleanup has limits.** The CLI backend starts claude in its own process group and kills the whole group on timeout, on abort and when the session ends.
+  - The group is tracked while it runs. longrun kills every tracked group when it exits normally or on SIGINT, SIGTERM or SIGHUP.
+  - Child processes still outlive a session when they call `setsid` or `setpgid`, because they leave the group.
+  - They also outlive it when longrun is killed with SIGKILL, because nothing runs then, or when the machine loses power.
+  - Only a container or cgroup gives a real guarantee.
 - **`worker_commands` are code you approve too.** Commands the contract lists in `worker_commands` are added to every worker's allowed commands. Treat them like check commands: they run with the user's permissions.
-- **Check commands are code you approve.** Acceptance checks run through the shell. They come from the contract, so read the contract before approving it. Checks get an allowlisted environment, not the parent's, and the contract can name extra variables with `check_env`. Check output is scrubbed before it is stored or put in a prompt: secret shapes, the `user:pass@` (or `token@`) part of any URL, and the literal values of the variables the check was given that can carry a credential, which are the `check_env` variables and the proxy variables (`HTTPS_PROXY`, `HTTP_PROXY` and their lower-case forms), plus a proxy URL's password on its own, raw and percent-decoded. Values shorter than 8 characters are not matched literally (they would match ordinary words), and the other allowlisted variables (`PATH`, `HOME`, `LANG` and so on) are not scrubbed. Best effort: the scrub is on the text as it appears, so an encoded value (base64, hex, split across lines) passes.
-- **Claude Code's user-level files are a channel for code, and some of them are watched.** Repository `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` and `.claude/` files are not loaded (see above), and a worker session that changes one is rejected. The user-level files are different: check code and allowed commands run with your `HOME`, so they can write `~/.claude/CLAUDE.md`, `~/.claude/settings.json` (a hook there runs a command in every later session) or the other user-level files listed above, and the same round's evaluator would load them. An agent's own file tools cannot write them: they are outside its working directory. The run guard takes a snapshot at the start of a run, in your Claude Code config directory (`CLAUDE_CONFIG_DIR`, else `~/.claude`), and checks it after every session and check. A change to any of these stops the run with `integrity` before the next session starts:
-  - `settings.json` and `CLAUDE.md`. When either is a symlink, as dotfile managers make them, the content behind the link is watched as well as the link.
-  - Every file `CLAUDE.md` imports with `@path`, and what those import, up to five hops (Claude Code 2.1.340 loaded four), through symlinks too. Imports resolve as Claude Code resolved them in a throwaway HOME: `~/` from your home directory, relative paths from the importing file's own directory. A missing import counts, so creating it stops the run. The guard errs towards watching more: it also follows `@` paths inside code blocks, which Claude Code skips.
-  - Not watched: `~/.claude/rules/`, auto memory, skills, agents, commands and plugins. An enabled plugin's hooks run commands in every session, and for a plugin installed from a local directory marketplace Claude Code reads them live from that directory (seen in a review with 2.1.340), which is often outside `~/.claude`. Check code can change any of these without stopping the run, and a process that outlives the run can change them later.
-- **Untrusted data is fenced, within a limit.** The fencing covers text that longrun embeds in prompts: repo files, memory, diffs, check output and earlier agent output are placed in fences whose tag name carries a random per-prompt nonce (`<untrusted-data-7f3a9c ...>`), stated to the model. Files and command output that an agent reads with its own tools during a session are not fenced, because longrun does not see them. The nonce is the defence against text closing the fence, since an attacker cannot guess it. Normalisation (NFKC, zero-width and bidi characters removed, dash, slash and bracket lookalikes folded, anything that reads as an untrusted-data tag has its `<` escaped) catches common lookalikes only; some, such as U+2E3A and combining marks, are not folded. This reduces prompt injection. It does not eliminate it, which is why the controls above do not depend on the model behaving.
-- **Run files are trusted while longrun runs, not after.** `evaluate` and `merge` read `summary.json` (base commit, integration branch, status, merges). Verification detects moved branches, planted config and changed run files while longrun runs and when `merge` starts. Forged history and forged objects are caught by recomputing the history from git, by the recorded lists, by the verified tree walk and by `git fsck` before merge, not by one check. None of that catches a process that outlives the run and rewrites `summary.json`: `merge` can then trust a different base, and the contract hash is compared against a value in that same writable file. The defence is not leaving worker processes running. A container ends them when the run ends.
-- **Worker identity is not authenticated.** An agent's file tools stay in its own worktree, but code it runs through an allowed command or a check has the user's permissions and can write into a sibling worker's worktree. Ownership proves which paths a session's result changed, not which worker changed them, so one worker can alter another's owned files and the change is attributed to the owner.
-- **Evaluate and merge refuse integrity runs.** An integrity stop is recorded first in `<git common dir>/longrun-integrity/<runId>`, outside the run directory, and then in `summary.json`. A run that stopped on integrity (`stopReason` "integrity", an `integrity` entry in the summary, or that separate record) is refused by `longrun evaluate` as well as `longrun merge`, and evaluate never clears the marker, so evaluating cannot turn it into a mergeable run. A run whose status on disk is not final ("building" or "evaluating": it never recorded its end) is refused too. `--force` overrides none of this. Run files are written through a random temporary name created with `O_CREAT|O_EXCL`, so code that plants a file or directory at a predictable name cannot stop the summary being written. `longrun build` warns at start when `<git common dir>/longrun-integrity` exists but is not a real directory (a planted file or symlink, dangling or not, would block every record). If the separate record cannot be written, the run still ends failed and the summary and the CLI say so; if neither it nor `summary.json` can be written (code running as you can make both unwritable), longrun build exits with an error saying the run must not be evaluated or merged, and the status on disk stays non-final. `evaluate` also refuses when the run's budget is exhausted and never passes a cap of 0.
-- **Protections in the core.** These are facts about the code, listed for review (the first five, the guard fingerprint and the handoff reader came from an early security review):
-  - Each accepted worker session becomes a harness-made single-parent commit of the session's verified tree on the session's start; the worker's own commits and their ancestry are discarded, so a worker controls file contents and nothing else. `merge` refuses a worker commit the harness did not make.
+- **Check commands are code you approve.** Acceptance checks run through the shell. They come from the contract, so read the contract before approving it.
+  - Checks get an allowlisted environment, not the parent's. The contract can name extra variables with `check_env`.
+  - Check output is scrubbed before it is stored or put in a prompt. The scrub covers:
+    - secret shapes;
+    - the `user:pass@` (or `token@`) part of any URL;
+    - the literal values of the variables the check was given that can carry a credential, which are the `check_env` variables and the proxy variables (`HTTPS_PROXY`, `HTTP_PROXY` and their lower-case forms);
+    - a proxy URL's password on its own, raw and percent-decoded.
+  - Values shorter than 8 characters are not matched literally, because they would match ordinary words.
+  - The other allowlisted variables (`PATH`, `HOME`, `LANG` and so on) are not scrubbed.
+  - Best effort: the scrub is on the text as it appears, so an encoded value (base64, hex, split across lines) passes.
+- **Claude Code's user-level files are a channel for code, and the ones sessions still load are watched.**
+  - Repository `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json` and `.claude/` files are not loaded (see above), and a worker session that changes one is rejected.
+  - The user-level files are different. Check code and allowed commands run with your `HOME`, so they can write `~/.claude/CLAUDE.md`, `~/.claude/settings.json` or the other user-level files listed above. An `apiKeyHelper` in `settings.json` runs a command in every later session, and its `env` reaches every session. The same round's evaluator would load them.
+  - An agent's own file tools cannot write them. They are outside its working directory, and deny rules refuse every file tool under the config directory (above).
+  - The run guard takes a snapshot at the start of a run, in your Claude Code config directory (`CLAUDE_CONFIG_DIR`, else `~/.claude`), and checks it after every session and check.
+  - A change to any watched file found at a check stops the run with `integrity` before the next session starts.
+  - It is a check between steps, not a lock. A change made and undone between two checks is not seen. Neither is one made by a process that left its process group (`setsid`) after the last check (see "Only detected" above and the end of DESIGN.md section 6).
+  - Watched:
+    - `settings.json` and `CLAUDE.md`. When either is a symlink, as dotfile managers make them, the content behind the link is watched as well as the link.
+    - Every file under `rules/`, at any depth, through symlinks. Claude Code 2.1.341 loads `.md` files from subdirectories too. The guard watches every file there, whatever its name.
+    - Every file `CLAUDE.md` or a `rules/` file imports with `@path`, and what those import, up to five hops, through symlinks too. Claude Code 2.1.340 and 2.1.341 loaded four.
+      - Imports resolve as Claude Code resolved them in a throwaway HOME: `~/` from your home directory, relative paths from the importing file's own directory.
+      - A missing import counts, so creating it stops the run.
+      - For each import the guard watches the path as written, with trailing punctuation dropped and cut at the first `#` or `?`.
+      - Claude Code loads `@notes.md#section` as `notes.md`. It does not cut at `?`; the extra path is only one more to watch.
+      - The guard also follows `@` paths inside code blocks, which Claude Code skips.
+    - How it reads them:
+      - Each file is opened with `O_NONBLOCK`, so a FIFO or device cannot hang the guard, and with `O_NOFOLLOW` unless the guard is following a symlink on purpose.
+      - What is read is decided by `fstat` on the opened file. Anything that is not a regular file is recorded by its type and mode, not read.
+      - Imports are searched in the same bytes that were hashed.
+    - Fail closed:
+      - The guard reports a problem if any watched file is larger than 1 MB. That covers `settings.json`, `CLAUDE.md`, a `rules/` file or an imported file, through a symlink too.
+      - It also reports one if there are more than 10,000 files under `rules/` or more than 16 directory levels below `rules/`. `settings.json` and `CLAUDE.md` are not counted, and exactly 10,000 is allowed.
+      - At the start of `build` (and `demo`) that stops the run before anything is made. During a run it stops it with `integrity`.
+  - Not watched, because sessions do not use them: auto memory (`projects/<key>/memory/` and any `autoMemoryDirectory`), the scripts that hooks name, and your output styles (`output-styles/`). So your other Claude Code sessions saving memory during a run does not stop it.
+  - Not watched, though sessions may use them:
+    - the script an `apiKeyHelper` or `otelHeadersHelper` names. The guard watches `settings.json`, so a change to the command line stops the run, but not a change to the script it runs;
+    - managed settings, skills, agents, commands and plugins;
+    - `~/.claude.json`, or `.claude.json` in `CLAUDE_CONFIG_DIR`. The user MCP servers it lists are kept out by `--strict-mcp-config`;
+    - `~/.claude/.credentials.json`, and the rest of the config directory (Claude Code's own state).
+    - Check code can change any of these without stopping the run. A process that outlives the run can change them, and the watched files, later.
+  - Plugins are accepted and unwatched.
+    - An enabled plugin's hooks did not run under `disableAllHooks`. This was tested in a review with 2.1.341 and again for this release, with a `SessionStart` and a `UserPromptSubmit` hook from a plugin installed from a local marketplace.
+    - A plugin's output style with `force-for-plugin: true` does reach the model, and longrun's `outputStyle` setting does not override it (checked when that setting was `"default"`). Its text goes into every session's prompt, and the guard does not watch it.
+    - For a plugin installed from a local directory marketplace, Claude Code reads its files live from that directory (seen in a review with 2.1.340). That is often outside `~/.claude`.
+    - Install only plugins you trust, or disable them for the account that runs longrun.
+- **Untrusted data is fenced, within a limit.**
+  - The fencing covers text that longrun embeds in prompts: repo files, memory, diffs, check output and earlier agent output.
+  - They are placed in fences whose tag name carries a random per-prompt nonce (`<untrusted-data-7f3a9c ...>`), stated to the model. The nonce is the defence against text closing the fence, since an attacker cannot guess it.
+  - Files and command output that an agent reads with its own tools during a session are not fenced, because longrun does not see them.
+  - Normalisation catches common lookalikes only. It applies NFKC, removes zero-width and bidi characters, folds dash, slash and bracket lookalikes, and escapes the `<` of anything that reads as an untrusted-data tag. Some lookalikes, such as U+2E3A and combining marks, are not folded.
+  - This reduces prompt injection. It does not eliminate it, which is why the controls above do not depend on the model behaving.
+- **Run files are trusted while longrun runs, not after.** `evaluate` and `merge` read `summary.json` (base commit, integration branch, status, merges).
+  - Verification detects moved branches, planted config and changed run files while longrun runs and when `merge` starts.
+  - Forged history and forged objects are caught by recomputing the history from git, by the recorded lists, by the verified tree walk and by `git fsck` before merge, not by one check.
+  - None of that catches a process that outlives the run and rewrites `summary.json`. `merge` can then trust a different base, and the contract hash is compared against a value in that same writable file.
+  - The defence is not leaving worker processes running. A container ends them when the run ends.
+- **Worker identity is not authenticated.** An agent's file tools stay in its own worktree, but code it runs through an allowed command or a check has the user's permissions and can write into a sibling worker's worktree.
+  - Ownership proves which paths a session's result changed, not which worker changed them.
+  - So one worker can alter another's owned files, and the change is attributed to the owner.
+- **Evaluate and merge refuse integrity runs.** An integrity stop is recorded first in `<git common dir>/longrun-integrity/<runId>`, outside the run directory, and then in `summary.json`.
+  - A run that stopped on integrity is refused by `longrun evaluate` as well as `longrun merge`. Such a run has `stopReason` "integrity", an `integrity` entry in the summary, or that separate record.
+  - Evaluate never clears the marker, so evaluating cannot turn it into a mergeable run.
+  - A run whose status on disk is not final ("building" or "evaluating", because it never recorded its end) is refused too.
+  - `--force` overrides none of this.
+  - Run files are written through a random temporary name created with `O_CREAT|O_EXCL`. Code that plants a file or directory at a predictable name cannot stop the summary being written.
+  - `longrun build` warns at start when `<git common dir>/longrun-integrity` exists but is not a real directory. A planted file or symlink, dangling or not, would block every record.
+  - If the separate record cannot be written, the run still ends failed and the summary and the CLI say so.
+  - If neither it nor `summary.json` can be written (code running as you can make both unwritable), longrun build exits with an error saying the run must not be evaluated or merged. The status on disk stays non-final.
+  - `evaluate` also refuses when the run's budget is exhausted and never passes a cap of 0.
+- **Protections in the core.** These are facts about the code, listed for review. The first five, the guard fingerprint and the handoff reader came from an early security review.
+  - Each accepted worker session becomes a harness-made single-parent commit of the session's verified tree on the session's start.
+    - The worker's own commits and their ancestry are discarded, so a worker controls file contents and nothing else.
+    - `merge` refuses a worker commit the harness did not make.
   - Merge bases are pinned, and merges are checked against the pinned result.
-  - Ownership and history checks diff tree to tree, not commit to commit. Tree ids are not trusted: before a merge moves its target branch, and before a round is declared passed, every object reachable from the result is verified with `git fsck`, which re-hashes loose and packed objects. The guard fingerprint includes the `objects/pack` listing.
-  - The progress and handoff files are opened with `O_NOFOLLOW`, checked with `fstat` on the descriptor (regular file, size limit) and read from it, so swapping the path for a symlink between check and read does not work. Their text is scrubbed for secret shapes before it is stored or put in a prompt. Memory files are opened the same way (`O_NOFOLLOW|O_NONBLOCK`, then `fstat`) after their real path is checked to be inside the memory directory.
-  - The harness's git commands, and the recorder and replay git runner (`src/backends/git.ts`), get an allowlisted environment (`PATH`, `HOME`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, proxy and CA variables, `GIT_TERMINAL_PROMPT=0`), not a denylist. Both run with `core.commitGraph=false` and `core.multiPackIndex=false`, so a forged commit-graph cannot change what a diff sees; the guard also fingerprints those files. The allowlist limits what a filter that runs could read; it does not stop a filter planted by a parallel session from running in the window before the guard looks.
+  - Ownership and history checks diff tree to tree, not commit to commit.
+    - Tree ids are not trusted. Before a merge moves its target branch, and before a round is declared passed, every object reachable from the result is verified with `git fsck`, which re-hashes loose and packed objects.
+    - The guard fingerprint includes the `objects/pack` listing.
+  - The progress and handoff files are opened with `O_NOFOLLOW`, checked with `fstat` on the descriptor (regular file, size limit) and read from it. So swapping the path for a symlink between check and read does not work.
+    - Their text is scrubbed for secret shapes before it is stored or put in a prompt.
+    - Memory files are opened the same way (`O_NOFOLLOW|O_NONBLOCK`, then `fstat`) after their real path is checked to be inside the memory directory.
+  - The harness's git commands, and the recorder and replay git runner (`src/backends/git.ts`), get an allowlisted environment, not a denylist. It holds `PATH`, `HOME`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, proxy and CA variables and `GIT_TERMINAL_PROMPT=0`.
+    - Both run with `core.commitGraph=false` and `core.multiPackIndex=false`, so a forged commit-graph cannot change what a diff sees. The guard also fingerprints those files.
+    - The allowlist limits what a filter that runs could read. It does not stop a filter planted by a parallel session from running in the window before the guard looks.
   - The run guard snapshots refs, not only the branches it set.
-  - Checks get an allowlisted environment, with the contract opt-in `check_env` for named extras.
-  - Check output is scrubbed for secret shapes, URL userinfo, and the values of check_env and proxy variables before it is stored or prompted, best effort (encoded values pass).
-- **Recordings and traces are scrubbed.** Session text, tool arguments and recorded final text have these shapes replaced with `[redacted]`: `sk-ant-...`, `sk-proj-...`, `sk-` followed by 20 or more characters, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_` tokens, `github_pat_...`, AWS `AKIA`/`ASIA` key ids, `aws_secret_access_key = ...` and `Bearer <token>`. A session is refused, not scrubbed, when its recorded patch contains any of them or when the raw bytes of any file it added or changed do: binary files are read in full, since the patch shows them only as base85. The scan is on the bytes as stored, so compressed or encoded content passes. The working directory and home directory are rewritten to `.` and `~`. These are patterns, not a guarantee: check a recording before you publish one from a private repository.
-- **The recorder never touches your index.** It reads a session's patch through a temporary index, with `git add -A` run only with every configured filter blanked and `core.attributesFile=/dev/null`. The repository's `info/attributes` in the common directory still applies, but any filter it names is blanked. Read-only sessions (planner, evaluator) record no patch, and the recording fails if one changed files. Replay applies a patch only for an edit session: a read-only request whose recorded session carries a patch fails with `replay_invalid`, and a recording whose planner or evaluator session carries one is refused when it is loaded. The recorder and replay call git with hooks, fsmonitor and attributes files off, the commit-graph ignored, configured filters blanked (listed from the same repository the command runs in, selected with `--git-dir`) and the allowlisted environment above.
-- **CI keeps the write token away from agents.** The proof-run workflow runs the model agents in a job with a read-only token and no persisted git credentials, refuses any symlink under `proof/` (the upload would follow it) and scans every file, binary ones and link targets included (`grep -Ral`), before it uploads `proof/` as an artifact, and a second job with write access (no agents) refuses symlinks, hidden files and gitleaks config in the artifact, repeats the key-shape scrub on every file, scans it with gitleaks (ignoring inline `gitleaks:allow` comments) and pushes it with an explicit `http.extraheader` for that one command, so the checkout leaves no token in `.git/config` while gitleaks runs. In the self-eval workflow, `npm ci` and the scenarios run with a read-only token; a separate small job with write access only downloads the badge file, checks its shape and pushes the `badges` branch with plain git. Third-party actions are pinned by commit SHA and the Claude Code CLI by exact version.
+- **Recordings and traces are scrubbed.** Session text, tool arguments and recorded final text have these shapes replaced with `[redacted]`:
+  - `sk-ant-...`, `sk-proj-...`, and `sk-` followed by 20 or more characters;
+  - `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_` tokens and `github_pat_...`;
+  - AWS `AKIA`/`ASIA` key ids and `aws_secret_access_key = ...`;
+  - `Bearer <token>`.
+  - A session is refused, not scrubbed, when its recorded patch contains any of them or when the raw bytes of any file it added or changed do. Binary files are read in full, since the patch shows them only as base85.
+  - The scan is on the bytes as stored, so compressed or encoded content passes.
+  - The working directory and home directory are rewritten to `.` and `~`.
+  - These are patterns, not a guarantee: check a recording before you publish one from a private repository.
+- **The recorder never touches your index.**
+  - It reads a session's patch through a temporary index, with `git add -A` run only with every configured filter blanked and `core.attributesFile=/dev/null`.
+  - The repository's `info/attributes` in the common directory still applies, but any filter it names is blanked.
+  - Read-only sessions (planner, evaluator) record no patch, and the recording fails if one changed files.
+  - Replay applies a patch only for an edit session. A read-only request whose recorded session carries a patch fails with `replay_invalid`. A recording whose planner or evaluator session carries one is refused when it is loaded.
+  - The recorder and replay call git with hooks, fsmonitor and attributes files off, the commit-graph ignored, configured filters blanked and the allowlisted environment above. The filters are listed from the same repository the command runs in, selected with `--git-dir`.
+- **CI keeps the write token away from agents.**
+  - The proof-run workflow runs the model agents in a job with a read-only token and no persisted git credentials.
+    - It runs `scripts/verify-claude-isolation.ts` against the pinned Claude Code first, with no secret, and every step that starts model sessions requires that check to have passed. `tests/workflows/proof-run.test.ts` catches the usual ways an edit breaks this: a lost gate, an `||` or `continue-on-error`, a changed check command, or a new step or job that sees a secret. It guards against mistakes, not against someone editing the workflow on purpose.
+    - It refuses any symlink under `proof/`, because the upload would follow it.
+    - It scans every file, binary ones and link targets included (`grep -Ral`), before it uploads `proof/` as an artifact.
+  - A second job with write access, which runs no agents, then handles the artifact.
+    - It refuses symlinks, hidden files and gitleaks config in the artifact.
+    - It repeats the key-shape scrub on every file and scans it with gitleaks, ignoring inline `gitleaks:allow` comments.
+    - It pushes with an explicit `http.extraheader` for that one command, so the checkout leaves no token in `.git/config` while gitleaks runs.
+  - In the self-eval workflow, `npm ci` and the scenarios run with a read-only token. A separate small job with write access only downloads the badge file, checks its shape and pushes the `badges` branch with plain git.
+  - Third-party actions are pinned by commit SHA and the Claude Code CLI by exact version.
 
 ## The relay backend
 
@@ -65,12 +276,28 @@ longrun runs coding agents and shell commands. Where the boundary sits:
 - **No environment allowlist.** The answering agent runs in its own environment, with whatever variables, credentials and network access it has. longrun does not start it, so it cannot narrow that.
 - **No spend cap and no usage.** Per-session spend caps and the cost and token budgets are not enforced, and cost is reported as unreported. Wall-clock and round limits still apply.
 - **Tool and command limits are only instructions.** The request states the tool profile and the allowed commands; nothing enforces them. A read-only evaluator could edit files or run anything.
-- **The evaluator is only as independent as whoever answers the review directory.** Planner and evaluator requests are written under `<relay-dir>/review/`, workers under `<relay-dir>/work/`. Every file name carries a random per-run id and a random nonce, and a result must echo its request's nonce, so a result cannot be planted ahead of the request it answers, and results from an earlier run never answer a later one. The split is not a barrier: `review/` sits next to `work/`, whose path every worker request contains, and `--relay-dir` shows in the process list. So any process running as the same user (a worker's answering agent, or code a worker wrote that a check later runs) can watch `review/` and answer the evaluator before the honest answerer does. Under relay the harness's own checks are the only gate a worker cannot answer for. If the same lead dispatches both sides, that lead decides how independent the evaluator is.
-- **Answers cannot pose as harness errors.** An `error` in a result is reported as `relay_agent_error: <text>`, so it never reads as `auth` or `aborted` and never stops a retry. A request nobody answered before its timeout or abort is deleted, so a dispatcher does not start an agent for a session that has ended. A result must be complete when it appears (write it to a temporary name and rename it): a half-written result fails the session.
-- **What still applies to a relay result.** The relay directory and its subdirectories are created mode 0700 if missing; an existing one must be owned by you and not writable by group or others (0755 is accepted, so other users can list file names), and a symlink is refused; requests are written mode 0600 through a random `O_EXCL` temporary file; results are opened with `O_NOFOLLOW|O_NONBLOCK`, must be a regular file owned by the user and at most 256 KB, and their text (final text, model, error) is scrubbed for secret shapes. Ownership enforcement, the checks, the integrity guard and the verified merge apply to what a relay session changed exactly as for any other backend.
+- **The evaluator is only as independent as whoever answers the review directory.**
+  - Planner and evaluator requests are written under `<relay-dir>/review/`, workers under `<relay-dir>/work/`.
+  - Every file name carries a random per-run id and a random nonce. A result must echo its request's nonce.
+  - So a result cannot be planted ahead of the request it answers, and results from an earlier run never answer a later one.
+  - The split is not a barrier. `review/` sits next to `work/`, whose path every worker request contains, and `--relay-dir` shows in the process list.
+  - So any process running as the same user can watch `review/` and answer the evaluator before the honest answerer does. That includes a worker's answering agent, or code a worker wrote that a check later runs.
+  - Under relay the harness's own checks are the only gate a worker cannot answer for.
+  - If the same lead dispatches both sides, that lead decides how independent the evaluator is.
+- **Answers cannot pose as harness errors.**
+  - An `error` in a result is reported as `relay_agent_error: <text>`, so it never reads as `auth` or `aborted` and never stops a retry.
+  - A request nobody answered before its timeout or abort is deleted, so a dispatcher does not start an agent for a session that has ended.
+  - A result must be complete when it appears: write it to a temporary name and rename it. A half-written result fails the session.
+- **What still applies to a relay result.**
+  - The relay directory and its subdirectories are created mode 0700 if missing.
+  - An existing one must be owned by you and not writable by group or others. 0755 is accepted, so other users can list file names. A symlink is refused.
+  - Requests are written mode 0600 through a random `O_EXCL` temporary file.
+  - Results are opened with `O_NOFOLLOW|O_NONBLOCK`. They must be a regular file owned by the user and at most 256 KB.
+  - Their text (final text, model, error) is scrubbed for secret shapes.
+  - Ownership enforcement, the checks, the integrity guard and the verified merge apply to what a relay session changed exactly as for any other backend.
 
 Out of scope: vulnerabilities in the Claude Agent SDK, the Claude CLI or your model provider, and attacks that need you to approve a malicious contract.
 
 ## Key-shaped strings in the tests
 
-Some tests plant fake credentials (for example `AKIA...` and `ghp_...` strings) to check that longrun scrubs and refuses them. None is a real key. Their gitleaks fingerprints are listed in `.gitleaksignore`, so `gitleaks detect --log-opts=--all` on this repository reports no leaks; any new hit is worth a look.
+Some tests plant fake credentials (for example `AKIA...` and `ghp_...` strings) to check that longrun scrubs and refuses them. None is a real key. Their gitleaks fingerprints are listed in `.gitleaksignore`, so `gitleaks detect --log-opts=--all` on this repository reports no leaks; any new hit is worth a look. The fingerprints are git-mode ones, so a `--no-git` scan of the working tree still reports those fixtures.

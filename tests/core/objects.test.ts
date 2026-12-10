@@ -26,8 +26,8 @@ beforeEach(() => {
   init(repo);
 });
 afterEach(() => {
-  rmSync(repo, { recursive: true, force: true });
-  for (const p of cleanup.splice(0)) rmSync(p, { recursive: true, force: true });
+  rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const p of cleanup.splice(0)) rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function write(path: string, content: string, mode?: number): void {

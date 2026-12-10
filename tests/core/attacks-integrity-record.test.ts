@@ -30,7 +30,7 @@ beforeEach(async () => {
   git("commit", "-q", "-m", "base");
 });
 afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
+  await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const contract = parseContract(`
@@ -69,7 +69,7 @@ describe("writeAtomic", () => {
       expect(readFileSync(path, "utf8")).toBe("two\n");
       expect(readdirSync(dir).sort()).toEqual([`summary.json`, `summary.json.${process.pid}.tmp`]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -80,12 +80,12 @@ describe("writeAtomic", () => {
       await expect(writeAtomic(join(dir, "x"), "text")).rejects.toThrow();
       expect(readdirSync(dir)).toEqual(["x"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
 
-describe("round 4, H1: check code stopping the integrity marker being written", () => {
+describe("check code stopping the integrity marker being written", () => {
   it("a1: the integrity stop is still recorded in summary.json and under the git common dir; evaluate and merge refuse", async () => {
     const backend = new FakeBackend({
       "worker:alpha:r1:s1": { writes: { "app/main.js": "export const answer = 42;\n" }, before: () => blockSummaryAndPlantHook() },

@@ -1,0 +1,56 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. The single worker session reports 0.25 US dollars against a
+  cost budget of 0.20, and 11000 tokens against a token budget of 10000, so both budgets are spent when the
+  evaluator is about to start. Proves the run stops before the evaluator and names the cost budget, which is
+  checked first, not the token budget. The scripted evaluator would pass the work if it were started."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+contract:
+  version: 1
+  goal: Add src/a.mjs.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: a
+      description: src/a.mjs exists.
+      owner: writer
+  checks:
+    - id: a
+      description: src/a.mjs exists.
+      run: test -f src/a.mjs
+      deliverables:
+        - a
+      timeout_ms: 30000
+  workers:
+    - id: writer
+      role: The module
+      owns:
+        - src/**
+      brief: Create src/a.mjs.
+  budgets:
+    max_cost_usd: 0.2
+    max_tokens: 10000
+    max_wall_minutes: 30
+    max_rounds: 3
+    max_turns_per_session: 40
+    max_sessions_per_worker: 1
+script:
+  worker:writer:r1:s1:
+    ok: true
+    finalText: Added src/a.mjs.
+    writes:
+      src/a.mjs: |
+        export const a = 1;
+      .longrun-handoff.json: '{"status":"done","summary":"Added src/a.mjs.","remaining":[],"notes_for_next":""}'
+    inputTokens: 9000
+    outputTokens: 2000
+    costUsd: 0.25
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      ```json
+      {"items":[{"id":"a","verdict":"pass","evidence":"exists","notes_for_worker":""}],"summary":"ok"}
+      ```
+    costUsd: 0.01

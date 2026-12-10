@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SessionAccumulator, agentEnv, containsSecret, scrubSecrets, toolsFor } from "../../src/backends/tools.ts";
+import { SessionAccumulator, agentEnv, claudeConfigDir, configDirDenials, containsSecret, scrubSecrets, sessionSettings, toolsFor } from "../../src/backends/tools.ts";
 
 describe("toolsFor", () => {
   it("read has only Read, Glob and Grep, approved inside the working directory only", () => {
@@ -36,15 +39,61 @@ describe("toolsFor", () => {
     }
   });
 
-  it("always disallows push, remote, config and web tools", () => {
+  it("always disallows push, remote, config, reads and writes under ~/.claude and web tools", () => {
     for (const profile of ["read", "check", "edit"] as const) {
       expect(toolsFor(profile, []).disallowed).toEqual([
         "Bash(git push:*)",
         "Bash(git remote:*)",
         "Bash(git config:*)",
+        "Edit(~/.claude/**)",
+        "Read(~/.claude/**)",
         "WebFetch",
         "WebSearch",
       ]);
+    }
+  });
+
+  it("denies reads and writes under an absolute CLAUDE_CONFIG_DIR, in Claude Code's //absolute rule form", () => {
+    expect(configDirDenials({})).toEqual([]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "" })).toEqual([]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "rel" })).toEqual([]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/opt/cc/" })).toEqual(["Edit(//opt/cc/**)", "Read(//opt/cc/**)"]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/" })).toEqual(["Edit(//**)", "Read(//**)"]);
+  });
+
+  it("normalises the config dir, so doubled slashes and . segments cannot make the rule match nothing", () => {
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/w//cfg/./" })).toEqual(["Edit(//w/cfg/**)", "Read(//w/cfg/**)"]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/w/x/../cfg" })).toEqual(["Edit(//w/cfg/**)", "Read(//w/cfg/**)"]);
+  });
+
+  it("adds the real path when the config dir is reached through a symlink", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "longrun-cfgdir-")));
+    try {
+      symlinkSync(root, join(root, "link"));
+      const link = join(root, "link");
+      expect(configDirDenials({ CLAUDE_CONFIG_DIR: `${link}/` })).toEqual([`Edit(/${link}/**)`, `Read(/${link}/**)`, `Edit(/${root}/**)`, `Read(/${root}/**)`]);
+      // No duplicate when the path is already real.
+      expect(configDirDenials({ CLAUDE_CONFIG_DIR: root })).toEqual([`Edit(/${root}/**)`, `Read(/${root}/**)`]);
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
+  it("refuses a config dir with glob characters, parentheses or a backslash, which a rule cannot name exactly", () => {
+    for (const dir of ["/a/*", "/a/c?g", "/a/[cfg]", "/a/{x,y}", "/a (b)", "/a(", "/a\\b"]) {
+      expect(() => configDirDenials({ CLAUDE_CONFIG_DIR: dir })).toThrow(/must not contain/);
+      expect(() => agentEnv({ CLAUDE_CONFIG_DIR: dir })).toThrow(/must not contain/);
+    }
+  });
+
+  it("refuses a config dir whose real path holds a glob character, though the path given is plain", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "longrun-cfgdir-")));
+    try {
+      mkdirSync(join(root, "real[1]"));
+      symlinkSync(join(root, "real[1]"), join(root, "plain"));
+      expect(() => configDirDenials({ CLAUDE_CONFIG_DIR: join(root, "plain") })).toThrow(/must not contain/);
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -60,6 +109,31 @@ describe("toolsFor", () => {
 
   it("deduplicates repeated commands", () => {
     expect(toolsFor("check", ["x", "x"]).allowed.filter((t) => t.startsWith("Bash"))).toHaveLength(1);
+  });
+});
+
+describe("sessionSettings", () => {
+  it("switches off hooks, a user agent, auto memory and output styles, and moves auto memory under the config dir", () => {
+    expect(sessionSettings({ HOME: "/h" })).toEqual({
+      disableAllHooks: true,
+      agent: "",
+      autoMemoryEnabled: false,
+      autoMemoryDirectory: "/h/.claude/longrun-no-memory",
+      outputStyle: "longrun-no-output-style",
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+    });
+  });
+
+  it("puts the memory directory under a CLAUDE_CONFIG_DIR, normalised, where configDirDenials denies every file tool", () => {
+    const env = { HOME: "/h", CLAUDE_CONFIG_DIR: "/w//cfg/./" };
+    expect(claudeConfigDir(env)).toBe("/w/cfg");
+    expect(sessionSettings(env)["autoMemoryDirectory"]).toBe("/w/cfg/longrun-no-memory");
+    expect(configDirDenials(env)).toContain("Read(//w/cfg/**)");
+  });
+
+  it("falls back to the process's home directory when HOME is missing or relative", () => {
+    expect(claudeConfigDir({})).toMatch(/\/\.claude$/);
+    expect(claudeConfigDir({ HOME: "rel" })).not.toContain("rel");
   });
 });
 
@@ -84,7 +158,12 @@ describe("agentEnv", () => {
 
   it("keeps proxy and CA settings so agents can reach the model from behind a proxy", () => {
     const net = { HTTPS_PROXY: "http://127.0.0.1:3128", NO_PROXY: "localhost", SSL_CERT_FILE: "/ca.pem", NODE_EXTRA_CA_CERTS: "/ca.pem" };
-    expect(agentEnv({ ...net, GH_TOKEN: "x" })).toEqual(net);
+    expect(agentEnv({ ...net, GH_TOKEN: "x" })).toEqual({ ...net, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+  });
+
+  it("always switches auto memory off, whatever the parent or extra says", () => {
+    expect(agentEnv({})["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).toBe("1");
+    expect(agentEnv({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" }, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" })["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).toBe("1");
   });
 
   it("lets ANTHROPIC_BASE_URL through only from extra", () => {
@@ -93,14 +172,31 @@ describe("agentEnv", () => {
 
   it("passes cloud provider variables only when the matching flag is set", () => {
     const base = { AWS_REGION: "eu-west-2", AWS_SECRET_ACCESS_KEY: "s", CLOUD_ML_REGION: "global", GOOGLE_APPLICATION_CREDENTIALS: "/g.json", VERTEX_REGION_CLAUDE_3_5_HAIKU: "us-east5" };
-    expect(Object.keys(agentEnv(base))).toEqual([]);
-    expect(Object.keys(agentEnv({ ...base, CLAUDE_CODE_USE_BEDROCK: "0" }))).toEqual(["CLAUDE_CODE_USE_BEDROCK"]);
+    expect(Object.keys(agentEnv(base))).toEqual(["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]);
+    expect(Object.keys(agentEnv({ ...base, CLAUDE_CODE_USE_BEDROCK: "0" }))).toEqual(["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"]);
     const bedrock = agentEnv({ ...base, CLAUDE_CODE_USE_BEDROCK: "1" });
     expect(bedrock).toMatchObject({ AWS_REGION: "eu-west-2", AWS_SECRET_ACCESS_KEY: "s" });
     expect(bedrock).not.toHaveProperty("GOOGLE_APPLICATION_CREDENTIALS");
     const vertex = agentEnv({ ...base, CLAUDE_CODE_USE_VERTEX: "1" });
     expect(vertex).toMatchObject({ CLOUD_ML_REGION: "global", GOOGLE_APPLICATION_CREDENTIALS: "/g.json", VERTEX_REGION_CLAUDE_3_5_HAIKU: "us-east5" });
     expect(vertex).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
+  });
+
+  it("refuses a relative HOME, which would make Claude Code read ~/.claude from the session's working directory", () => {
+    for (const home of ["rel", "./rel", "~"]) {
+      expect(() => agentEnv({ HOME: home })).toThrow(/HOME must be an absolute path/);
+      expect(() => agentEnv({ HOME: "/h" }, { HOME: home })).toThrow(/HOME must be an absolute path/);
+    }
+    expect(agentEnv({ HOME: "/h" })["HOME"]).toBe("/h");
+  });
+
+  it("refuses a relative or literal-~ CLAUDE_CONFIG_DIR, keeps an absolute one and drops an empty one", () => {
+    for (const dir of ["cfg", "./cfg", "~/cc", "~"]) {
+      expect(() => agentEnv({ CLAUDE_CONFIG_DIR: dir })).toThrow(/CLAUDE_CONFIG_DIR must be an absolute path/);
+      expect(() => agentEnv({}, { CLAUDE_CONFIG_DIR: dir })).toThrow(/CLAUDE_CONFIG_DIR must be an absolute path/);
+    }
+    expect(agentEnv({ CLAUDE_CONFIG_DIR: "/abs/cc" })["CLAUDE_CONFIG_DIR"]).toBe("/abs/cc");
+    expect(agentEnv({ CLAUDE_CONFIG_DIR: "" })).not.toHaveProperty("CLAUDE_CONFIG_DIR");
   });
 
   it("does not modify the base environment", () => {

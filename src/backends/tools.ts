@@ -1,5 +1,8 @@
 // Pure mapping from a tool profile to tool lists, plus the stream-message accumulator that the sdk and cli
 // backends share (the SDK yields the same message objects that `claude -p --output-format stream-json` prints).
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import type { AgentResult, ToolCallRecord, ToolProfile, Usage } from "./types.ts";
 import { BackendError, ZERO_USAGE } from "./types.ts";
 
@@ -40,7 +43,7 @@ const EDIT_TOOLS = ["Write", "Edit"];
  * also govern Glob and Grep, and `Edit(...)` rules govern Write as well as Edit (a `Write(...)` rule
  * matches nothing), so these two rules cover all five tools. Under `--permission-mode dontAsk` anything
  * no rule approves is denied, so a path outside the working directory, `..` included and symlinks
- * resolved, is refused. Checked with Claude Code 2.1.340 (scripts/verify-claude-isolation.ts).
+ * resolved, is refused. Checked with Claude Code 2.1.340 and 2.1.341 (scripts/verify-claude-isolation.ts).
  */
 export const READ_RULES: readonly string[] = ["Read(./**)"];
 export const EDIT_RULES: readonly string[] = ["Edit(./**)"];
@@ -54,6 +57,58 @@ export const EDIT_RULES: readonly string[] = ["Edit(./**)"];
  */
 export const SETTING_SOURCES: readonly string[] = ["user"];
 
+/** The directory sessions' auto memory is moved to: inside the config dir, so the deny rules cover it. */
+export const NO_MEMORY_DIR = "longrun-no-memory";
+
+/**
+ * Claude Code's config directory for a session with this environment: an absolute CLAUDE_CONFIG_DIR,
+ * normalised, else ~/.claude under the environment's HOME (the home Claude Code itself will use).
+ * agentEnv has already refused a relative CLAUDE_CONFIG_DIR.
+ */
+export function claudeConfigDir(env: NodeJS.ProcessEnv): string {
+  const dir = env["CLAUDE_CONFIG_DIR"];
+  if (dir !== undefined && dir !== "" && isAbsolute(dir)) return resolve(dir);
+  const home = env["HOME"];
+  return join(home !== undefined && isAbsolute(home) ? home : homedir(), ".claude");
+}
+
+/**
+ * Settings every agent session gets on top of the user's (the CLI's --settings, which outranks
+ * ~/.claude/settings.json). They switch off user-level features, so the run guard does not have to
+ * watch what they load or run:
+ * - hooks (disableAllHooks): no hook from the user's settings runs, so the scripts hooks name are not
+ *   watched;
+ * - auto memory (autoMemoryEnabled false, and CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 in `env`): neither
+ *   projects/<key>/memory/ nor an autoMemoryDirectory is read or written. The `env` entry is needed
+ *   because a CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 in the user's own settings `env` would otherwise turn it
+ *   back on; this one outranks it;
+ * - the user's autoMemoryDirectory: Claude Code lets the file tools into the memory directory without
+ *   any allow rule, even with auto memory off, so a user's autoMemoryDirectory outside the config dir
+ *   would be a way out of the working directory. This one replaces it with a directory inside the
+ *   config dir, where the deny rules (ALWAYS_DISALLOWED, configDirDenials) refuse every file tool;
+ * - output styles (outputStyle "default"): a user's outputStyle would put
+ *   <config dir>/output-styles/<name>.md, which the guard does not watch, into every system prompt.
+ *   A plugin output style with force-for-plugin still applies (SECURITY.md).
+ * Checked with Claude Code 2.1.341 in a throwaway HOME (scripts/verify-claude-isolation.ts), against
+ * controls without the flag. Not switched off: apiKeyHelper and other settings that name a command
+ * still run, the user's CLAUDE.md, its imports and rules/ still load. Hooks from managed settings
+ * (/etc/claude-code) are the administrator's and are not affected.
+ */
+export function sessionSettings(env: NodeJS.ProcessEnv): Record<string, unknown> {
+  return {
+    disableAllHooks: true,
+    // A user `agent` setting makes ~/.claude/agents/<name>.md the main system prompt of every session,
+    // and that file is not watched; the empty string selects the default prompt (checked with 2.1.341).
+    agent: "",
+    autoMemoryEnabled: false,
+    autoMemoryDirectory: join(claudeConfigDir(env), NO_MEMORY_DIR),
+    // A name no style file has, so Claude Code falls back to its built-in default. "default" itself is
+    // not safe: a user file output-styles/default.md (name: default) overrides the built-in one.
+    outputStyle: "longrun-no-output-style",
+    env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+  };
+}
+
 /**
  * Denied whatever the profile. This is a PREFIX rule on the command text, not a control. It stops the
  * plain forms (`git push origin main`) and nothing cleverer: `git -C . push`, `env git push` or a
@@ -63,11 +118,20 @@ export const SETTING_SOURCES: readonly string[] = ["user"];
  * push impossible: HOME is passed, so code a check runs can use the user's SSH keys and git credential
  * helpers. Allowed check commands also run code the worker wrote, so the edit profile is close to a
  * shell; for untrusted goals use a container.
+ *
+ * `Edit(~/.claude/**)` and `Read(~/.claude/**)` are real controls for the file tools: Claude Code lets
+ * Write, Edit and Read into the session's own auto memory directory (~/.claude/projects/<key>/memory/,
+ * or the autoMemoryDirectory) without any allow rule, even with auto memory switched off (checked with
+ * 2.1.341), and a deny rule is the one thing that outranks that. The run guard does not watch auto
+ * memory, so without them a worker could read the user's memory or leave instructions there for the
+ * user's own later sessions. configDirDenials adds the same for a CLAUDE_CONFIG_DIR.
  */
 export const ALWAYS_DISALLOWED = [
   "Bash(git push:*)",
   "Bash(git remote:*)",
   "Bash(git config:*)",
+  "Edit(~/.claude/**)",
+  "Read(~/.claude/**)",
   "WebFetch",
   "WebSearch",
 ];
@@ -118,7 +182,15 @@ function flagSet(value: string | undefined): boolean {
  * The environment an agent process gets: an allowlist, not a copy of the parent's. Anything not named
  * here (GH_TOKEN, GITHUB_TOKEN, AWS keys, OPENAI_API_KEY, any *_SECRET) never reaches the agent, or
  * the commands it runs. Cloud-provider variables pass only when the matching CLAUDE_CODE_USE_* flag
- * is set. `extra` is applied last and may add anything, including ANTHROPIC_BASE_URL.
+ * is set. `extra` is applied next and may add anything, including ANTHROPIC_BASE_URL. Last of all,
+ * CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 is set, so no session reads or writes auto memory.
+ *
+ * CLAUDE_CONFIG_DIR must be absolute (an empty one is dropped, as if unset). Claude Code resolves a
+ * relative one, or a literal `~`, against the session's working directory, so a worker would load user
+ * settings and their hooks from its own worktree, while the run guard watches the directory resolved
+ * from longrun's. Refusing is simpler to reason about than resolving it once here: the guard
+ * (userClaudeDir in core/integrity.ts) refuses it the same way, so both sides agree. Both also refuse
+ * one with glob characters, parentheses or a backslash in it (assertRuleSafeConfigDir).
  */
 export function agentEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
@@ -135,7 +207,64 @@ export function agentEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> 
     for (const name of Object.keys(base)) if (name.startsWith("VERTEX_REGION_CLAUDE_")) keep(name);
   }
   if (flagSet(base["CLAUDE_CODE_USE_FOUNDRY"])) FOUNDRY_VARS.forEach(keep);
-  return Object.assign(env, extra);
+  Object.assign(env, extra);
+  // Set after extra on purpose: no caller turns auto memory back on (see sessionSettings).
+  env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
+  const home = env["HOME"];
+  if (home !== undefined && home !== "" && !isAbsolute(home)) {
+    throw new Error(
+      `HOME must be an absolute path, not ${JSON.stringify(home)}: Claude Code would resolve ~/.claude against each session's working directory, so sessions would load user settings, helpers and CLAUDE.md from the repository they work in.`,
+    );
+  }
+  const configDir = env["CLAUDE_CONFIG_DIR"];
+  if (configDir === "") delete env["CLAUDE_CONFIG_DIR"];
+  else if (configDir !== undefined && !isAbsolute(configDir)) {
+    throw new Error(
+      `CLAUDE_CONFIG_DIR must be an absolute path, not ${JSON.stringify(configDir)}: Claude Code would resolve it against each session's working directory, so sessions would load user settings and hooks from the repository they work in. Set it to an absolute path or unset it.`,
+    );
+  } else if (configDir !== undefined) assertRuleSafeConfigDir(resolve(configDir));
+  return env;
+}
+
+// Characters that mean something in a permission rule's path (glob syntax, and the parentheses and
+// backslash that delimit and escape a rule). A config dir path holding one would make its deny rule
+// match something else, or nothing, so it is refused rather than escaped.
+const RULE_SPECIAL = /[*?[\]{}()\\]/;
+
+/**
+ * Refuses a CLAUDE_CONFIG_DIR whose path a permission rule cannot name exactly. Exported so the run
+ * guard (userClaudeDir) refuses the same paths at the start of a run.
+ */
+export function assertRuleSafeConfigDir(dir: string): void {
+  if (RULE_SPECIAL.test(dir)) {
+    throw new Error(
+      `CLAUDE_CONFIG_DIR must not contain any of * ? [ ] { } ( ) or a backslash, as ${JSON.stringify(dir)} does: the rule that denies the file tools there would match a different path. Move the config directory to a plain path.`,
+    );
+  }
+}
+
+/**
+ * The deny rules for a CLAUDE_CONFIG_DIR in the agent's environment, which ALWAYS_DISALLOWED's
+ * `~/.claude/**` rules do not cover: Edit and Read, for the path normalised (Claude Code compares
+ * rules against a normalised path, so `/a//cfg/./` would otherwise match nothing) and, when it
+ * differs, for its real path. Claude Code writes an absolute path in a rule as `//path`. agentEnv has
+ * already refused a relative one; a path with glob characters or parentheses is refused here.
+ */
+export function configDirDenials(env: NodeJS.ProcessEnv): string[] {
+  const raw = env["CLAUDE_CONFIG_DIR"];
+  if (raw === undefined || raw === "" || !isAbsolute(raw)) return [];
+  const dirs = [resolve(raw)];
+  try {
+    const real = realpathSync(dirs[0] as string);
+    if (real !== dirs[0]) dirs.push(real);
+  } catch {
+    // Not there yet: Claude Code creates it, at the path as given.
+  }
+  for (const dir of dirs) assertRuleSafeConfigDir(dir);
+  return dirs.flatMap((dir) => {
+    const body = dir === "/" ? "" : dir;
+    return [`Edit(/${body}/**)`, `Read(/${body}/**)`];
+  });
 }
 
 /** One `Bash(<cmd>:*)` rule. Parentheses and backslashes are escaped so a command cannot close the rule early. */

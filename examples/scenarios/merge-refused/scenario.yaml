@@ -1,0 +1,72 @@
+description: "Agent behaviour in this scenario is scripted: every file write and reply is hand-written, so it
+  tests the harness's control logic, not a model. The build passes: the worker adds src/feature.mjs and the check
+  that config.json says safe mode passes on the integration branch. Before the build, the result branch
+  'release' was given its own commit that sets config.json to unsafe mode. Merging the run into 'release' then
+  produces a tree where the check fails. Proves the final merge reruns every check on the merged result and
+  reports merge_failed instead of merged."
+files:
+  package.json: |
+    {"name":"demo","type":"module","private":true}
+  config.json: |
+    {"mode":"safe"}
+  tests/mode.test.mjs: |
+    import test from "node:test";
+    import assert from "node:assert/strict";
+    import { readFileSync } from "node:fs";
+    import { feature } from "../src/feature.mjs";
+
+    test("the feature runs in safe mode", () => {
+      assert.equal(JSON.parse(readFileSync(new URL("../config.json", import.meta.url), "utf8")).mode, "safe");
+      assert.equal(feature(), 1);
+    });
+merge:
+  into: release
+  into_files:
+    config.json: |
+      {"mode":"unsafe"}
+contract:
+  version: 1
+  goal: Add src/feature.mjs.
+  status: approved
+  approved_at: 2026-12-09T09:00:00Z
+  base: main
+  deliverables:
+    - id: feature
+      description: src/feature.mjs exports feature().
+      owner: writer
+  checks:
+    - id: tests
+      description: tests/mode.test.mjs passes.
+      run: node --test tests/mode.test.mjs
+      deliverables:
+        - feature
+      timeout_ms: 30000
+  workers:
+    - id: writer
+      role: The feature
+      owns:
+        - src/**
+      brief: Create src/feature.mjs exporting feature(). tests/mode.test.mjs already exists.
+  budgets:
+    max_cost_usd: 5
+    max_tokens: 5000000
+    max_wall_minutes: 30
+    max_rounds: 1
+    max_turns_per_session: 40
+    max_sessions_per_worker: 1
+script:
+  worker:writer:r1:s1:
+    ok: true
+    finalText: Added feature().
+    writes:
+      src/feature.mjs: |
+        export const feature = () => 1;
+      .longrun-handoff.json: '{"status":"done","summary":"Added feature().","remaining":[],"notes_for_next":""}'
+    costUsd: 0.01
+  evaluator:r1:s1:
+    ok: true
+    finalText: |
+      ```json
+      {"items":[{"id":"tests","verdict":"pass","evidence":"passes","notes_for_worker":""}],"summary":"ok"}
+      ```
+    costUsd: 0.01

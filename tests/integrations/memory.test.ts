@@ -14,8 +14,8 @@ beforeEach(async () => {
   await cp(FIXTURE, dir, { recursive: true });
 });
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
-  await rm(outside, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("path validation", () => {

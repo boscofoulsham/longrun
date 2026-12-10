@@ -130,7 +130,7 @@ describe("HandbackRecordSchema", () => {
 describe("appendHandback", () => {
   let dir: string;
   beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "longrun-hb-")); });
-  afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+  afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
   it("creates the monthly file and returns its relative path", async () => {
     const rec = buildHandback(summary(), contract, opts);

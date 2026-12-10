@@ -12,7 +12,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "longrun-handoff-"));
 });
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("takeHandoff", () => {
@@ -57,12 +57,12 @@ describe("takeHandoff", () => {
       expect(existsSync(join(outside, "secret.json"))).toBe(true);
       expect(existsSync(join(dir, HANDOFF_FILE))).toBe(false);
     } finally {
-      await rm(outside, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });
 
-describe("round 3, H1: the progress file swapped for a symlink between check and read", () => {
+describe("the progress file swapped for a symlink between check and read", () => {
   it("reads nothing when a regular file is replaced by a symlink to /proc/self/environ before the open", async () => {
     process.env.LONGRUN_TEST_HARNESS_SECRET = "ghp_harnessenvironmentvalue0123";
     try {
@@ -98,7 +98,7 @@ describe("round 3, H1: the progress file swapped for a symlink between check and
   });
 });
 
-describe("round 3, L2: handoff and progress text is scrubbed", () => {
+describe("handoff and progress text is scrubbed", () => {
   it("replaces anything shaped like a credential before the text is stored or prompted", async () => {
     const key = `sk-ant-api03-${"Z".repeat(30)}`;
     await writeFile(

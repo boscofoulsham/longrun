@@ -37,7 +37,7 @@ The planner, ownership checks, parallel worktrees, merge, acceptance checks, eva
 
 ```sh
 node scripts/proof-run.ts --runs 3 --backend cli --model claude-sonnet-5-5 --max-cost-usd 2.5 --out proof/
-node scripts/solo-run.ts --runs 3 --backend cli --model claude-sonnet-5-5 --max-budget-usd 1.5 --out proof/
+node scripts/solo-run.ts --runs 3 --backend cli --model claude-sonnet-5-5 --max-budget-usd 2.5 --out proof/
 ```
 
 They refuse to start without `ANTHROPIC_API_KEY` or, for `--backend cli`, a working `claude` login. The GitHub Actions workflow `.github/workflows/proof-run.yml` runs both on a push to the `proof-run` branch and commits `proof/` back. Three runs on one small goal are an anecdote, not a benchmark, and are labelled that way wherever they are quoted.

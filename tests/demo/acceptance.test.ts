@@ -147,7 +147,7 @@ beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "demo-acceptance-test-"));
 });
 afterAll(async () => {
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("acceptance runner", () => {

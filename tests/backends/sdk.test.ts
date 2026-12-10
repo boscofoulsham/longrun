@@ -60,6 +60,10 @@ describe("sdk backend", () => {
     expect(o["tools"]).toEqual(["Read", "Glob", "Grep", "Write", "Edit", "Bash"]);
     expect(o["allowedTools"]).toEqual(["Read(./**)", "Edit(./**)", "Bash(npm test:*)"]);
     expect(o["disallowedTools"]).toContain("Bash(git push:*)");
+    expect(o["disallowedTools"]).toContain("Edit(~/.claude/**)");
+    expect(o["disallowedTools"]).toContain("Read(~/.claude/**)");
+    expect(o["disallowedTools"]).toContain(`Edit(/${process.env["CLAUDE_CONFIG_DIR"]}/**)`);
+    expect(o["disallowedTools"]).toContain(`Read(/${process.env["CLAUDE_CONFIG_DIR"]}/**)`);
     expect(o["maxTurns"]).toBe(7);
     expect(o["model"]).toBe("claude-test");
     expect(o["systemPrompt"]).toEqual({ type: "preset", preset: "claude_code", append: "You are a worker." });
@@ -67,6 +71,15 @@ describe("sdk backend", () => {
     expect(o).not.toHaveProperty("mcpServers");
     // Set explicitly, never left to the SDK's default: the repo's settings and CLAUDE.md are not loaded.
     expect(o["settingSources"]).toEqual(["user"]);
+    // The same --settings as the CLI backend: no hooks, no auto memory, no output style.
+    expect(JSON.parse((o["extraArgs"] as { settings: string }).settings)).toEqual({
+      disableAllHooks: true,
+      agent: "",
+      autoMemoryEnabled: false,
+      autoMemoryDirectory: `${process.env["CLAUDE_CONFIG_DIR"]}/longrun-no-memory`,
+      outputStyle: "longrun-no-output-style",
+      env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+    });
   });
 
   it("passes an allowlisted env to the SDK, without the parent's other secrets", async () => {

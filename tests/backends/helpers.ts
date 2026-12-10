@@ -9,7 +9,7 @@ export function tmpDir(prefix = "longrun-be-"): string {
 }
 
 export function rmDir(dir: string): void {
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 export function git(cwd: string, ...args: string[]): string {

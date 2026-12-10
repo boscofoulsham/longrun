@@ -82,6 +82,10 @@ export interface BuildOptions {
    * "failed" and stopReason "interrupted".
    */
   signal?: AbortSignal;
+  /** Where the run guard looks for the user's Claude Code files; defaults to userClaudeDir() (tests point it at a temp dir). */
+  claudeDir?: string;
+  /** The home directory `@~/` imports resolve from in the guard; defaults to os.homedir(). */
+  homeDir?: string;
 }
 
 /** Thrown by the budget check before a session; caught by runBuild, which stops the run. */
@@ -238,6 +242,10 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
 
   await ensureExcluded(repoDir);
   const baseCommit = await resolveRef(repoDir, contract.base);
+  // Snapshot before the first untrusted step, and before the run directory and branch exist, so a guard
+  // that cannot take its snapshot (a user file it cannot watch in full) leaves nothing half made. From
+  // here on nothing outside the harness may change what it holds.
+  const guard = await RunGuard.create(repoDir, baseCommit, { runId, claudeDir: opts.claudeDir, homeDir: opts.homeDir });
   for (const dir of ["handoffs", "checks", "evaluator"]) await mkdir(join(runDir, dir), { recursive: true });
   const contractPath = join(runDir, "contract.yaml");
   await saveContract(contractPath, contract);
@@ -246,8 +254,6 @@ export async function runBuild(opts: BuildOptions): Promise<RunSummary> {
   await createBranch(repoDir, integrationBranch, baseCommit);
   const workDir = await makeWorkDir(runId);
 
-  // Snapshot before the first untrusted step: from here on nothing outside the harness may change these.
-  const guard = await RunGuard.create(repoDir, baseCommit, { runId });
   guard.expectBranch(integrationBranch, baseCommit);
   guard.expectFile(contractPath, contractSha256);
 

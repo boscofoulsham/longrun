@@ -10,7 +10,7 @@ import { renderMarkdown, unmeasuredCostLabel } from "../../src/report/markdown.t
 const FIX = new URL("../fixtures/report/", import.meta.url).pathname;
 const dirs: string[] = [];
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
+  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })));
 });
 
 async function fixtureRun() {
@@ -214,7 +214,7 @@ describe("unmeasuredCostLabel", () => {
   });
 });
 
-describe("review round 3 additions", () => {
+describe("verdict evidence, integrity stops and cost display", () => {
   async function failing() {
     const { summary, spans } = await loaded();
     const bad: RunSummary = {
