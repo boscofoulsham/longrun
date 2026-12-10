@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "check": "npm run typecheck && npm run lint && npm test",
-    "eval": "node scripts/eval.ts"
+    "eval": "node scripts/eval.ts",
+    "eval:mutants": "node scripts/eval-mutants.ts"
   },
   "dependencies": {
     "yaml": "^2.9.1",
