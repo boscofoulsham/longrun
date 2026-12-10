@@ -25,7 +25,7 @@ function addCost(into: RoleCost, o: SessionOutcome): void {
 }
 
 /** Runs the harness checks and the evaluator once against an existing run's integration branch, as round N+1 of that run, without any fix loop. Appends the round to summary.json and returns it. */
-export async function evaluateRun(opts: { repoDir: string; runId: string; backend: AgentBackend; tracer: Tracer; defaultModel: string; signal?: AbortSignal }): Promise<RoundRecord> {
+export async function evaluateRun(opts: { repoDir: string; runId: string; backend: AgentBackend; tracer: Tracer; defaultModel: string; signal?: AbortSignal; claudeDir?: string; homeDir?: string }): Promise<RoundRecord> {
   const repoDir = resolve(opts.repoDir);
   const { summary, contract, runDir, contractSha256 } = await loadRun(repoDir, opts.runId);
   if (summary.status === "merged" || summary.status === "merge_failed") {
@@ -84,7 +84,7 @@ export async function evaluateRun(opts: { repoDir: string; runId: string; backen
       texts.push([o.req.sessionKey, o.result.finalText]);
     },
   };
-  const guard = await RunGuard.create(repoDir, summary.baseCommit, { runId: opts.runId });
+  const guard = await RunGuard.create(repoDir, summary.baseCommit, { runId: opts.runId, claudeDir: opts.claudeDir, homeDir: opts.homeDir });
   guard.expectBranch(summary.integrationBranch, head);
   const workDir = await makeWorkDir(opts.runId);
   let evalWt: WorktreeInfo | null = null;

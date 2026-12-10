@@ -84,7 +84,12 @@ describe("agentEnv", () => {
 
   it("keeps proxy and CA settings so agents can reach the model from behind a proxy", () => {
     const net = { HTTPS_PROXY: "http://127.0.0.1:3128", NO_PROXY: "localhost", SSL_CERT_FILE: "/ca.pem", NODE_EXTRA_CA_CERTS: "/ca.pem" };
-    expect(agentEnv({ ...net, GH_TOKEN: "x" })).toEqual(net);
+    expect(agentEnv({ ...net, GH_TOKEN: "x" })).toEqual({ ...net, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+  });
+
+  it("always switches auto memory off, whatever the parent or extra says", () => {
+    expect(agentEnv({})["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).toBe("1");
+    expect(agentEnv({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" }, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" })["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).toBe("1");
   });
 
   it("lets ANTHROPIC_BASE_URL through only from extra", () => {
@@ -93,8 +98,8 @@ describe("agentEnv", () => {
 
   it("passes cloud provider variables only when the matching flag is set", () => {
     const base = { AWS_REGION: "eu-west-2", AWS_SECRET_ACCESS_KEY: "s", CLOUD_ML_REGION: "global", GOOGLE_APPLICATION_CREDENTIALS: "/g.json", VERTEX_REGION_CLAUDE_3_5_HAIKU: "us-east5" };
-    expect(Object.keys(agentEnv(base))).toEqual([]);
-    expect(Object.keys(agentEnv({ ...base, CLAUDE_CODE_USE_BEDROCK: "0" }))).toEqual(["CLAUDE_CODE_USE_BEDROCK"]);
+    expect(Object.keys(agentEnv(base))).toEqual(["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]);
+    expect(Object.keys(agentEnv({ ...base, CLAUDE_CODE_USE_BEDROCK: "0" }))).toEqual(["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_DISABLE_AUTO_MEMORY"]);
     const bedrock = agentEnv({ ...base, CLAUDE_CODE_USE_BEDROCK: "1" });
     expect(bedrock).toMatchObject({ AWS_REGION: "eu-west-2", AWS_SECRET_ACCESS_KEY: "s" });
     expect(bedrock).not.toHaveProperty("GOOGLE_APPLICATION_CREDENTIALS");

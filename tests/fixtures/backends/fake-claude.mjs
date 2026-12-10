@@ -10,7 +10,7 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => (stdin += c));
 process.stdin.on("end", () => {
   if (process.env.FAKE_CLAUDE_OUT) {
-    const env = { ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL ?? null, FAKE_EXTRA: process.env.FAKE_EXTRA ?? null };
+    const env = { ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL ?? null, FAKE_EXTRA: process.env.FAKE_EXTRA ?? null, CLAUDE_CODE_DISABLE_AUTO_MEMORY: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null };
     writeFileSync(process.env.FAKE_CLAUDE_OUT, JSON.stringify({ argv: process.argv.slice(2), env, envKeys: Object.keys(process.env), stdin, cwd: process.cwd() }));
   }
   const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");

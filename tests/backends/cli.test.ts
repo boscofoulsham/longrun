@@ -94,6 +94,16 @@ describe("cli backend", () => {
     }
   });
 
+  it("switches hooks and auto memory off in every session with --settings, and in the environment", async () => {
+    await backend("success").run(req(dir));
+    const { argv, env } = JSON.parse(readFileSync(out, "utf8")) as { argv: string[]; env: Record<string, string | null> };
+    const at = argv.indexOf("--settings");
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(argv.indexOf("--allowedTools"));
+    expect(JSON.parse(argv[at + 1] as string)).toEqual({ disableAllHooks: true, autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
+    expect(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).toBe("1");
+  });
+
   it("strips ANTHROPIC_BASE_URL unless extraEnv sets it", async () => {
     await backend("success", { ANTHROPIC_BASE_URL: "http://proxy.invalid" }).run(req(dir));
     expect(JSON.parse(readFileSync(out, "utf8")).env.ANTHROPIC_BASE_URL).toBe("http://proxy.invalid");

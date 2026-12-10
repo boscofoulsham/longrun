@@ -56,6 +56,27 @@ export const EDIT_RULES: readonly string[] = ["Edit(./**)"];
 export const SETTING_SOURCES: readonly string[] = ["user"];
 
 /**
+ * Settings every agent session gets on top of the user's (the CLI's --settings, which outranks
+ * ~/.claude/settings.json). They switch off two user-level features, so the run guard does not have to
+ * watch what they load or run:
+ * - hooks (disableAllHooks): no hook from the user's settings runs, so the scripts hooks name are not
+ *   watched;
+ * - auto memory (autoMemoryEnabled false, and CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 in `env`): neither
+ *   projects/<key>/memory/ nor an autoMemoryDirectory is read or written. The `env` entry is needed
+ *   because a CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 in the user's own settings `env` would otherwise turn it
+ *   back on; this one outranks it.
+ * Checked with Claude Code 2.1.341 in a throwaway HOME (scripts/verify-claude-isolation.ts), against
+ * controls without the flag. Not switched off: apiKeyHelper and other settings that name a command
+ * still run, the user's CLAUDE.md, its imports and rules/ still load. Hooks from managed settings
+ * (/etc/claude-code) are the administrator's and are not affected.
+ */
+export const SESSION_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze({
+  disableAllHooks: true,
+  autoMemoryEnabled: false,
+  env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+});
+
+/**
  * Denied whatever the profile. This is a PREFIX rule on the command text, not a control. It stops the
  * plain forms (`git push origin main`) and nothing cleverer: `git -C . push`, `env git push` or a
  * script that runs git all bypass it. The controls that hold are in the harness (ownership enforcement,
@@ -119,7 +140,8 @@ function flagSet(value: string | undefined): boolean {
  * The environment an agent process gets: an allowlist, not a copy of the parent's. Anything not named
  * here (GH_TOKEN, GITHUB_TOKEN, AWS keys, OPENAI_API_KEY, any *_SECRET) never reaches the agent, or
  * the commands it runs. Cloud-provider variables pass only when the matching CLAUDE_CODE_USE_* flag
- * is set. `extra` is applied last and may add anything, including ANTHROPIC_BASE_URL.
+ * is set. `extra` is applied next and may add anything, including ANTHROPIC_BASE_URL. Last of all,
+ * CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 is set, so no session reads or writes auto memory.
  *
  * CLAUDE_CONFIG_DIR must be absolute (an empty one is dropped, as if unset). Claude Code resolves a
  * relative one, or a literal `~`, against the session's working directory, so a worker would load user
@@ -143,6 +165,8 @@ export function agentEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> 
   }
   if (flagSet(base["CLAUDE_CODE_USE_FOUNDRY"])) FOUNDRY_VARS.forEach(keep);
   Object.assign(env, extra);
+  // Set after extra on purpose: no caller turns auto memory back on (see SESSION_SETTINGS).
+  env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
   const configDir = env["CLAUDE_CONFIG_DIR"];
   if (configDir === "") delete env["CLAUDE_CONFIG_DIR"];
   else if (configDir !== undefined && !isAbsolute(configDir)) {

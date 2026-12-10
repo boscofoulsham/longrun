@@ -67,6 +67,8 @@ describe("sdk backend", () => {
     expect(o).not.toHaveProperty("mcpServers");
     // Set explicitly, never left to the SDK's default: the repo's settings and CLAUDE.md are not loaded.
     expect(o["settingSources"]).toEqual(["user"]);
+    // The same --settings as the CLI backend: no hooks, no auto memory.
+    expect(JSON.parse((o["extraArgs"] as { settings: string }).settings)).toEqual({ disableAllHooks: true, autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } });
   });
 
   it("passes an allowlisted env to the SDK, without the parent's other secrets", async () => {

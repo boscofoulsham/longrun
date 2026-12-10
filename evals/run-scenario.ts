@@ -2,6 +2,7 @@
 // scripted: git, worktrees, ownership enforcement, acceptance checks and traces are all real.
 // Usage: node evals/run-scenario.ts <name> | replay:<name>   (also MARKSCHEME_INPUT or stdin)
 import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -17,6 +18,12 @@ import { createMemoryTracer } from "../src/trace/writer.ts";
 import { validateTraceLines } from "../src/trace/validate.ts";
 import { loadScenario } from "./scenario-format.ts";
 import type { Scenario } from "./scenario-format.ts";
+
+// The run guard reads Claude Code's user config dir. Scenarios start no Claude Code session, so they get
+// a fresh empty one and never read the developer's real ~/.claude (HOME is kept, for git's identity).
+const CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "longrun-eval-claude-"));
+process.env["CLAUDE_CONFIG_DIR"] = CLAUDE_CONFIG_DIR;
+process.on("exit", () => rmSync(CLAUDE_CONFIG_DIR, { recursive: true, force: true }));
 
 const execFileAsync = promisify(execFile);
 const HERE = import.meta.dirname;

@@ -22,6 +22,10 @@ export interface MergeOptions {
   signal?: AbortSignal;
   /** Receives the merge's invoke_agent span (longrun.role "run", longrun.phase "merge") and one execute_tool span per final check. */
   tracer?: Tracer;
+  /** Where the run guard looks for the user's Claude Code files; defaults to userClaudeDir() (tests point it at a temp dir). */
+  claudeDir?: string;
+  /** The home directory `@~/` imports resolve from in the guard; defaults to os.homedir(). */
+  homeDir?: string;
 }
 
 /** The path of the worktree that has `branch` checked out, or null. */
@@ -95,7 +99,7 @@ export async function mergeRun(opts: MergeOptions): Promise<RunSummary> {
   }
 
   // From here on the merge and the final checks are guarded: refs, config and the branches it sets.
-  const guard = await RunGuard.create(repoDir, summary.baseCommit, { runId: opts.runId });
+  const guard = await RunGuard.create(repoDir, summary.baseCommit, { runId: opts.runId, claudeDir: opts.claudeDir, homeDir: opts.homeDir });
   guard.expectBranch(summary.integrationBranch, head);
   const tracer = opts.tracer ?? NULL_TRACER;
   const now = Date.now;

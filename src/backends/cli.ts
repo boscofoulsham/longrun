@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
 import { BackendError } from "./types.ts";
 import { trackGroup, untrackGroup } from "../core/children.ts";
-import { SETTING_SOURCES, SessionAccumulator, agentEnv, looksLikeAuthFailure, toolsFor } from "./tools.ts";
+import { SESSION_SETTINGS, SETTING_SOURCES, SessionAccumulator, agentEnv, looksLikeAuthFailure, toolsFor } from "./tools.ts";
 
 export interface CliBackendOptions {
   claudePath?: string;
@@ -27,6 +27,9 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
         // CLAUDE.md files are never loaded, so a repo or a worker cannot run code or redirect the key.
         "--setting-sources",
         SETTING_SOURCES.join(","),
+        // On top of those: no hooks and no auto memory, so neither runs or loads anything in a session.
+        "--settings",
+        JSON.stringify(SESSION_SETTINGS),
         "--tools",
         tools.join(","),
         // No MCP servers unless the user passes a config, and no transcripts left behind in ~/.claude.
