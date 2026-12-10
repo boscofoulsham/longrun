@@ -75,7 +75,7 @@ describe("toolsFor", () => {
       // No duplicate when the path is already real.
       expect(configDirDenials({ CLAUDE_CONFIG_DIR: root })).toEqual([`Edit(/${root}/**)`, `Read(/${root}/**)`]);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -93,7 +93,7 @@ describe("toolsFor", () => {
       symlinkSync(join(root, "real[1]"), join(root, "plain"));
       expect(() => configDirDenials({ CLAUDE_CONFIG_DIR: join(root, "plain") })).toThrow(/must not contain/);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 

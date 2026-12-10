@@ -28,7 +28,7 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "longrun-checks-"));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 describe("runCheck", () => {
   it("passes on exit 0, runs in cwd and captures combined output", async () => {

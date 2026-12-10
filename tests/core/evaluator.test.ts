@@ -133,7 +133,7 @@ describe("evaluate", () => {
     head = git("rev-parse", "HEAD");
   });
   afterAll(async () => {
-    await rm(repo, { recursive: true, force: true });
+    await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   function scripted(replies: string[]): AgentBackend & { requests: AgentRequest[] } {

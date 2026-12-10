@@ -19,7 +19,7 @@ beforeAll(async () => {
   tmp = await mkdtemp(join(tmpdir(), "demo-recording-test-"));
 });
 afterAll(async () => {
-  await rm(tmp, { recursive: true, force: true });
+  await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("committed recording", () => {

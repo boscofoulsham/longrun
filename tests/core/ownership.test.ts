@@ -61,7 +61,7 @@ describe("checkOwnership on real git diffs", () => {
     sh(repo, "commit", "-q", "-m", "base");
     base = sh(repo, "rev-parse", "HEAD");
   });
-  afterEach(() => rmSync(repo, { recursive: true, force: true }));
+  afterEach(() => rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
   it("accepts changes that stay inside owned paths", async () => {
     write("src/parser/parse.ts", "changed\n");

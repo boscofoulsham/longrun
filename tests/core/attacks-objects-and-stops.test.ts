@@ -43,7 +43,7 @@ beforeEach(async () => {
   git("commit", "-q", "-m", "base");
 });
 afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
+  await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function contract(extra = "", run = "node app/main.js"): Contract {
@@ -191,7 +191,7 @@ function forgePack(cwd: string): void {
   const objects = join(sh(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"), "objects");
   const ids = [...new Set([...sh(cwd, "rev-list", "--objects", "--all", "--no-object-names").split("\n"), forged, blob])].sort();
   const scratch = join(objects, "..", "forge-scratch");
-  rmSync(scratch, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   execFileSync("mkdir", ["-p", scratch]);
   const hash = execFileSync("git", ["pack-objects", "--window=0", join(scratch, "p")], { cwd, input: `${ids.join("\n")}\n`, encoding: "utf8" }).trim();
   const idx = Buffer.from(readFileSync(join(scratch, `p-${hash}.idx`)));
@@ -212,7 +212,7 @@ function forgePack(cwd: string): void {
   writeFileSync(join(objects, "pack", `pack-${hash}.pack`), readFileSync(join(scratch, `p-${hash}.pack`)));
   writeFileSync(join(objects, "pack", `pack-${hash}.idx`), idx);
   rmSync(join(objects, real.slice(0, 2), real.slice(2)), { force: true });
-  rmSync(scratch, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 describe("evaluate never turns an integrity stop into a mergeable run", () => {

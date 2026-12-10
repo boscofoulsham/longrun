@@ -12,7 +12,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "longrun-handoff-"));
 });
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("takeHandoff", () => {
@@ -57,7 +57,7 @@ describe("takeHandoff", () => {
       expect(existsSync(join(outside, "secret.json"))).toBe(true);
       expect(existsSync(join(dir, HANDOFF_FILE))).toBe(false);
     } finally {
-      await rm(outside, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

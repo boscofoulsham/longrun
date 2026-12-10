@@ -6,7 +6,7 @@ import { planSidecarPath, readPlanSidecar, writePlanSidecar } from "../../src/cl
 
 const dirs: string[] = [];
 afterEach(async () => {
-  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
+  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })));
 });
 
 async function contractPath(): Promise<string> {

@@ -30,7 +30,7 @@ beforeEach(async () => {
   git("commit", "-q", "-m", "base");
 });
 afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
+  await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 const contract = parseContract(`
@@ -69,7 +69,7 @@ describe("writeAtomic", () => {
       expect(readFileSync(path, "utf8")).toBe("two\n");
       expect(readdirSync(dir).sort()).toEqual([`summary.json`, `summary.json.${process.pid}.tmp`]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
@@ -80,7 +80,7 @@ describe("writeAtomic", () => {
       await expect(writeAtomic(join(dir, "x"), "text")).rejects.toThrow();
       expect(readdirSync(dir)).toEqual(["x"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 });

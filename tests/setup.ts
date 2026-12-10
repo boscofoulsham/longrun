@@ -10,4 +10,4 @@ import { afterAll } from "vitest";
 // links /var to /private/var).
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "longrun-test-claude-")));
 process.env["CLAUDE_CONFIG_DIR"] = dir;
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));

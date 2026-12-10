@@ -59,7 +59,7 @@ process.stdin.on("end", () => {
 });
 
 afterAll(async () => {
-  await rm(tmp, { recursive: true, force: true });
+  await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("refusing to start without credentials", () => {

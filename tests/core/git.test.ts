@@ -44,7 +44,7 @@ beforeEach(() => {
   cleanup.push(repo);
 });
 afterEach(() => {
-  for (const d of cleanup.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of cleanup.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("git and gitOk", () => {

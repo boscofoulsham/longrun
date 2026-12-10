@@ -15,7 +15,7 @@ const PROOF = join(ROOT, "proof", "relay-2026-12-09");
 const dirs: string[] = [];
 
 afterAll(async () => {
-  for (const d of dirs) await rm(d, { recursive: true, force: true });
+  for (const d of dirs) await rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 async function replay(name: string): Promise<{ status: string; stopReason: string | undefined; rounds: number; acceptance: { passed: number; total: number } }> {

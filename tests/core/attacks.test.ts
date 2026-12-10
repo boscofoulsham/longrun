@@ -46,8 +46,8 @@ beforeEach(async () => {
   git("commit", "-q", "-m", "base");
 });
 afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
-  await rm(scratch, { recursive: true, force: true });
+  await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function contract(checks = '  - { id: tests, description: t, run: "sh tests/check.sh", deliverables: [feat] }'): Contract {

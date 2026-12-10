@@ -27,7 +27,7 @@ beforeEach(() => {
   git("commit", "-q", "-m", "base");
   base = git("rev-parse", "HEAD");
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 // The git config snapshot is private to the guard, so it is tested through it.
 describe("RunGuard: git config", () => {

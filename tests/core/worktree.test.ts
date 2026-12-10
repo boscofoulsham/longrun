@@ -31,13 +31,13 @@ beforeEach(() => {
   sh(repo, "config", "commit.gpgsign", "false");
   base = commitFile(repo, "shared.txt", "one\ntwo\nthree\n", "base");
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 describe("ensureExcluded", () => {
   const excludeFile = () => join(repo, ".git", "info", "exclude");
 
   it("creates info/exclude when it is missing, once", async () => {
-    rmSync(join(repo, ".git", "info"), { recursive: true, force: true });
+    rmSync(join(repo, ".git", "info"), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await ensureExcluded(repo);
     await ensureExcluded(repo);
     expect(readFileSync(excludeFile(), "utf8")).toBe(".longrun/\n.traces/\n");
@@ -130,7 +130,7 @@ describe("createWorktree and removeWorktree", () => {
   it("prunes a worktree whose directory was deleted by hand", async () => {
     const wt = join(root, "w7");
     await createWorktree(repo, { path: wt, branch: "gone", from: "HEAD" });
-    rmSync(wt, { recursive: true, force: true });
+    rmSync(wt, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     await removeWorktree(repo, wt);
     expect(sh(repo, "worktree", "list", "--porcelain")).not.toContain(wt);
   });

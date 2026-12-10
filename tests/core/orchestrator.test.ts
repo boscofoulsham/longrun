@@ -33,7 +33,7 @@ beforeEach(async () => {
   git("commit", "-q", "-m", "base");
 });
 afterEach(async () => {
-  await rm(repo, { recursive: true, force: true });
+  await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function makeContract(opts: { budgets?: string; cliDependsOnParser?: boolean; status?: "approved" | "draft"; extra?: string } = {}): Contract {
