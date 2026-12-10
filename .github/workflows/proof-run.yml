@@ -27,7 +27,7 @@ jobs:
     env:
       CI: "1"
       # Exact version, so a new release cannot change what runs with the API key.
-      CLAUDE_CODE_VERSION: "2.1.337"
+      CLAUDE_CODE_VERSION: "2.1.341"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -44,6 +44,11 @@ jobs:
 
       - name: Install the Claude Code CLI
         run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+
+      # The isolation the docs claim was checked against this Claude Code version; check it again here,
+      # before any paid session. It needs no key: it talks to a local fake API.
+      - name: Verify agent isolation
+        run: node scripts/verify-claude-isolation.ts "$(command -v claude)"
 
       - name: Set git identity
         run: |

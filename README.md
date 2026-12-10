@@ -140,7 +140,7 @@ And the verdict table from the generated `report.md`. A check passes only when t
 
 In this README, `longrun` means `node src/cli.ts`, run from your clone of this repository.
 
-Steps 1 to 3 take a few minutes. Step 4 is optional and adds about three more. No accounts and no API key are needed.
+Steps 1 to 3 take a few minutes. Step 4 is optional and adds about five more. No accounts and no API key are needed.
 
 **You need:** [Node.js](https://nodejs.org/) 22.18 or newer, [git](https://git-scm.com/downloads), and a terminal.
 
@@ -185,12 +185,12 @@ The demo directory is a normal git repository. You can delete it afterwards.
 npm run check
 ```
 
-Typechecks, lints and runs the unit tests. It took about three minutes here. The last lines include:
+Typechecks, lints and runs the unit tests. It took about four minutes here. The last lines include:
 
 ```text
- Test Files  54 passed (54)
-      Tests  938 passed (938)
-   Duration  200.70s (tests 98%, import 1%)
+ Test Files  55 passed (55)
+      Tests  942 passed (942)
+   Duration  231.45s (tests 98%, import 1%)
 ```
 
 ```sh
@@ -267,7 +267,7 @@ What the run showed:
 
 - **The planner's YAML broke on the first try.** In all 3 harness runs the planner's first contract failed to parse, because of an unquoted `: ` in a string. The built-in retry fixed it each time.
 - **A broken check can block correct code.** In harness 2 the planner wrote a check whose `printf` format had an unescaped `%`, so it failed before it compared anything. The evaluator said so in both rounds and named the fix. Its words: "The fix belongs in the contract". The code was correct (28/28), but a worker cannot edit the contract. The run stopped on `no_progress` and nothing was merged. The approval step is meant to catch a bad check like this. Here the proof script approved each contract itself, so no human read it.
-- **Workers never see the full goal.** The solo agent got all of `goal.md`. Harness workers get only the planner's one-sentence `goal` and their own brief from the contract, and two workers said in their handoffs that the worked example was missing. Spec detail the planner leaves out is lost.
+- **Workers never see the full goal.** The solo agent got all of `goal.md`. Harness workers get only the planner's one-sentence `goal` and their own brief from the contract, and two workers said so in their handoffs: one had not seen the goal's text, the other not its worked example. Spec detail the planner leaves out is lost.
 - **The rules were instructions, not limits.** The subagents had ordinary Claude Code tools on this host. Staying in their worktree, keeping to the allowed commands and not reading the acceptance tests or the demo's scripted reference solution were in their brief, not enforced. [`proof/relay-2026-12-09/README.md`](proof/relay-2026-12-09/README.md) has the brief and how sessions were dispatched.
 - **No cost or time comparison.** To keep spending down, the agents were Claude Code subagents (Sonnet 5.5), answering through the `relay` backend, not the paid API. That backend reports no tokens or cost. The reports committed here predate the fix that marks this as unreported, so they show $0; reports from the current code say "unreported". Wall-clock times are mostly the wait for each subagent to be started, so they are left out.
 

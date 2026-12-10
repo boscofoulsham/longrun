@@ -1,10 +1,10 @@
 # longrun design
 
-Status: v1 design, 9 December 2026. This document is the contract between the modules. If code and this document disagree, one of them is a bug.
+Status: design for v1.x, December 2026. This document is the contract between the modules. If code and this document disagree, one of them is a bug.
 
 ## 1. What it does
 
-longrun runs a coding goal through four phases:
+longrun runs a coding goal through five phases:
 
 1. **plan**: a planner agent reads the repo (read-only: its tools cannot write, and the repo's hooks, project settings and CLAUDE.md files are not loaded) and writes a sprint contract, `contract.yaml`. The contract says what done means before any work starts: deliverables, acceptance checks as shell commands, which worker owns which paths, budgets and stop conditions. A human approves it (`--yes` skips the prompt).
 2. **build**: one worker per contract entry, in parallel, each in its own git worktree and branch, each allowed to change only the paths it owns. Workers control file contents and nothing else: after each session the harness takes the worktree's files as a tree (without running any git filter), checks it against the worker's ownership with a tree walk that re-hashes every git object it reads, and commits it itself on top of the session's start. Work that touches anything else is rejected and never merged; commits and history the worker made are discarded.

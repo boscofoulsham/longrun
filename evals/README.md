@@ -130,7 +130,7 @@ The suite is `evals/markscheme.yml`, run by [markscheme](https://github.com/bosc
 
 ```text
 markscheme: longrun-harness: 100% (threshold 100%) PASSED
-  deterministic 100%, judged n/a; 35 pass, 0 fail, 0 error, 0 skipped
+  deterministic 100%, judged n/a; 43 pass, 0 fail, 0 error, 0 skipped
 ```
 
 To run markscheme yourself:
