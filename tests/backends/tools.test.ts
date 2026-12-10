@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SessionAccumulator, agentEnv, containsSecret, scrubSecrets, toolsFor } from "../../src/backends/tools.ts";
+import { SessionAccumulator, agentEnv, configDirDenials, containsSecret, scrubSecrets, toolsFor } from "../../src/backends/tools.ts";
 
 describe("toolsFor", () => {
   it("read has only Read, Glob and Grep, approved inside the working directory only", () => {
@@ -36,16 +36,25 @@ describe("toolsFor", () => {
     }
   });
 
-  it("always disallows push, remote, config and web tools", () => {
+  it("always disallows push, remote, config, writes under ~/.claude and web tools", () => {
     for (const profile of ["read", "check", "edit"] as const) {
       expect(toolsFor(profile, []).disallowed).toEqual([
         "Bash(git push:*)",
         "Bash(git remote:*)",
         "Bash(git config:*)",
+        "Edit(~/.claude/**)",
         "WebFetch",
         "WebSearch",
       ]);
     }
+  });
+
+  it("denies writes under an absolute CLAUDE_CONFIG_DIR, in Claude Code's //absolute rule form", () => {
+    expect(configDirDenials({})).toEqual([]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "" })).toEqual([]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "rel" })).toEqual([]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/opt/cc/" })).toEqual(["Edit(//opt/cc/**)"]);
+    expect(configDirDenials({ CLAUDE_CONFIG_DIR: "/a (b)" })).toEqual(["Edit(//a \\(b\\)/**)"]);
   });
 
   it("escapes parentheses so a command cannot close its rule early", () => {

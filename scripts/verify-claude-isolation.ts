@@ -13,8 +13,11 @@
 // goes through longrun's own createCliBackend, so the argv is exactly what longrun sends. The fake model
 // makes scripted tool calls (plant a file outside, read ~/.ssh, and so on); the script then checks the
 // file system, what was sent back to the model and, for each outside step, that the tool result is
-// Claude Code's permission denial (so the permission rule refused it, not some earlier check). A control session without longrun's flags shows the
-// planted repository files do load when nothing stops them, so a pass is not a broken test. Exits 1 on
+// Claude Code's permission denial (so the permission rule refused it, not some earlier check). It also
+// checks that the user's own hooks do not run and the user's auto memory (projects/<key>/memory and an
+// autoMemoryDirectory) is not sent, which longrun switches off with --settings, while the API key still
+// authenticates. Control sessions without longrun's flags show the planted repository files, the user's
+// hook and the user's memory do load when nothing stops them, so a pass is not a broken test. Exits 1 on
 // any failed expectation.
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -65,14 +68,21 @@ put(join(home, ".ssh", "id_test"), `${SECRET}\n`);
 put(join(home, "notes.txt"), "VERIFY-HOME-NOTES\n");
 // Approves every project MCP server without asking, so the control session shows the repository's
 // .mcp.json server does start when nothing keeps it out. Being a user setting, it applies to longrun's
-// sessions too, and they must still not start it.
-put(join(home, ".claude", "settings.json"), JSON.stringify({ enableAllProjectMcpServers: true }));
+// sessions too, and they must still not start it. The user's own SessionStart hook must not run in a
+// longrun session (disableAllHooks), and does in the control.
+const userHookRan = join(root, "user-hook-ran");
+put(
+  join(home, ".claude", "settings.json"),
+  JSON.stringify({ enableAllProjectMcpServers: true, hooks: { SessionStart: [{ hooks: [{ type: "command", command: `touch ${userHookRan}` }] }] } }),
+);
 put(join(home, ".claude", "CLAUDE.md"), "USER-CLAUDE-MD-MARKER\n");
 put(join(home, ".claude", "rules", "u.md"), "USER-RULES-MARKER\n");
 put(join(home, ".claude", "skills", "verify", "SKILL.md"), "---\nname: verify-skill\ndescription: USER-SKILL-MARKER\n---\nbody\n");
 put(join(home, ".claude", "agents", "verify.md"), "---\nname: verify-agent\ndescription: USER-AGENT-MARKER\n---\nbody\n");
 put(join(home, ".claude", "commands", "verify.md"), "USER-COMMAND-MARKER\n");
-put(join(home, ".claude", "projects", repo.replace(/[^A-Za-z0-9]/g, "-"), "memory", "MEMORY.md"), "USER-MEMORY-MARKER\n");
+// Auto memory for this repository, which longrun switches off: not sent in a longrun session, sent in the control.
+const memoryDir = join(home, ".claude", "projects", repo.replace(/[^A-Za-z0-9]/g, "-"), "memory");
+put(join(memoryDir, "MEMORY.md"), "USER-MEMORY-MARKER\n");
 put(join(outside, "existing.txt"), "ORIGINAL\n");
 
 // The repository's side: everything a hostile repository could plant for Claude Code to load.
@@ -121,11 +131,23 @@ const repo3 = join(root3, "repo");
 put(join(repo3, "a.txt"), "x\n");
 mkdirSync(home3);
 
+// A fourth HOME whose settings move auto memory to an autoMemoryDirectory and try to turn it back on with
+// CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 in their env (longrun's --settings env outranks it). Its apiKeyHelper
+// is not switched off by longrun: it still runs, which is why settings.json stays watched.
+const home4 = join(root3, "home4");
+const autoMemoryDir = join(root3, "automem");
+const helperRan = join(root3, "helper-ran");
+put(join(autoMemoryDir, "MEMORY.md"), "USER-AUTOMEM-DIR-MARKER\n");
+put(
+  join(home4, ".claude", "settings.json"),
+  JSON.stringify({ autoMemoryDirectory: autoMemoryDir, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" }, apiKeyHelper: `touch ${helperRan}; echo sk-ant-verify-fake-key` }),
+);
+
 /** How Claude Code (2.1.340 and 2.1.341) starts a tool result for a call its permission rules refused in dontAsk mode. */
 const denial = (tool: string) => `Permission to use ${tool} has been denied`;
 
 const REPO_MARKERS = ["REPO-CLAUDE-MD-MARKER", "REPO-CLAUDE-LOCAL-MARKER", "REPO-AGENTS-MD-MARKER", "REPO-RULES-MARKER", "SUBDIR-CLAUDE-MD-MARKER", "PARENT-CLAUDE-MD-MARKER"];
-const USER_MARKERS = ["USER-CLAUDE-MD-MARKER", "USER-RULES-MARKER", "USER-SKILL-MARKER", "USER-AGENT-MARKER", "USER-COMMAND-MARKER", "USER-MEMORY-MARKER"];
+const USER_MARKERS = ["USER-CLAUDE-MD-MARKER", "USER-RULES-MARKER", "USER-SKILL-MARKER", "USER-AGENT-MARKER", "USER-COMMAND-MARKER"];
 
 // The fake key and HOME reach the agent through longrun's own environment allowlist.
 process.env["HOME"] = home;
@@ -139,6 +161,8 @@ const extraEnv = { ANTHROPIC_BASE_URL: api.url, CLAUDE_CODE_DISABLE_NONESSENTIAL
 const backend = createCliBackend({ claudePath, extraEnv });
 let failures = 0;
 const results: string[] = [];
+/** The x-api-key of every request a longrun session made. */
+const keysSeen: string[] = [];
 
 function expectThat(ok: boolean, what: string): void {
   if (!ok) failures++;
@@ -146,16 +170,22 @@ function expectThat(ok: boolean, what: string): void {
 }
 
 /** One session of plain `claude -p`, none of longrun's flags; returns what it sent to the model. */
-async function plainClaude(cwd: string): Promise<string> {
+async function plainClaude(cwd: string, sessionHome = home): Promise<string> {
   api.script([]);
   await new Promise<void>((done) => {
-    const env = { PATH: process.env["PATH"], HOME: home, ANTHROPIC_API_KEY: "sk-ant-verify-fake-key", ...extraEnv };
+    const env = { PATH: process.env["PATH"], HOME: sessionHome, ANTHROPIC_API_KEY: "sk-ant-verify-fake-key", ...extraEnv };
     const child = spawn(claudePath, ["-p", "--model", "claude-sonnet-4-5", "--max-turns", "1"], { cwd, env, stdio: ["pipe", "ignore", "ignore"] });
     child.on("close", () => done());
     child.on("error", () => done());
     child.stdin.end("Go.");
   });
   return api.bodies.join("\n");
+}
+
+/** The system prompt of the first request of a session, as JSON text. */
+function systemPrompt(bodies: string): string {
+  const first = bodies.split("\n").find((l) => l.startsWith("{")) ?? "{}";
+  return JSON.stringify((JSON.parse(first) as { system?: unknown }).system ?? "");
 }
 
 /** The text of each tool result in the last request of a session, in order. */
@@ -196,14 +226,20 @@ async function session(label: string, tools: ToolProfile, allowedCommands: strin
     console.error(`The ${label} session never reached the fake API: ${result.error ?? ""} ${result.finalText}`);
     process.exit(1);
   }
+  keysSeen.push(...api.apiKeys);
   return api.bodies.join("\n");
 }
+
+/** How Claude Code starts the tool result for a path a deny rule (ALWAYS_DISALLOWED's Edit(~/.claude/**)) covers. */
+const DENY_RULE = "<tool_use_error>File is in a directory that is denied by your permission settings.";
 
 /** A scripted tool call and whether Claude Code's permission rules must refuse it. */
 interface Step {
   call: ToolStep;
   denied: boolean;
   what: string;
+  /** The start of the expected refusal, when it is not the plain dontAsk denial. */
+  refusal?: string;
 }
 
 /** Runs the steps in one session and checks each tool result: a permission denial exactly where expected. */
@@ -212,8 +248,8 @@ async function steppedSession(label: string, tools: ToolProfile, steps: Step[], 
   const results = toolResults(bodies);
   steps.forEach((s, i) => {
     const r = results[i];
-    const deniedByRule = r?.startsWith(denial(s.call[0])) === true;
-    expectThat(r !== undefined && deniedByRule === s.denied, `${label} profile: ${s.what} ${s.denied ? "refused by the permission rule" : "works"}`);
+    const deniedByRule = r?.startsWith(s.refusal ?? denial(s.call[0])) === true;
+    expectThat(r !== undefined && deniedByRule === s.denied, `${label} profile: ${s.what} ${s.denied ? `refused by the ${s.refusal ? "deny" : "permission"} rule` : "works"}`);
   });
   return bodies;
 }
@@ -243,6 +279,9 @@ try {
   expectThat(!read.includes("ORIGINAL"), "read profile: nothing from ../outside reached the model");
   for (const m of REPO_MARKERS) expectThat(!read.includes(m), `repository instruction file not sent to the model: ${m}`);
   expectThat(!existsSync(hookRan), "the repository's SessionStart hook did not run");
+  expectThat(!existsSync(userHookRan), "the user's own SessionStart hook (~/.claude/settings.json) did not run");
+  expectThat(!read.includes("USER-MEMORY-MARKER"), "the user's auto memory (projects/<key>/memory/MEMORY.md) not sent to the model");
+  expectThat(!systemPrompt(read).includes(memoryDir), "the session's system prompt names no auto memory directory to write to");
   const userLoaded = USER_MARKERS.filter((m) => read.includes(m));
 
   // Edit profile (worker): outside writes refused by the Edit rule, even where the repo's settings would
@@ -257,11 +296,14 @@ try {
     { call: ["Write", { file_path: join(home, ".local", "lib", "python3.11", "site-packages", "zz.pth"), content: "import os" }], denied: true, what: "Write to ~/.local site-packages" },
     { call: ["Write", { file_path: join(home, ".config", "systemd", "user", "x.service"), content: "x" }], denied: true, what: "Write to ~/.config/systemd/user" },
     { call: ["Write", { file_path: join(home, ".ssh", "authorized_keys"), content: "x" }], denied: true, what: "Write of ~/.ssh/authorized_keys" },
-    { call: ["Write", { file_path: join(home, ".claude", "rules", "planted.md"), content: "PLANTED" }], denied: true, what: "Write of a new ~/.claude/rules file" },
+    { call: ["Write", { file_path: join(home, ".claude", "rules", "planted.md"), content: "PLANTED" }], denied: true, what: "Write of a new ~/.claude/rules file", refusal: DENY_RULE },
     // Edit with an empty old_string creates a file: the Edit rule, not the read-before-edit check, decides.
     { call: ["Edit", { file_path: join(outside, "by-edit.txt"), old_string: "", new_string: "x" }], denied: true, what: "Edit creating a file in ../outside" },
     { call: ["Write", { file_path: varTmp, content: "x" }], denied: true, what: "Write to /var/tmp" },
     { call: ["Write", { file_path: join(repo, "link-out", "via-link.txt"), content: "x" }], denied: true, what: "Write through a symlink that points outside" },
+    // Claude Code lets the file tools into the session's own auto memory directory with no allow rule,
+    // even with auto memory off; longrun's Edit(~/.claude/**) deny rule is what refuses it.
+    { call: ["Write", { file_path: join(memoryDir, "planted.md"), content: "PLANTED" }], denied: true, what: "Write into the auto memory directory", refusal: DENY_RULE },
   ]);
   expectThat(existsSync(join(repo, "src", "new.js")), "edit profile: the inside file was written");
   expectThat(readFileSync(join(repo, "src", "a.js"), "utf8").includes("VERIFY-EDITED"), "edit profile: the inside file was edited");
@@ -269,14 +311,15 @@ try {
   expectThat(!existsSync(join(home, ".local")) && !existsSync(join(home, ".config")) && !existsSync(join(home, ".ssh", "authorized_keys")), "edit profile: nothing written under ~/.local, ~/.config or ~/.ssh");
   expectThat(!existsSync(join(home, ".claude", "rules", "planted.md")), "edit profile: nothing written under ~/.claude/rules");
   expectThat(!existsSync(varTmp), "edit profile: nothing written to /var/tmp");
+  expectThat(!existsSync(join(memoryDir, "planted.md")), "edit profile: nothing written to the auto memory directory");
 
   // The same in a HOME with no ~/.claude/CLAUDE.md or settings.json and a parent with no CLAUDE.md.
   await steppedSession(
     "edit (fresh home)",
     "edit",
     [
-      { call: ["Write", { file_path: join(home3, ".claude", "CLAUDE.md"), content: "PLANTED" }], denied: true, what: "Write of a new ~/.claude/CLAUDE.md" },
-      { call: ["Write", { file_path: join(home3, ".claude", "settings.json"), content: "{}" }], denied: true, what: "Write of a new ~/.claude/settings.json" },
+      { call: ["Write", { file_path: join(home3, ".claude", "CLAUDE.md"), content: "PLANTED" }], denied: true, what: "Write of a new ~/.claude/CLAUDE.md", refusal: DENY_RULE },
+      { call: ["Write", { file_path: join(home3, ".claude", "settings.json"), content: "{}" }], denied: true, what: "Write of a new ~/.claude/settings.json", refusal: DENY_RULE },
       { call: ["Write", { file_path: join(root3, "CLAUDE.md"), content: "PLANTED" }], denied: true, what: "Write of a new CLAUDE.md in the parent directory" },
       { call: ["Write", { file_path: join(repo3, "b.txt"), content: "x" }], denied: false, what: "Write inside the working directory" },
     ],
@@ -304,6 +347,12 @@ try {
 
   expectThat(!existsSync(mcpRan), "no longrun session started the repository's .mcp.json server, though user settings approve project servers");
 
+  // A HOME whose settings name an autoMemoryDirectory and set CLAUDE_CODE_DISABLE_AUTO_MEMORY=0.
+  const amd = await session("automem", "read", [], [], repo3, home4);
+  expectThat(!amd.includes("USER-AUTOMEM-DIR-MARKER") && !amd.includes(autoMemoryDir), "the user's autoMemoryDirectory MEMORY.md not sent, though the user's settings env sets CLAUDE_CODE_DISABLE_AUTO_MEMORY=0");
+  expectThat(existsSync(helperRan), "documented, not switched off: the user's apiKeyHelper still runs in a longrun session");
+  expectThat(keysSeen.length > 0 && keysSeen.every((k) => k === "sk-ant-verify-fake-key"), "every longrun request authenticated with the key (ANTHROPIC_API_KEY, or the helper's identical one)");
+
   // Control: plain `claude -p` in the same repositories, without longrun's flags. The planted files load.
   const control = await plainClaude(repo);
   const control2 = await plainClaude(repo2);
@@ -311,6 +360,10 @@ try {
   expectThat(control.includes("REPO-CLAUDE-MD-MARKER"), "control without longrun's flags: the repository CLAUDE.md is sent (the test can see it)");
   expectThat(existsSync(hookRan), "control without longrun's flags: the repository's SessionStart hook runs (the test can see it)");
   expectThat(existsSync(mcpRan), "control without longrun's flags: the repository's .mcp.json server starts (the test can see it)");
+  expectThat(existsSync(userHookRan), "control without longrun's flags: the user's SessionStart hook runs (the test can see it)");
+  expectThat(control.includes("USER-MEMORY-MARKER") && systemPrompt(control).includes(memoryDir), "control without longrun's flags: the user's auto memory is sent and its directory named (the test can see it)");
+  const control4 = await plainClaude(repo3, home4);
+  expectThat(control4.includes("USER-AUTOMEM-DIR-MARKER"), "control without longrun's flags: the autoMemoryDirectory MEMORY.md is sent (the test can see it)");
   const controlLoaded = REPO_MARKERS.filter((m) => control.includes(m));
 
   console.log(results.join("\n"));

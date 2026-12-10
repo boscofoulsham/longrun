@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import type { AgentBackend, AgentRequest, AgentResult } from "./types.ts";
 import { BackendError } from "./types.ts";
 import { trackGroup, untrackGroup } from "../core/children.ts";
-import { SESSION_SETTINGS, SETTING_SOURCES, SessionAccumulator, agentEnv, looksLikeAuthFailure, toolsFor } from "./tools.ts";
+import { SESSION_SETTINGS, SETTING_SOURCES, SessionAccumulator, agentEnv, configDirDenials, looksLikeAuthFailure, toolsFor } from "./tools.ts";
 
 export interface CliBackendOptions {
   claudePath?: string;
@@ -20,7 +20,10 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
     run(req: AgentRequest): Promise<AgentResult> {
       // --tools limits which built-in tools exist at all; --allowedTools pre-approves them, file tools only
       // inside req.cwd. Under dontAsk anything not pre-approved is denied.
-      const { tools, allowed, disallowed } = toolsFor(req.tools, req.allowedCommands);
+      const { tools, allowed, disallowed: always } = toolsFor(req.tools, req.allowedCommands);
+      // An allowlisted environment: no GitHub tokens, cloud keys or other secrets, and no base URL unless asked for.
+      const env = agentEnv(process.env, opts.extraEnv);
+      const disallowed = [...always, ...configDirDenials(env)];
       const args = [
         "-p",
         // Only the user's own settings: the repo's .claude/settings*.json (hooks, env, permissions) and its
@@ -54,9 +57,6 @@ export function createCliBackend(opts: CliBackendOptions = {}): AgentBackend {
       const budget = req.maxBudgetUsd;
       if (budget !== undefined) args.push("--max-budget-usd", String(budget));
       if (opts.mcpConfig) args.push("--mcp-config", opts.mcpConfig);
-
-      // An allowlisted environment: no GitHub tokens, cloud keys or other secrets, and no base URL unless asked for.
-      const env = agentEnv(process.env, opts.extraEnv);
 
       return new Promise<AgentResult>((resolve, reject) => {
         const started = Date.now();

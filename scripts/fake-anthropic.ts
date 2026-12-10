@@ -12,6 +12,8 @@ export interface FakeAnthropic {
   url: string;
   /** Raw JSON bodies of the streamed /v1/messages requests, in order. */
   bodies: string[];
+  /** The x-api-key header of each of those requests, in the same order ("" when absent). */
+  apiKeys: string[];
   /** Sets the tool calls for the next session and clears the recorded bodies. */
   script(steps: ToolStep[]): void;
   close(): Promise<void>;
@@ -30,6 +32,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
 export async function startFakeAnthropic(): Promise<FakeAnthropic> {
   let steps: ToolStep[] = [];
   const bodies: string[] = [];
+  const apiKeys: string[] = [];
   const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void readBody(req).then((raw) => {
       let body: { stream?: boolean; model?: string; messages?: { role: string }[] } = {};
@@ -45,6 +48,7 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
         return;
       }
       bodies.push(raw);
+      apiKeys.push(String(req.headers["x-api-key"] ?? ""));
       // The number of assistant turns so far says which step comes next.
       const turn = (body.messages ?? []).filter((m) => m.role === "assistant").length;
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -70,9 +74,11 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
   return {
     url: `http://127.0.0.1:${port}`,
     bodies,
+    apiKeys,
     script(next) {
       steps = next;
       bodies.length = 0;
+      apiKeys.length = 0;
     },
     close: () => new Promise<void>((done) => server.close(() => done())),
   };

@@ -72,7 +72,8 @@ describe("cli backend", () => {
     // File tools are approved only inside the session's cwd; a bare Read or Edit would approve any path.
     expect(allowed).toEqual(["Read(./**)", "Edit(./**)", "Bash(npm test:*)"]);
     const disallowed = argv.slice(argv.indexOf("--disallowedTools") + 1, argv.indexOf("--append-system-prompt"));
-    expect(disallowed).toEqual(["Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "WebFetch", "WebSearch"]);
+    // The last rule is for the CLAUDE_CONFIG_DIR tests/setup.ts sets.
+    expect(disallowed).toEqual(["Bash(git push:*)", "Bash(git remote:*)", "Bash(git config:*)", "Edit(~/.claude/**)", "WebFetch", "WebSearch", `Edit(/${process.env["CLAUDE_CONFIG_DIR"]}/**)`]);
     expect(call.env.ANTHROPIC_BASE_URL).toBeNull();
     expect(call.cwd).toBe(dir);
   });

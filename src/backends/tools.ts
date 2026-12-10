@@ -85,11 +85,18 @@ export const SESSION_SETTINGS: Readonly<Record<string, unknown>> = Object.freeze
  * push impossible: HOME is passed, so code a check runs can use the user's SSH keys and git credential
  * helpers. Allowed check commands also run code the worker wrote, so the edit profile is close to a
  * shell; for untrusted goals use a container.
+ *
+ * `Edit(~/.claude/**)` is a real control for the file tools: Claude Code lets Write and Edit into the
+ * session's own auto memory directory (~/.claude/projects/<key>/memory/) without any allow rule, even
+ * with auto memory switched off (checked with 2.1.341), and a deny rule is the one thing that outranks
+ * that. The run guard does not watch auto memory, so without it a worker could leave instructions there
+ * for the user's own later sessions. configDirDenials adds the same for a CLAUDE_CONFIG_DIR.
  */
 export const ALWAYS_DISALLOWED = [
   "Bash(git push:*)",
   "Bash(git remote:*)",
   "Bash(git config:*)",
+  "Edit(~/.claude/**)",
   "WebFetch",
   "WebSearch",
 ];
@@ -175,6 +182,18 @@ export function agentEnv(base: NodeJS.ProcessEnv, extra: Record<string, string> 
     );
   }
   return env;
+}
+
+/**
+ * The deny rule for a CLAUDE_CONFIG_DIR in the agent's environment, which ALWAYS_DISALLOWED's
+ * `Edit(~/.claude/**)` does not cover. Claude Code writes an absolute path in a rule as `//path`.
+ * agentEnv has already refused a relative one.
+ */
+export function configDirDenials(env: NodeJS.ProcessEnv): string[] {
+  const dir = env["CLAUDE_CONFIG_DIR"];
+  if (dir === undefined || dir === "" || !isAbsolute(dir)) return [];
+  const escaped = dir.replace(/\/+$/, "").replace(/[\\()]/g, (c) => `\\${c}`);
+  return [`Edit(/${escaped}/**)`];
 }
 
 /** One `Bash(<cmd>:*)` rule. Parentheses and backslashes are escaped so a command cannot close the rule early. */

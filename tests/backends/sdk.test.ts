@@ -60,6 +60,8 @@ describe("sdk backend", () => {
     expect(o["tools"]).toEqual(["Read", "Glob", "Grep", "Write", "Edit", "Bash"]);
     expect(o["allowedTools"]).toEqual(["Read(./**)", "Edit(./**)", "Bash(npm test:*)"]);
     expect(o["disallowedTools"]).toContain("Bash(git push:*)");
+    expect(o["disallowedTools"]).toContain("Edit(~/.claude/**)");
+    expect(o["disallowedTools"]).toContain(`Edit(/${process.env["CLAUDE_CONFIG_DIR"]}/**)`);
     expect(o["maxTurns"]).toBe(7);
     expect(o["model"]).toBe("claude-test");
     expect(o["systemPrompt"]).toEqual({ type: "preset", preset: "claude_code", append: "You are a worker." });
