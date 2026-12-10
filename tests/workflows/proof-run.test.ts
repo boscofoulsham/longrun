@@ -1,5 +1,7 @@
 // The paid proof-run workflow must never start a model session on a Claude Code that failed the
 // isolation check. This reads every job of the workflow and checks every step that can see a secret.
+// It guards against mistakes when the workflow is edited (a lost gate, an `||`, a new keyed step),
+// not against someone set on defeating it: they could edit this test as easily as the workflow.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -10,6 +12,7 @@ interface Step {
   if?: string;
   env?: Record<string, string>;
   run?: string;
+  shell?: string;
   "continue-on-error"?: unknown;
 }
 
@@ -20,8 +23,9 @@ interface Job {
 
 const workflow = parse(readFileSync(".github/workflows/proof-run.yml", "utf8")) as { env?: Record<string, string>; jobs: Record<string, Job> };
 
-// Any mention of the secrets context: `secrets.X`, `secrets['X']`, `toJSON(secrets)`.
-const seesSecret = (value: unknown): boolean => /\bsecrets\b/.test(JSON.stringify(value ?? {}));
+// Any mention of the secrets context: `secrets.X`, `secrets['X']`, `toJSON(secrets)`, in any case
+// (GitHub reads context names case-insensitively).
+const seesSecret = (value: unknown): boolean => /\bsecrets\b/i.test(JSON.stringify(value ?? {}));
 const name = (job: string, s: Step): string => `${job}/${s.id ?? s.name ?? "(unnamed step)"}`;
 // The scrub steps get the key only to search the results for it; they must not be able to start anything.
 const STARTS_NOTHING = /\b(node|npx|npm|claude|bash|sh|python|env|exec|eval)\b/;
@@ -29,7 +33,8 @@ const STARTS_NOTHING = /\b(node|npx|npm|claude|bash|sh|python|env|exec|eval)\b/;
 describe("proof-run workflow", () => {
   it("keeps secrets off the workflow and every job as a whole", () => {
     expect(seesSecret(workflow.env)).toBe(false);
-    for (const [id, job] of Object.entries(workflow.jobs)) expect(seesSecret(job.env), id).toBe(false);
+    // Everything about a job except its steps: env, container, services, defaults.
+    for (const [id, job] of Object.entries(workflow.jobs)) expect(seesSecret({ ...job, steps: [] }), id).toBe(false);
   });
 
   it("runs the isolation check exactly as written, with no secret, no condition and no way to carry on after it fails", () => {
@@ -39,6 +44,7 @@ describe("proof-run workflow", () => {
     expect(verify?.if).toBeUndefined();
     expect(verify?.["continue-on-error"]).toBeUndefined();
     expect(verify?.env).toBeUndefined();
+    expect(verify?.shell).toBeUndefined();
     expect(seesSecret(verify)).toBe(false);
   });
 
@@ -56,6 +62,8 @@ describe("proof-run workflow", () => {
     const verifyAt = runSteps.findIndex((s) => s.id === "verify");
     for (const { job, step, at } of keyed) {
       expect(step["continue-on-error"], name(job, step)).toBeUndefined();
+      expect(step.shell, name(job, step)).toBeUndefined();
+      expect(step.run ?? "", `${name(job, step)}: hands the key to later steps`).not.toMatch(/GITHUB_ENV|GITHUB_OUTPUT/);
       if (step.id === "scrub") {
         expect(step.run ?? "", name(job, step)).not.toMatch(STARTS_NOTHING);
         continue;

@@ -259,7 +259,7 @@ The controls, one by one:
   - The recorder and replay call git with hooks, fsmonitor and attributes files off, the commit-graph ignored, configured filters blanked and the allowlisted environment above. The filters are listed from the same repository the command runs in, selected with `--git-dir`.
 - **CI keeps the write token away from agents.**
   - The proof-run workflow runs the model agents in a job with a read-only token and no persisted git credentials.
-    - It runs `scripts/verify-claude-isolation.ts` against the pinned Claude Code first, with no secret, and every step that starts model sessions requires that check to have passed (`tests/workflows/proof-run.test.ts` fails if a step does not).
+    - It runs `scripts/verify-claude-isolation.ts` against the pinned Claude Code first, with no secret, and every step that starts model sessions requires that check to have passed. `tests/workflows/proof-run.test.ts` catches the usual ways an edit breaks this: a lost gate, an `||` or `continue-on-error`, a changed check command, or a new step or job that sees a secret. It guards against mistakes, not against someone editing the workflow on purpose.
     - It refuses any symlink under `proof/`, because the upload would follow it.
     - It scans every file, binary ones and link targets included (`grep -Ral`), before it uploads `proof/` as an artifact.
   - A second job with write access, which runs no agents, then handles the artifact.
