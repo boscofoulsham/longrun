@@ -214,7 +214,7 @@ describe("unmeasuredCostLabel", () => {
   });
 });
 
-describe("review round 3 additions", () => {
+describe("verdict evidence, integrity stops and cost display", () => {
   async function failing() {
     const { summary, spans } = await loaded();
     const bad: RunSummary = {

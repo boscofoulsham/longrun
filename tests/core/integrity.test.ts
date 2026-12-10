@@ -139,7 +139,7 @@ describe("RunGuard: refs that could shadow the run's branches", () => {
   });
 });
 
-describe("RunGuard: the user's Claude Code files (round 8, L2)", () => {
+describe("RunGuard: the user's Claude Code files", () => {
   it("stops when check code writes ~/.claude/CLAUDE.md or ~/.claude/settings.json during the run", async () => {
     const claudeDir = join(root, "claude-home");
     mkdirSync(claudeDir);
@@ -168,7 +168,7 @@ describe("RunGuard: the user's Claude Code files (round 8, L2)", () => {
     expect(await guard.problems()).toHaveLength(2);
   });
 
-  it("stops when the target behind a symlinked settings.json or CLAUDE.md changes (round 10, F1)", async () => {
+  it("stops when the target behind a symlinked settings.json or CLAUDE.md changes", async () => {
     const claudeDir = join(root, "claude-home");
     const dotfiles = join(root, "dotfiles");
     mkdirSync(claudeDir);
@@ -206,7 +206,7 @@ describe("RunGuard: the user's Claude Code files (round 8, L2)", () => {
     expect(await guard.problems()).toHaveLength(1);
   });
 
-  it("stops when a file CLAUDE.md imports changes, transitively, relative to the importer and from ~ (round 10, F2)", async () => {
+  it("stops when a file CLAUDE.md imports changes, transitively, relative to the importer and from ~", async () => {
     const claudeDir = join(root, "claude-home");
     const notes = join(root, "notes");
     mkdirSync(join(claudeDir, "sub"), { recursive: true });
@@ -477,7 +477,7 @@ describe("RunGuard", () => {
   });
 });
 
-describe("RunGuard, round 3", () => {
+describe("RunGuard: the pack listing, absent branches and commit trailers", () => {
   it("reports any change to the objects/pack listing", async () => {
     const guard = await RunGuard.create(repo, base);
     expect(await guard.problems()).toEqual([]);

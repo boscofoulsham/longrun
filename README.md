@@ -216,8 +216,8 @@ Typechecks, lints and runs the unit tests. It took about three minutes here. The
 
 ```text
  Test Files  53 passed (53)
-      Tests  901 passed (901)
-   Duration  179.97s (tests 98%, import 1%)
+      Tests  909 passed (909)
+   Duration  192.50s (tests 98%, import 1%)
 ```
 
 ```sh

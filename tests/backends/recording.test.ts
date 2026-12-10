@@ -234,7 +234,7 @@ describe("recorder and replay", () => {
     expect(git(repo, "diff", "--cached", "--name-only")).toBe("");
   });
 
-  it("round 4, M2: refuses a binary file whose bytes hold a credential (the patch shows only base85)", async () => {
+  it("refuses a binary file whose bytes hold a credential (the patch shows only base85)", async () => {
     const key = `sk-ant-api03-${"A".repeat(54)}`;
     const bytes = Buffer.concat([Buffer.from([0, 0]), Buffer.from(`BINARY\0${key}\0`), Buffer.from([0xff, 0xfe, 0])]);
     const backend = fixedBackend({}, (cwd) => {
@@ -247,7 +247,7 @@ describe("recorder and replay", () => {
     expect(readFileSync(path.join(rec, "sessions.jsonl"), "utf8")).toBe("");
   });
 
-  it("round 4, M2: scans a changed binary file too, and records an ordinary binary file", async () => {
+  it("scans a changed binary file too, and records an ordinary binary file", async () => {
     writeFileSync(path.join(repo, "blob.bin"), Buffer.from([0, 1, 2, 0]));
     git(repo, "add", "blob.bin");
     git(repo, "commit", "-q", "-m", "binary");
@@ -357,7 +357,7 @@ describe("recorder and replay", () => {
       await expect(loadRecording(path.join(rec, "nope"))).rejects.toMatchObject({ code: "replay_unreadable" });
     });
 
-    it("round 4, M1: rejects a recording whose planner or evaluator session carries a patch", async () => {
+    it("rejects a recording whose planner or evaluator session carries a patch", async () => {
       await withRecorder(fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "x.txt"), "x\n")), rec, meta).run(req(repo));
       const file = path.join(rec, "sessions.jsonl");
       const worker = JSON.parse(readFileSync(file, "utf8").trim()) as { patch: string };
@@ -368,7 +368,7 @@ describe("recorder and replay", () => {
       }
     });
 
-    it("round 4, M1: replay never applies a patch for a request that is not an edit session", async () => {
+    it("replay never applies a patch for a request that is not an edit session", async () => {
       await withRecorder(fixedBackend({}, (cwd) => writeFileSync(path.join(cwd, "x.txt"), "x\n")), rec, meta).run(req(repo, { sessionKey: "k" }));
       git(repo, "clean", "-fdq");
       const replay = createReplayBackend(rec);

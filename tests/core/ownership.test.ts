@@ -234,7 +234,7 @@ describe("checkOwnership on hand-made changes", () => {
     expect(checkOwnership(parser, [], at)).toEqual([]);
   });
 
-  it("round 3, L4: rejects an added path that folds onto an unowned file in the base tree", () => {
+  it("rejects an added path that folds onto an unowned file in the base tree", () => {
     const w = worker("w", ["src/Foo/**"]);
     const base = ["src/foo/x.ts", "src/Foo/own.ts", "src/caf\u00e9.ts", "README.md"];
     const added = (p: string) => c(p, "A", "000000", "100644");
@@ -257,7 +257,7 @@ describe("checkOwnership on hand-made changes", () => {
   });
 });
 
-describe("round 4, L1: case collisions of directories", () => {
+describe("case collisions of directories", () => {
   const at = { round: 1, session: 1 };
   const added = (p: string) => ({ path: p, status: "A" as const, oldMode: "000000", newMode: "100644" });
 

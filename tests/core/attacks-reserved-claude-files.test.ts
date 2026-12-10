@@ -48,7 +48,7 @@ workers:
 budgets: { max_rounds: 1, max_sessions_per_worker: 1 }
 `);
 
-describe("round 7, M2: Claude Code instruction and settings files are reserved", () => {
+describe("Claude Code instruction and settings files are reserved", () => {
   it.each([
     ["app/CLAUDE.md"],
     ["app/deep/claude.local.md"],

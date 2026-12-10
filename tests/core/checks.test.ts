@@ -166,7 +166,7 @@ describe("runCheck", () => {
   });
 });
 
-describe("round 3, L1: output is scrubbed while it streams", () => {
+describe("output is scrubbed while it streams", () => {
   it("redacts a check_env value that the old in-flight trim cut in half", async () => {
     const value = "s3cr3t-value-0123456789abcdefghijklmnopqrstuvwxyz";
     process.env.LONGRUN_TEST_SPLIT_VALUE = value;
@@ -204,7 +204,7 @@ describe("round 3, L1: output is scrubbed while it streams", () => {
   });
 });
 
-describe("round 7, L1: proxy credentials and URL userinfo are scrubbed from check output", () => {
+describe("proxy credentials and URL userinfo are scrubbed from check output", () => {
   const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
   let saved: (string | undefined)[];
   beforeEach(() => {
@@ -219,7 +219,7 @@ describe("round 7, L1: proxy credentials and URL userinfo are scrubbed from chec
     });
   });
 
-  it("redacts the reviewer's repro: a proxy URL with a password echoed by a failing check", async () => {
+  it("redacts a proxy URL with a password echoed by a failing check", async () => {
     process.env.HTTPS_PROXY = "http://alice:Pr0xyPassw0rd-sec7@proxy.example:3128";
     const r = await runCheck(check("echo proxy=$HTTPS_PROXY; exit 1"), dir);
     expect(r.passed).toBe(false);

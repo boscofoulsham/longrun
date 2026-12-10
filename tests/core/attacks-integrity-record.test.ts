@@ -85,7 +85,7 @@ describe("writeAtomic", () => {
   });
 });
 
-describe("round 4, H1: check code stopping the integrity marker being written", () => {
+describe("check code stopping the integrity marker being written", () => {
   it("a1: the integrity stop is still recorded in summary.json and under the git common dir; evaluate and merge refuse", async () => {
     const backend = new FakeBackend({
       "worker:alpha:r1:s1": { writes: { "app/main.js": "export const answer = 42;\n" }, before: () => blockSummaryAndPlantHook() },

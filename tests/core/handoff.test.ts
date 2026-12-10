@@ -62,7 +62,7 @@ describe("takeHandoff", () => {
   });
 });
 
-describe("round 3, H1: the progress file swapped for a symlink between check and read", () => {
+describe("the progress file swapped for a symlink between check and read", () => {
   it("reads nothing when a regular file is replaced by a symlink to /proc/self/environ before the open", async () => {
     process.env.LONGRUN_TEST_HARNESS_SECRET = "ghp_harnessenvironmentvalue0123";
     try {
@@ -98,7 +98,7 @@ describe("round 3, H1: the progress file swapped for a symlink between check and
   });
 });
 
-describe("round 3, L2: handoff and progress text is scrubbed", () => {
+describe("handoff and progress text is scrubbed", () => {
   it("replaces anything shaped like a credential before the text is stored or prompted", async () => {
     const key = `sk-ant-api03-${"Z".repeat(30)}`;
     await writeFile(

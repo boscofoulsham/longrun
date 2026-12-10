@@ -91,7 +91,7 @@ function forgeLibSubtree(cwd: string): { forged: string; honest: Buffer } {
   return { forged, honest };
 }
 
-describe("round 3, C1: a forged subtree object", () => {
+describe("a forged subtree object", () => {
   it("is caught by the verified tree walk when the session ends: integrity stop, nothing merged", async () => {
     const backend = new FakeBackend({
       "worker:alpha:r1:s1": {
@@ -215,7 +215,7 @@ function forgePack(cwd: string): void {
   rmSync(scratch, { recursive: true, force: true });
 }
 
-describe("round 3, M1: evaluate never turns an integrity stop into a mergeable run", () => {
+describe("evaluate never turns an integrity stop into a mergeable run", () => {
   it("refuses a run with an integrity record and leaves the record in place", async () => {
     const backend = new FakeBackend({
       // A check that plants a smudge filter in the shared config: the run stops on integrity.
@@ -257,7 +257,7 @@ console.log("ok");
   });
 });
 
-describe("round 3, M3: no session runs on a spent cost budget", () => {
+describe("no session runs on a spent cost budget", () => {
   it("evaluate refuses a run whose remaining cost budget is 0 and starts no session", async () => {
     const backend = new FakeBackend({
       "worker:alpha:r1:s1": { writes: { "app/main.js": "x\n" }, costUsd: 0.01 },
@@ -272,7 +272,7 @@ describe("round 3, M3: no session runs on a spent cost budget", () => {
   });
 });
 
-describe("round 3, H2: the harness's own git runs no filter", () => {
+describe("the harness's own git runs no filter", () => {
   it("a clean and a smudge filter planted by a session before the harness takes its tree never run", async () => {
     const marker = join(repo, "..", `${repo.split("/").pop() ?? "x"}-filter-ran`);
     const backend = new FakeBackend({

@@ -828,7 +828,7 @@ workers:
   });
 });
 
-describe("round 3 review: budgets, conflicts and worker commands", () => {
+describe("budgets, conflicts and worker commands", () => {
   const dfContract = () =>
     parseContract(`
 version: 1
