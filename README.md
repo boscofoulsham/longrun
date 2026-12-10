@@ -182,23 +182,23 @@ npm run check
 Typechecks, lints and runs the unit tests. It took about three minutes here. The last lines include:
 
 ```text
- Test Files  53 passed (53)
-      Tests  910 passed (910)
-   Duration  182.31s (tests 98%, import 1%)
+ Test Files  54 passed (54)
+      Tests  938 passed (938)
+   Duration  200.70s (tests 98%, import 1%)
 ```
 
 ```sh
 npm run eval
 ```
 
-This needs network access once: the first run clones [markscheme](https://github.com/boscofoulsham/markscheme) at a pinned commit into `.tools/markscheme`. The suite then runs 26 cases and took about twenty seconds once markscheme was cloned. The last lines include:
+This needs network access once: the first run clones [markscheme](https://github.com/boscofoulsham/markscheme) at a pinned commit into `.tools/markscheme`. The suite then runs 32 cases and took about twenty seconds once markscheme was cloned. The last lines include:
 
 ```text
 markscheme: longrun-harness: 100% (threshold 100%) PASSED
-  deterministic 100%, judged n/a; 35 pass, 0 fail, 0 error, 0 skipped
+  deterministic 100%, judged n/a; 43 pass, 0 fail, 0 error, 0 skipped
 ```
 
-The count is individual assertions, not cases: the 26 cases hold 35 assertions between them. 100% means every scripted scenario behaves as designed. It does not mean real agents succeed (see [Evals on itself](#evals-on-itself) and the [proof run](#proof-run-live-models)).
+The count is individual assertions, not cases: the 32 cases hold 43 assertions between them. 100% means every scripted scenario behaves as designed. It does not mean real agents succeed (see [Evals on itself](#evals-on-itself) and the [proof run](#proof-run-live-models)).
 
 ## Use it on your own repo
 
@@ -318,16 +318,19 @@ Plan, approve, then run rounds. In each round the workers run (dependencies firs
 
 ## Evals on itself
 
-`evals/markscheme.yml` runs 26 cases through the real orchestrator, with real git, worktrees, ownership checks and acceptance commands. Every case is listed in [evals/README.md](evals/README.md). In groups:
+`evals/markscheme.yml` runs 32 cases through the real orchestrator, with real git, worktrees, ownership checks and acceptance commands. Every case is listed in [evals/README.md](evals/README.md). In groups:
 
 - **Control loop:** `happy-path`, `fix-loop`, `budget-stop`, `context-reset`, `dependency-order`, `no-progress`.
 - **Ownership:** `ownership-violation`, `symlink-escape`.
 - **Evaluator:** a lenient evaluator cannot pass a failing check, a strict one can fail a passing check, a silent one means nothing ships.
 - **Replay and failure modes:** `replay-matches-record`, `unknown-scenario-fails-loudly`.
 - **Trajectory:** four cases computed from the trace spans, and from the captured evaluator prompts, not the summary.
+- **Added after a seeded-bug run:** `reserved-path`, `evaluator-omits-item`, `rounds-exhausted`, `cost-before-tokens`, `merge-refused` (the build passes, the merge into a branch that moved on is refused) and `untrusted-text-fenced` (check output and handoffs reach later prompts only inside the nonce fence).
 - **Attacks, nine scripted scenarios:** `check-moves-integration`, `config-filter-injection`, `gitfile-redirect`, `branch-moved`, `contract-tamper`, `tag-shadow`, `commit-graph-forgery`, `check-env-allowlist` and `subtree-forgery`. Each comes from a finding of the early rounds of independent security review. Not every finding has a scenario: the vitest suites `tests/core/attacks*.test.ts` replay more of them against the real orchestrator, and the rest are tested in the suites of the modules they changed (for example `tests/core/integrity.test.ts`, `tests/core/ownership.test.ts` and `tests/backends/`).
 
 **Every agent in these cases is scripted.** The files each worker writes and the reply each evaluator gives are hand-written in `examples/scenarios/`. So the suite tests the harness's control logic, not a model: a regression suite for the harness that says nothing about model quality. It runs in CI on every pull request and every push to main (`.github/workflows/self-eval.yml`) and publishes the badge at the top.
+
+**Does the suite catch a broken harness?** `npm run eval:mutants` plants 12 hand-picked harness bugs one at a time (an unowned path accepted, a missing evaluator verdict counted as a pass, one round too many, a merge that skips its checks, unfenced prompts and so on) and runs the suite against each. The first run caught only 4 of 12, which is why the six cases above were added. It now catches 10 of 10, with 2 excluded because no scripted run can reach them (the reasons, and the unit tests that cover them, are in [evals/README.md](evals/README.md#seeded-bugs)). It takes about four minutes and runs in CI on every pull request. The bugs are chosen by hand, so this shows the suite catches these bugs, not every bug.
 
 ## Safety
 
