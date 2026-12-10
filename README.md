@@ -210,12 +210,12 @@ The demo directory is a normal git repository. You can delete it afterwards.
 npm run check
 ```
 
-Typechecks, lints and runs the unit tests. It took two to three minutes here. The last lines include:
+Typechecks, lints and runs the unit tests. It took about three minutes here. The last lines include:
 
 ```text
  Test Files  53 passed (53)
-      Tests  894 passed (894)
-   Duration  147.92s (tests 98%, import 2%)
+      Tests  901 passed (901)
+   Duration  179.97s (tests 98%, import 1%)
 ```
 
 ```sh
