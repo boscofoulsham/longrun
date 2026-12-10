@@ -73,7 +73,7 @@ export const MUTANTS: readonly Mutant[] = [
     replace: '`refs/heads/${branch}`, to], { cwd: repoDir });',
     excluded: {
       reason:
-        "The orchestrator moves the integration branch right after the run guard verified it and nothing untrusted runs in between, and mergeRun verifies the guard right before it moves the result branch. A ref moved earlier is an integrity stop, so no scripted run reaches a stale expected value; a scenario would need a background process of a check racing the harness's own git commands. The vitest below covers moveBranch itself.",
+        "The orchestrator moves the integration branch right after the run guard verified it and nothing untrusted runs in between, and mergeRun verifies the guard right before it moves the result branch. A ref moved earlier is an integrity stop, so no scripted run reaches a stale expected value; a scenario would need a background process of a check racing the harness's own git commands. The vitest named here covers moveBranch itself.",
       coveredBy: "tests/core/git.test.ts (moveBranch and branchCommit: a stale expected value is refused)",
     },
   },
@@ -99,7 +99,7 @@ export const MUTANTS: readonly Mutant[] = [
     replace: "",
     excluded: {
       reason:
-        "mergeProblems repeats, tree to tree, the ownership check that already accepted the worker's commit. Ownership patterns of different workers cannot overlap and directory renames are off, so a merge of an accepted commit changes only the paths of that commit, and no scripted run could be built that makes the merge touch another path. The check is defence in depth, and the vitest below covers the function, not the orchestrator's call of it.",
+        "mergeProblems repeats, tree to tree, the ownership check that already accepted the worker's commit. Ownership patterns of different workers cannot overlap and directory renames are off, so a merge of an accepted commit changes only the paths of that commit, and no scripted run could be built that makes the merge touch another path. The check is defence in depth, and the vitest named here covers the function, not the orchestrator's call of it.",
       coveredBy: "tests/core/integrity.test.ts (verifyRunHistory: a merge that changes unowned paths is reported)",
     },
   },
