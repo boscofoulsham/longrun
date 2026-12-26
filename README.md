@@ -88,7 +88,7 @@ Measured on six realistic jobs. Full tables, limits and the parts that did not h
 | Claude Sonnet, longrun | 21 of 22 | 104k |
 | Claude Haiku, plain | 13 of 18 | 70k |
 | Haiku builds and checks, longrun | 9 of 12 | 428k |
-| Haiku builds, Sonnet checks, longrun | 10 of 12 | 344k |
+| Haiku builds, Sonnet checks and takes over when stuck, longrun | 10 of 12 | 344k |
 
 - **For a job that fits in one sitting, use a strong model on its own.** longrun costs at least three times as much and the work is not measurably better.
 - **Use longrun when the job has to survive.** Six jobs were killed part way: longrun resumed and finished all six, and five passed. Plain sessions left five of six unfinished.

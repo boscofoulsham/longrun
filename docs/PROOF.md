@@ -1,6 +1,6 @@
 # Does longrun help?
 
-26 December 2026. Every number comes from [evals/bench.ts](../evals/bench.ts) running real models, scored by programs, not by a model.
+26 December 2026. All of it is real models doing real runs. The job tables come from [evals/bench.ts](../evals/bench.ts) and are scored by programs, not by a model. The handover, parallel and impossible-job tests were run with separate small scripts, and the impossible-job figures were read from the logs.
 
 **In short.** On jobs a model can finish in one sitting, longrun used three to six times as many tokens and **did not make the work measurably better**, with any mix of models tried. What it did do: finish every job that was killed half way, move jobs between two labs' models in both directions, and stop instead of claiming an impossible job was done.
 
@@ -22,7 +22,7 @@ Six ordinary jobs, and long ones, all with invented data: code, research, a grow
 
 - With Sonnet there was almost nothing left to improve.
 - With Haiku the pass rate was 72% plain, 75% with longrun, and 83% with Sonnet checking. That is too close to call on this few runs.
-- Plain Sonnet did better than any Haiku set-up, for less than half the tokens of plain Haiku. **A better model beat a bigger harness.**
+- Plain Sonnet did at least as well as any Haiku set-up, for less than half the tokens of plain Haiku. **A better model was a cheaper answer than a bigger harness.**
 - "Haiku builds" is where a run starts. When repairs fail the governor changes model, so Sonnet did some of the building in 7 of the 12 runs in the last row, and Claude Code's default model in 4 of the 12 above it.
 - "Done" is not a guarantee. Of the runs longrun called done, 2 of 11 failed the grader in each Haiku row. Plain Haiku said it was finished every time, and 5 of 18 failed.
 - longrun can also be too strict: one run in the last row ended "failed" although the grader passed it.
@@ -69,7 +69,7 @@ Asked for something the files could not support, an early version of v2 once end
 
 ## Started on one lab's model, finished on another's
 
-Live, with Claude and OpenAI's open-weight gpt-oss-20b (through Codex CLI, on the build machine). The job is two small tools with a spec, graded by its own program. The first model was stopped as soon as its first file existed.
+Live, with Claude and OpenAI's open-weight gpt-oss-20b (through Codex CLI, on the build machine). The job is two small tools with a spec, graded by its own program. The first model was stopped soon after its first file existed.
 
 | Start | Finish | What happened | Grader |
 | --- | --- | --- | --- |
