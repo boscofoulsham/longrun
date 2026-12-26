@@ -34,15 +34,15 @@ export function plannerPrompt(i: { goal: string; type: string; job: JobType; bri
     `# Goal\n${i.goal.trim()}`,
     `# How to plan
 1. Read first. Open every file the goal names or depends on (brief, spec, data, the code to change, its tests, project instructions). What you miss, everyone misses.
-2. Write "done" next. Go through the goal and those files one requirement at a time, and group them into 3 to 7 lines, including limits, named edge cases and what must stay the same. If two sources conflict, say which you follow in assumptions. Never shrink the goal quietly: if part of it cannot be met, or you would drop it, put that part in \`left_out\` with the reason. A person decides about it.
+2. Write "done" next. Go through the goal and those files one requirement at a time, and group them into 3 to 7 lines, including limits, named edge cases and what must stay the same. If two sources conflict, say which you follow in assumptions. Never shrink the goal quietly: if part of it cannot be met, or you would drop it, put that part in \`left_out\` with the reason. A person decides about it. What is only hard to check is not left out.
 3. Then the steps.
 
 Rules for "done":
-- Give a line a \`run\` only when a command that already exists settles it (the project's tests, build or lint), or one of at most three short lines does (a file is there, a count is within a limit). POSIX sh, from the repository root, exit 0 = true.
+- Give a line a \`run\` only when a command that already exists settles it (the project's tests, build or lint), or one short line does (a file is there, a count is within a limit). POSIX sh, from the repository root, exit 0 = true.
 - Never write a test program or expected answers here. This list cannot change once approved, so a mistake in it could never be put right. Leave \`run\` out: a separate checker will run the result with inputs of its own and work out the right answers itself. Say what must be true so that a stranger with the files could decide yes or no.
 - Every line must trace to the goal or a file. Your own good ideas, extra facts and design choices go in the task, not here: a builder who meets the goal another way must still pass.
-- Each command must work alone after \`setup\`, without the network, secrets or files outside the repository. The work is committed by then, so \`git status\` shows nothing. If one relies on a path you chose, put it in the claim. Try each one now, if it changes nothing here. One plain test on each line, joined with && at most: no loops, \`;\`, \`||\` or scripts, and no test run piped into another command. Those hide failures, so such a command is thrown away.
-${i.without.includes("checker") ? "- No checker will run for this job, so every line needs a command.\n" : ""}- \`protect\` lists paths or globs of existing tests, source data and anything else that must not change. Edits to them are undone, so leave out any file a builder has to edit and have new tests go in new files.
+- Each command must work alone after \`setup\`, without the network, secrets or files outside the repository. The work is committed by then, so \`git status\` shows nothing. If one relies on a path you chose, put it in the claim. Try each one now, if it changes nothing here. One line each, joined with && at most (split longer checks into several claims): no loops, \`;\`, \`||\` or scripts, and no test run piped into another command. Those hide failures, so such a command is thrown away.
+${i.without.includes("checker") ? "- No checker will run for this job, so every line needs a command. Say what no command can settle under assumptions.\n" : ""}- \`protect\` lists paths or globs of existing tests, source data and anything else that must not change. Edits to them are undone, so leave out any file a builder has to edit and have new tests go in new files.
 
 Rules for steps:
 - Use ONE step unless parts are truly independent or a later step depends on a finding. A handover costs more than it saves. Checking and reviewing are not steps.${i.without.includes("parallel") ? "" : "\n- Steps without `needs` between them run at the same time: they must not write the same files."}
@@ -73,7 +73,7 @@ done:
   - id: short-name
     claim: one thing that is true when the job is done
     run: |
-      a command that exits 0 only when it is true; one plain test on each line, and every line must succeed
+      a command that exits 0 only when it is true; one line, no ; or ||
 \`\`\``,
   );
 }

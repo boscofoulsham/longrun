@@ -1,5 +1,5 @@
 // The event log is the only truth about a run, so every write here has to survive kill -9.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { link, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
@@ -14,7 +14,8 @@ export function runsDir(repo: string): string {
 
 export function newRunId(now: Date = new Date()): string {
   const t = now.toISOString(); // UTC, so ids sort the same on every machine
-  return `${t.slice(0, 10).replaceAll("-", "")}-${t.slice(11, 16).replace(":", "")}-${randomBytes(2).toString("hex")}`;
+  // The last part starts with the second, so of two runs begun in one minute the later one sorts later.
+  return `${t.slice(0, 10).replaceAll("-", "")}-${t.slice(11, 16).replace(":", "")}-${(now.getUTCSeconds() * 1024 + randomInt(1024)).toString(16).padStart(4, "0")}`;
 }
 
 /** Write to a temporary file, flush, rename: readers see the old file or the new one, never half. */

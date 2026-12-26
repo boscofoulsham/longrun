@@ -23,7 +23,7 @@ Built by Bosco Foulsham, December 2026. Version 1 (Claude only, code only) is at
 
 ## Set up
 
-You need Node 22.18 or later, git, and at least one AI command line that is signed in: [Claude Code](https://code.claude.com/docs), [Codex CLI](https://developers.openai.com/codex), [Gemini CLI](https://geminicli.com), or any command that takes a prompt on standard input.
+You need Node 22.18 or later, git 2.38 or later, and at least one AI command line that is signed in: [Claude Code](https://code.claude.com/docs), [Codex CLI](https://developers.openai.com/codex), [Gemini CLI](https://geminicli.com), or any command that takes a prompt on standard input.
 
 ```bash
 git clone https://github.com/boscofoulsham/longrun && cd longrun && npm ci && npm link

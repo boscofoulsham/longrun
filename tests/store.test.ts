@@ -305,8 +305,9 @@ describe("checkpoint", () => {
     await git.mergeInto("longrun/x", (await git.commitAll(wt, "c"))!, "m");
     const log = await RunLog.create(dir, "20260101-0000-cccc");
     await log.append(created(base));
-    expect(await checkpoint(git, log, true, "longrun/x")).toMatch(/longrun\/x was not pushed/);
-    expect(sh(origin, "branch", "--list", "longrun/x")).toBe("");
+    expect(await checkpoint(git, log, true, "longrun/x")).toMatch(/nothing was pushed: a commit on longrun\/x/);
+    // Not the state either: another machine would think the step was done and carry on without its files.
+    expect(sh(origin, "branch", "--list")).toBe("");
     // Work kept after a clash goes up under its own name.
     sh(dir, "branch", "-f", "longrun/x", "main");
     sh(dir, "branch", "longrun/x-two", "main");

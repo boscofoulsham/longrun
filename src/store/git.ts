@@ -112,6 +112,9 @@ export class Git {
   }
 
   static async ensureRepo(dir: string): Promise<Git> {
+    const version = (await gitRun(tmpdir(), ["--version"], {})).stdout.toString("utf8");
+    const [, major = 0, minor = 0] = (/(\d+)\.(\d+)/.exec(version) ?? []).map(Number);
+    if (major < 2 || (major === 2 && minor < 38)) throw new Error(`longrun needs git 2.38 or later, to merge the work of its steps. This is: ${version.trim() || "no git at all"}`);
     await mkdir(dir, { recursive: true });
     const git = (await Git.find(dir)) ?? new Git(dir);
     if ((await git.run(["rev-parse", "--git-dir"])).code !== 0) await git.text(["init", "-q", "-b", "main"]);
@@ -173,7 +176,7 @@ export class Git {
 
   async createBranch(name: string, at: string): Promise<void> {
     await this.text(["check-ref-format", "--branch", name]);
-    if (!(await this.updateRef(`refs/heads/${name}`, await this.head(at), ""))) throw new Error(`cannot create branch ${name}: does it exist already?`);
+    if (!(await this.updateRef(`refs/heads/${name}`, await this.head(at), ""))) throw new Error(`cannot create branch ${name}: does it exist already, or is there a branch called longrun?`);
   }
 
   private async commonDir(): Promise<string> {

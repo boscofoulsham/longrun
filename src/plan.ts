@@ -215,24 +215,24 @@ export function validatePlan(plan: Plan): string[] {
   if (plan.done.length === 0) problems.push('"done" is empty, so nothing could show the job is finished');
   for (const n of repeated(plan.nodes.map((x) => x.id))) problems.push(`step id "${n}" is used twice`);
   for (const d of repeated(plan.done.map((x) => x.id))) problems.push(`done id "${d}" is used twice`);
+  if (plan.done.some((d) => d.id === "task")) problems.push('the done id "task" is taken: it stands for the job as a whole');
   return [...problems, ...graphProblems(plan.nodes)];
 }
 
 // ---------- checks that can be trusted ----------
 
 /**
- * Why a failure could go unseen in this check, or null when each line is one plain test. Shell has too many ways to
- * lose a failure (loops, `;`, `||`, scripts inside scripts) to judge them one by one, so only the plain shape is used.
+ * Why a failure could go unseen in this check, or null when it is one plain line. Shell has too many ways to lose a
+ * failure (several lines, loops, `;`, `||`, shell inside shell) to judge them one by one, so only that shape is used.
  */
 export function hides(run: string): string | null {
-  for (const line of run.split("\n")) {
-    // What is inside quotes, or escaped, is not shell to look at.
-    const bare = line.replace(/\\.|'[^']*'|"(?:[^"\\]|\\.)*"/g, "_").replace(/(^|\s)#.*$/, "");
-    if (/['"\\]/.test(bare)) return "it runs over more than one line";
-    if (/<</.test(bare)) return "it holds a script";
-    if (/^\s*(for|while|until|if|case|function|select)\b|^\s*[({]|;|\|\|/.test(bare)) return "it uses a loop, a condition, ; or ||";
-    if (/&/.test(bare.replace(/&&|\d*>&[\d-]?|&>/g, ""))) return "it runs something in the background";
-  }
+  if (run.trim().includes("\n")) return "it has more than one line";
+  // What is inside quotes, or escaped, is not shell to look at, unless it is run as shell.
+  const bare = run.replace(/\\.|'[^']*'|"(?:[^"\\]|\\.)*"/g, "_").replace(/(^|\s)#.*$/, "");
+  if (/['"\\]|<</.test(bare)) return "it has more than one line";
+  if (/\beval\b|sh\s+(-\S+\s+)*-\w*c\b/.test(bare) || (/\$\(|`/.test(run) && /;|\|\||[^&]&[^&]/.test(run))) return "it runs shell inside shell";
+  if (/^\s*(for|while|until|if|case|function|select)\b|^\s*[({]|;|\|\|/.test(bare)) return "it uses a loop, a condition, ; or ||";
+  if (/&/.test(bare.replace(/&&|\d*>&[\d-]?|&>/g, ""))) return "it runs something in the background";
   const read = spawnSync("bash", ["-n", "-c", run], { env: { PATH: process.env["PATH"] ?? "", LC_ALL: "C" }, encoding: "utf8" });
   return read.status === 0 && !read.stderr ? null : "it is not valid shell";
 }

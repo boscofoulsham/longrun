@@ -27,10 +27,11 @@ beforeEach(() => {
 });
 
 /** What the built-in checker replies. */
-function replies(answer: string | Partial<AgentResult>): void {
+function replies(answer: string | Partial<AgentResult> | (() => string)): void {
   registerAdapter(new FakeAdapter("stub", (_ref, req) => {
     asked.push(req);
-    return typeof answer === "string" ? { text: answer } : answer;
+    const a = typeof answer === "function" ? answer() : answer;
+    return typeof a === "string" ? { text: a } : a;
   }));
 }
 type Said = { id: string; verdict: string; evidence: string };
@@ -87,7 +88,7 @@ test("the checker sees the claims but is told the summary is unproven, and its e
 
 test("answers that are missing, unreadable or without evidence are never a pass", async () => {
   replies(lines([{ id: "tone", verdict: "verified", evidence: "" }]));
-  expect(verdicts(await gate(plan(TONE, { id: "other", claim: "z" })))).toEqual({ tone: "unproven", other: "unproven" });
+  expect(verdicts(await gate(plan(TONE, { id: "other", claim: "z" })))).toEqual({ tone: "unproven", other: "skipped" });
   // Asked once more, and then nobody has checked: the work is not sent back for the checker's bad form.
   asked.length = 0;
   replies("Everything looks great, verified!");
@@ -154,10 +155,12 @@ test("markscheme skipping because of a usage limit is passed on as a limit, with
 
 test("every line of a command has to succeed, not only the last", async () => {
   replies(lines([]));
-  const bad = ["test -f missing.txt\ntest -f a.txt", "! grep -q one a.txt\ntest -f a.txt", "test -f missing.txt && grep -q one missing.txt\n# a note\n\ntest -f a.txt"];
-  for (const run of bad) expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "refuted" }]);
-  const good = ["! grep -q nope a.txt\ntest -f a.txt", "cd .\nx=1\n\n# only a note\ntest $x = 1", "cat a.txt | grep -q one"];
-  for (const run of good) expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "verified" }]);
+  for (const run of ["test -f missing.txt && test -f a.txt", "! grep -q one a.txt && test -f a.txt", "! grep -q one a.txt # a note"]) {
+    expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "refuted" }]);
+  }
+  for (const run of ["! grep -q nope a.txt && test -f a.txt", "cat a.txt | grep -q one", "cd . && test -f a.txt # a note"]) {
+    expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "verified" }]);
+  }
   // A missing tool proves nothing, even behind a "!" or a pipe.
   for (const run of ["! no-such-tool x", "no-such-tool | cat"]) expect(verdicts(await gate(plan({ id: "all", claim: "x", run })))).toEqual({ all: "unproven" });
 });
@@ -191,4 +194,17 @@ test("a markscheme that contradicts itself or leaves claims out is not believed"
     replies(lines([], "gap | the built-in checker looked"));
     expect(verdicts(await gate(plan(RUNS), { markscheme: say(code, out) }))).toEqual({ runs: "verified", task: "refuted" });
   }
+});
+
+test("asking the checker again never loses what it objected to the first time", async () => {
+  const two = plan(TONE, { id: "other", claim: "z" });
+  const fine = lines([{ id: "tone", verdict: "verified", evidence: "e" }, { id: "other", verdict: "verified", evidence: "e" }]);
+  const inTurn = (...texts: string[]) => replies(() => texts.shift()!);
+  inTurn(lines([{ id: "tone", verdict: "refuted", evidence: "a.txt:1 is wrong" }], "gap | the total is wrong"), fine);
+  expect(verdicts(await gate(two))).toEqual({ tone: "refuted", other: "verified", task: "refuted" });
+  inTurn("1. CLAIM tone | refuted | a.txt:1 is wrong\n2. CLAIM other | verified | e\n3. TASK | gap | the total is wrong\nTASK | complete | ok");
+  expect(verdicts(await gate(two))).toEqual({ tone: "refuted", other: "verified", task: "refuted" });
+  // A line it never gives needs a person. It is no reason to rebuild the work.
+  inTurn(lines([{ id: "tone", verdict: "verified", evidence: "e" }]), lines([{ id: "tone", verdict: "verified", evidence: "e" }]));
+  expect(verdicts(await gate(two))).toEqual({ tone: "verified", other: "skipped" });
 });

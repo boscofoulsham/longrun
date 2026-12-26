@@ -352,6 +352,10 @@ export class Engine {
       return start;
     }
     if (await this.d.git.isCheckedOut(start.branch)) throw new Error(`${start.branch} is checked out somewhere, and longrun needs to move it. Switch that checkout to another branch, then: longrun resume ${this.d.log.id}`);
+    for (const n of start.nodes.values()) {
+      if (n.status !== "done" || !n.commit || (await this.d.git.run(["merge-base", "--is-ancestor", n.commit, start.branch])).code === 0) continue;
+      throw new Error(`step "${n.node.title}" is marked done, but its work is not on ${start.branch} here. It is probably on the machine that built it: resume the run there with --push`);
+    }
     if ((await stopOrphans(join(this.d.log.dir, "logs"))) > 0) this.d.say?.("stopped a session left over from last time");
     await this.openLive(start.title);
     await this.loadBrief(start.goal);

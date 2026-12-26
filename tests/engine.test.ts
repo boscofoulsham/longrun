@@ -322,6 +322,16 @@ describe("engine", () => {
     expect(told).toMatch(/git ignores out\//);
   });
 
+  it("refuses to carry on when the work of a finished step is not here", async () => {
+    const two = "  - {id: one, title: one, task: t}\n  - {id: two, title: two, task: t, needs: [one]}\n";
+    const budget = loadConfig(dir).budget;
+    const { git, make, log } = await setup((_r, req) => (req.role === "planner" ? say(yaml(two)) : put(req, "a.txt", "hello\n")), undefined, { budget: { ...budget, sessions: 2 } });
+    const s = await go(await make());
+    expect(s.status).toBe("paused");
+    await git.text(["branch", "-f", s.branch, s.base]);
+    await expect((await make(await RunLog.open(git.repo, log.id), { budget: { ...budget, sessions: 9 } })).execute()).rejects.toThrow(/"one" is marked done, but its work is not on/);
+  });
+
   it("keeps a step that was committed but not merged when longrun stopped", async () => {
     let builds = 0;
     const { git, make, log } = await setup((_r, req) => {

@@ -45,10 +45,13 @@ async function pushBoth(git: Git, log: RunLog, branch: string): Promise<string |
     if (!(await git.branchExists(name))) continue;
     const range = base ? `${base}..refs/heads/${name}` : `refs/heads/${name}`;
     const added = (await git.text(["log", "-p", "-m", "--no-ext-diff", "--no-textconv", "--format=", range])).split("\n").filter((l) => l.startsWith("+"));
-    if (SECRET.test(added.join("\n"))) warning = `${name} was not pushed: a commit on it looks as if it holds a secret`;
+    const secret = SECRET.test(added.join("\n"));
+    // Without the work, the state would tell another machine that steps are done whose files it does not have.
+    if (secret && name === branch) return `nothing was pushed: a commit on ${name} looks as if it holds a secret`;
+    if (secret) warning = `${name} was not pushed: a commit on it looks as if it holds a secret`;
     else refs.push(`refs/heads/${name}`);
   }
-  const r = await git.run(["push", "--quiet", "origin", ...refs.map((ref) => `${ref}:${ref}`)], { remote: true });
+  const r = await git.run(["push", "--quiet", "--atomic", "origin", ...refs.map((ref) => `${ref}:${ref}`)], { remote: true });
   return r.code === 0 ? warning : `push failed: ${r.stderr.trim()}`;
 }
 
