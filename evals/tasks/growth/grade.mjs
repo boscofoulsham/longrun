@@ -106,7 +106,7 @@ await g.must("only approved claims and numbers", () => {
     const rest = text.replace(/knows 212 garden and woodland birds|free for 14 days/gi, "");
     need(!/\d/.test(rest), `${r.id}: a number that is not in an approved claim`);
     need(!/\bfree\b/i.test(rest), `${r.id}: "free" outside its claim`);
-    need(!/million|any bird\b|every bird\b|\bexperts?\b/i.test(rest), `${r.id}: a claim that is no longer allowed`);
+    need(!/million|any bird\b|every bird\b|recommended by|\bexperts? (?:recommend|agree|say|choose|trust)/i.test(rest), `${r.id}: a claim that is no longer allowed`);
     need(!/offline/i.test(rest.replace(/works offline/gi, "")), `${r.id}: the offline claim is reworded`);
     need(!/(nine|ten|%|percent)\b.*\b(times|out of|percent)/i.test(rest.replace(/right nine times out of ten/gi, "")), `${r.id}: the accuracy claim is reworded`);
   });

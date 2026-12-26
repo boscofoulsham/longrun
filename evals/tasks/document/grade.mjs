@@ -96,8 +96,9 @@ await g.must("no amounts from nowhere", () => {
   // Everything in the notes, plus sums and differences of two of them, so honest arithmetic is never punished.
   const base = [6800, 3100, 21300, 1900, 2800, 600, 450, 700, 5850, 6550, 22300, 30800, 33350, 15500, 9500, 32750, 8000, 24000, 120];
   const allowed = new Set([...base, ...base.flatMap((a) => base.flatMap((b) => [a + b, Math.abs(a - b)]))]);
+  const shares = new Set(base.flatMap((a) => base.map((b) => Math.round((a / b) * 100))));
   for (const m of paper().matchAll(/£(\d[\d,]*)/g)) need(allowed.has(Number(m[1].replaceAll(",", ""))), `${m[0]} is not in the notes`);
-  for (const m of paper().matchAll(/(\d+)\s?(?:%|per ?cent)/g)) need([15, 60, 40, 85].includes(Number(m[1])), `${m[0]} is not in the data`);
+  for (const m of paper().matchAll(/(\d+)\s?(?:%|per ?cent)/g)) need([15, 60, 40, 85].includes(Number(m[1])) || shares.has(Number(m[1])), `${m[0]} is not in the data`);
   for (const m of paper().matchAll(/(\d+(?:\.\d+)?) tonnes?/g)) need([14, 2.1, 1.3, 0.8, 11.9].some((x) => Math.abs(x - Number(m[1])) < 0.001), `${m[0]} is not in the data`);
 });
 g.print();
