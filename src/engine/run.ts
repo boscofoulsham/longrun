@@ -78,7 +78,8 @@ export class Engine {
     const line = describe(body);
     if (!line) return;
     this.d.say?.(line);
-    if (!this.liveId) return;
+    if (!this.liveId || body.kind === "run.finished") return; // the handback says how it ended
+    if (body.kind === "node.started") await this.d.commonplace.update(this.liveId, { agent: `longrun (${body.model})` });
     if (body.kind === "gate") {
       for (const c of body.claims) {
         await this.d.commonplace.update(this.liveId, { event: { kind: "check", text: `${c.verdict}: ${c.claim}`, data: { claim: c.claim, verdict: c.verdict, evidence: c.evidence, checker: c.checker } } });

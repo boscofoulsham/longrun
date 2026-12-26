@@ -49,10 +49,16 @@ describe("replies and usage", () => {
     expect(r).toMatchObject({ ok: true, text: "Finished.\nOUTCOME: done", model: "fake-flash" });
     expect(r.usage).toMatchObject({ inputTokens: 600, cachedTokens: 400, outputTokens: 300 });
   });
+  it("antigravity reads the result event, and an empty answer is a failure", async () => {
+    const r = await run("antigravity", "hello");
+    expect(r).toMatchObject({ ok: true, text: "Finished.\nOUTCOME: done", usage: { inputTokens: 600, cachedTokens: 400, outputTokens: 300 } });
+    expect((await run("antigravity", "fake:refused")).failure?.message).toMatch(/without an answer/);
+    expect((await getAdapter("antigravity").available(ref("antigravity", { model: "claude-x" }))).ok).toBe(false);
+  });
 });
 
 describe("failures", () => {
-  for (const adapter of ["claude", "codex", "gemini"]) {
+  for (const adapter of ["claude", "codex", "gemini", "antigravity"]) {
     it(`${adapter} tells a limit, a busy server and a missing sign-in apart`, async () => {
       const [limit, busy, auth] = await Promise.all(["limit", "busy", "noauth"].map((s) => run(adapter, `fake:${s}`)));
       expect([limit!.failure?.kind, busy!.failure?.kind, auth!.failure?.kind]).toEqual(["limit", "transient", "auth"]);
@@ -71,7 +77,7 @@ describe("failures", () => {
     expect((await run("gemini", "fake:limit")).failure?.resetsAt).toBeUndefined();
   });
   it("reports a missing binary without throwing", async () => {
-    for (const name of ["claude", "codex", "gemini"]) {
+    for (const name of ["claude", "codex", "gemini", "antigravity"]) {
       const m = ref(name, { bin: join(dir, "nope") });
       expect((await getAdapter(name).available(m)).ok).toBe(false);
       const r = await getAdapter(name).run(m, req("hi"));
@@ -125,7 +131,7 @@ describe("secrets and environment", () => {
     for (const [k, v] of Object.entries({ GH_TOKEN: "x", AWS_SECRET_ACCESS_KEY: "x", ANTHROPIC_API_KEY: "x", OPENAI_API_KEY: "x", GEMINI_API_KEY: "x", LONGRUN_ALLOW_API_KEYS: "" })) vi.stubEnv(k, v);
     expect(baseEnv()).not.toHaveProperty("GH_TOKEN");
     const seen = async (name: string): Promise<string[]> => (JSON.parse((await run(name, "fake:env")).text) as { env: string[] }).env;
-    for (const name of ["claude", "codex", "gemini"]) {
+    for (const name of ["claude", "codex", "gemini", "antigravity"]) {
       const env = await seen(name);
       expect(env).toContain("PATH");
       for (const banned of ["GH_TOKEN", "AWS_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) expect(env).not.toContain(banned);
@@ -138,7 +144,7 @@ describe("secrets and environment", () => {
   it("never puts the prompt in argv and narrows the tools for read access", async () => {
     const seen = async (name: string, access: "read" | "write") =>
       JSON.parse((await run(name, "fake:env please", { access })).text) as { args: string[]; prompt: string; policy?: string | null };
-    for (const name of ["claude", "codex", "gemini"]) {
+    for (const name of ["claude", "codex", "gemini", "antigravity"]) {
       const got = await seen(name, "write");
       expect(got.prompt).toContain("please");
       expect(got.args.join(" ")).not.toContain("please");
@@ -146,6 +152,7 @@ describe("secrets and environment", () => {
     expect((await seen("claude", "read")).args).toContain("Edit,Write,NotebookEdit");
     expect((await seen("codex", "read")).args).toContain("read-only");
     expect((await seen("gemini", "read")).policy).toContain('decision = "deny"');
+    expect((await seen("antigravity", "read")).args.join(" ")).toMatch(/"deny":\["write_file/);
   });
 });
 
@@ -183,7 +190,7 @@ describe("generic, fake and the registry", () => {
     expect(existsSync(fake("claude"))).toBe(true);
   });
   it("checks sign-in without a model call", async () => {
-    for (const name of ["claude", "codex"]) {
+    for (const name of ["claude", "codex", "antigravity"]) {
       expect((await getAdapter(name).available(ref(name))).ok).toBe(true);
       expect((await getAdapter(name).available(ref(name, { env: { FAKE_SCENARIO: "noauth" } }))).ok).toBe(false);
     }

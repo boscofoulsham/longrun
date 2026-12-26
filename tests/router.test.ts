@@ -80,13 +80,13 @@ describe("builder and planner", () => {
   it("honours exclude unless that leaves nothing", async () => {
     const r = await make({ model: "claude" });
     expect(r.pick(ask({ exclude: ["claude"] }))?.ref.id).toBe("codex");
-    const all = r.pick(ask({ exclude: ["claude", "codex", "gemini"] }));
+    const all = r.pick(ask({ exclude: ["claude", "codex", "gemini", "antigravity"] }));
     expect(all?.ref.id).toBe("claude");
     expect(all?.reason).toMatch(/exclusion is ignored/);
   });
 
   it("returns null when nothing is usable and says when a lab comes back", async () => {
-    const r = await make({}, ["gemini"]);
+    const r = await make({}, ["gemini", "antigravity"]);
     const limited = new Map([["anthropic", LATER], ["openai", "2026-12-26T14:00:00Z"], ["google", "2026-12-26T12:01:00Z"]]);
     expect(r.pick(ask({ limited }))).toBeNull();
     expect(r.nextReset(limited, NOW)).toBe(Date.parse(LATER));

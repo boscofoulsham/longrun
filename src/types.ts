@@ -232,7 +232,7 @@ export interface Commonplace {
   name: string;
   brief(task: string, maxTokens: number): Promise<string>; // contract C; "" when there is none
   start(run: { title: string; repo: string; agent: string; chat_url: string | null; parent_id: string | null }): Promise<string | null>; // run id
-  update(id: string, change: { status?: LiveStatus; needs?: Needs | null; event?: LiveEvent }): Promise<void>;
+  update(id: string, change: { status?: LiveStatus; needs?: Needs | null; event?: LiveEvent; agent?: string }): Promise<void>;
   finish(id: string, status: LiveStatus, result: string): Promise<void>;
   remember(lines: string[]): Promise<void>; // lessons, each starting with [observed]
   warnings(): string[]; // what failed to send, for the report

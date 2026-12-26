@@ -24,7 +24,7 @@ describe("loadConfig", () => {
   it("gives the documented defaults with no files", () => {
     const c = loadConfig(repo);
     expect(c).toMatchObject({ model: "auto", checker: "auto", planner: "auto", budget: { minutes: 120, tokens: 3_000_000, sessions: 40 }, sessionMinutes: 30, parallel: 3, push: false, markscheme: null, commonplace: null, off: [] });
-    expect(c.models.map((m) => m.id)).toEqual(["claude", "codex", "gemini"]);
+    expect(c.models.map((m) => m.id)).toEqual(["claude", "codex", "gemini", "antigravity"]);
     expect(c.models.every((m) => m.model === undefined)).toBe(true);
     expect(c.results).toBe(join(home, ".longrun", "results.jsonl"));
   });
@@ -77,7 +77,7 @@ describe("loadConfig", () => {
   it("loads the example file as the user's own", () => {
     userFile(readFileSync(new URL("../longrun.example.yaml", import.meta.url), "utf8"));
     const c = loadConfig(repo);
-    expect(c.models.map((m) => m.id)).toEqual(["claude", "codex", "gemini", "claude:haiku", "my-tool", "compatible", "local"]);
+    expect(c.models.map((m) => m.id)).toEqual(["claude", "codex", "gemini", "antigravity", "claude:haiku", "my-tool", "compatible", "local"]);
     expect(resolveModel(c, "claude:haiku")).toMatchObject({ adapter: "claude", lab: "anthropic", model: "haiku" });
   });
 });

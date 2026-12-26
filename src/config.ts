@@ -10,7 +10,8 @@ import type { Config, ModelRef, Part } from "./types.ts";
 export const BUILT_IN: ModelRef[] = [
   { id: "claude", adapter: "claude", lab: "anthropic" },
   { id: "codex", adapter: "codex", lab: "openai" },
-  { id: "gemini", adapter: "gemini", lab: "google" },
+  { id: "gemini", adapter: "gemini", lab: "google" }, // an API key or a company licence
+  { id: "antigravity", adapter: "antigravity", lab: "google" }, // a personal Google plan
 ];
 
 export interface ConfigFlags {
