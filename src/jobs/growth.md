@@ -13,9 +13,9 @@ words: [growth, campaign, launch, marketing, advert, ads, ad copy, audience, new
 - One measurable goal: number, deadline, and how it is counted.
 - Each channel has a reason, dates, an owner and finished copy, not a description of copy.
 - Copy fits each channel's stated limits. Check lengths by command.
-- The budget lines add up to the total and stay within the limit. Check by command.
+- The budget lines add up to the total and stay within the limit.
 - Tracking says which link, tag or event measures each channel, and a stop rule says at what number and date to stop or change course.
-- Brand rules are followed: banned words by command, tone judged.
+- Brand rules are followed: banned words and tone.
 - Every product claim, price and quote comes from the repository; invented proof is a failure.
 - A list of what a person must do before anything goes out, in order.
 

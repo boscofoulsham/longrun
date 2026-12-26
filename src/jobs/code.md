@@ -9,7 +9,7 @@ words: [code, bug, fix, implement, refactor, function, class, module, api, cli, 
 - Protect existing tests, unless the goal itself changes what they assert.
 
 ## Done
-- The new behaviour, checked by calling the real entry point with inline input and comparing exact output. One line per behaviour, with the edge and error cases the request names.
+- The new behaviour, with the edge and error cases the request names.
 - Existing behaviour is kept: the existing test suite, type check and lint pass, if the project has them.
 - New tests cover the change and would fail without it (judged).
 - README, help text or docs are updated if what a user sees has changed.

@@ -11,7 +11,7 @@ words: [research, investigate, compare, comparison, find out, evidence, source, 
 ## Done
 - The question is answered in the first paragraph, with how sure the answer is.
 - Every claim that matters names its source next to it, and that source says it (judged, by opening the sources).
-- Figures match their source exactly: number, unit, period and date. Check the key ones by command when the source is in the repository.
+- Figures match their source exactly: number, unit, period and date.
 - Conflicts between sources are shown, with which one is trusted and why.
 - Each source has a date; the answer says what is old, missing or could not be found.
 
