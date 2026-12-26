@@ -240,12 +240,12 @@ export function hides(run: string): string | null {
 }
 
 /** Hands claims whose command could hide a failure to the checker instead. Returns what to tell the person. */
-export function onlyPlainChecks(plan: Plan): string[] {
+export function onlyPlainChecks(plan: Plan, checker: boolean): string[] {
   return plan.done.flatMap((d) => {
     const why = d.run ? hides(d.run) : null;
     if (!why) return [];
     delete d.run;
-    return [`The command for ${d.id} could hide a failure (${why}), so it is not used and the checker decides.`];
+    return [`The command for ${d.id} could hide a failure (${why}), so it is not used${checker ? " and the checker decides" : ", and with the checker off nothing else can settle this claim"}.`];
   });
 }
 

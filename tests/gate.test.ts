@@ -214,7 +214,7 @@ test("a verdict in odd words is asked again, never taken for an objection to the
   replies("CLAIM tone | **Verified.** | e\nTASK | complete \u2705 | e");
   expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "verified" });
   expect(asked).toHaveLength(1);
-  for (const odd of ["CLAIM tone | verified (partially) | e\nTASK | complete (except the date) | e", "CLAIM tone | looks fine | e\nTASK | complete, no gap | e", "CLAIM tone | verified or refuted | e\nTASK | complete or gap | e"]) {
+  for (const odd of ["CLAIM tone | verified? | e\nTASK | 90% complete | e", "CLAIM tone | verified: 80% | e\nTASK | complete: 70% | e", "CLAIM tone | verified (partially) | e\nTASK | complete (except the date) | e", "CLAIM tone | looks fine | e\nTASK | complete, no gap | e", "CLAIM tone | verified or refuted | e\nTASK | complete or gap | e"]) {
     inTurn(odd, "CLAIM tone | verified | e\nTASK | complete | e");
     expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "verified" });
     replies(odd);

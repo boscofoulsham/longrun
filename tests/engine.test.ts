@@ -134,6 +134,23 @@ describe("engine", () => {
     expect(said.join("\n")).toMatch(/builder fix-\d on beta/);
   });
 
+  it("never counts a command that hides a failure, even with the checker off", async () => {
+    const { make } = await setup((_r, req) => (req.role === "planner" ? say(yaml(ONE, "done:\n  - id: x\n    claim: c\n    run: test -f nothere || true\n")) : put(req, "a.txt", "hello\n")));
+    expect((await go(await make())).status).toBe("needs_you");
+  });
+
+  it("asks the person when the checker twice cannot tell, instead of rebuilding", async () => {
+    let builds = 0;
+    const { make } = await setup((_r, req) => {
+      if (req.role === "planner") return say(yaml(ONE, "done:\n  - id: x\n    claim: it matches the table\n"));
+      if (req.role === "checker") return say("CLAIM x | unproven | there is no table\nTASK | complete | e");
+      return put(req, "a.txt", `hello ${++builds}\n`);
+    }, undefined, { off: [] });
+    const s = await go(await make());
+    expect([s.status, builds]).toEqual(["needs_you", 2]);
+    expect(s.result).toMatch(/twice could not tell: it matches the table \(there is no table\)/);
+  });
+
   it("stays with the model it switched to when that model fails once", async () => {
     let tries = 0;
     const { make } = await setup(

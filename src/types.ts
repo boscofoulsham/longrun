@@ -176,7 +176,7 @@ export interface RunState {
 // ---------- governor ----------
 /** repair: one focused fix. switch: same fix, another model. replan: change the approach. stop: hand back honestly. */
 export interface GovernorDecision {
-  action: "repair" | "switch" | "replan" | "stop";
+  action: "repair" | "switch" | "replan" | "ask" | "stop";
   reason: string;
 }
 

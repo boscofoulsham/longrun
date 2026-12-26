@@ -115,7 +115,7 @@ describe("checks that can be trusted", () => {
     const risky = ['[[ $(wc -w < m) -le 9 ]]', 'test -z "$(gofmt -l .)"', "diff <(sort a) <(sort b)", "test -z `ls`", "! grep -q x a && test -f a", "test -f a &&\ntest -f b", "test -f a\ntest -f b", "bash -c 'false; true'", "sh -e -c 'false'", "eval x", 'test "$(false; echo ok)" = ok', "for f in a b; do ! grep -q x $f; done", "for f in a b\ndo\n  ! grep -q x $f\ndone", "! grep -q x a; test -f a", "test -f a || true", "cat <<'X' | grep -q a\na\nX", "python3 -c '\nassert 1\n'", "sleep 9 &", 'test -f "a', "( false )", "test -f a \\\n  b"];
     for (const run of risky) expect([run, typeof hides(run)]).toEqual([run, "string"]);
     const p = plan([node("a")], { done: [{ id: "x", claim: "c", run: "test -f a || true" }, { id: "y", claim: "d", run: "npm test" }] });
-    expect(onlyPlainChecks(p)).toEqual([expect.stringMatching(/^The command for x could hide a failure/)]);
+    expect(onlyPlainChecks(p, true)).toEqual([expect.stringMatching(/^The command for x could hide a failure/)]);
     expect(p.done.map((d) => d.run)).toEqual([undefined, "npm test"]);
   });
 });

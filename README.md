@@ -66,7 +66,7 @@ If a lab's usage limit is reached part way through a step, the next lab's model 
 3. You approve once. The definition of done cannot change after that.
 4. Builders work, each in its own copy. Independent steps run at the same time. Steps can branch on what an earlier step found.
 5. The commands run in a fresh copy. Then a separate session tries to prove the work wrong.
-6. If the check fails, a governor decides: fix, switch model, make a new plan, or stop and say so.
+6. If the check fails, a governor decides: fix, switch model, make a new plan, ask you, or stop and say so.
 7. You get a branch and a report. longrun never merges, sends, posts, pays or deploys.
 
 It does code, research, growth campaigns and documents. Each kind has its own planning notes and usual definition of done in [src/jobs](src/jobs). Add your own as `.longrun/jobs/<name>.md`.

@@ -41,7 +41,7 @@ src/store/log.ts             the event log on disk, run folders, lock
 src/store/checkpoint.ts      copies run state to a git branch and back, push and fetch
 src/store/git.ts             worktrees, commits, merges
 src/engine/state.ts          pure: fold events into state, which nodes are ready
-src/engine/governor.ts       pure: repair, switch, replan or stop
+src/engine/governor.ts       pure: repair, switch, replan, ask or stop
 src/engine/run.ts            the loop
 src/gate.ts                  runs the done commands, then the checker (contract B)
 src/links/commonplace.ts     contracts A and C over MCP, and the local fake
@@ -57,7 +57,7 @@ src/cli.ts                   commands
 3. **Approve once.** Status `needs_you` with the question. The plan's hash is approved; the done list can never change afterwards.
 4. **Build.** Ready steps run at the same time, up to `parallel`, each in its own git worktree cut from the work branch. A step's reply ends with `OUTCOME: <word>`, which later steps can branch on. Finished work is committed by the harness and merged in turn.
 5. **Check.** When no step is left: every done command in a fresh checkout; if all pass, `markscheme verify` (or the built-in stand-in) in a fresh session, from another lab where possible. It uses the result with inputs of its own, and only a plain "complete" passes. It answers in plain lines, because a small model that had checked well kept getting a bracket of JSON wrong. If a line is missing, or its verdict is not one of the words asked for, it is asked once more, and what it said the first time still counts; after that the run needs a person. It never sends the work back, since it says nothing about the work.
-6. **Decide.** Passed: done. Failed: the governor picks repair, switch model, replan or stop. Repairs and replans add steps to the same graph.
+6. **Decide.** Passed: done. Failed: the governor picks repair, switch model, replan, ask the person or stop. Repairs and replans add steps to the same graph.
 7. **Finish.** Report, lessons written back, live run closed. The result is a branch. longrun never merges, sends, posts or spends.
 
 ## Rules
@@ -66,7 +66,7 @@ src/cli.ts                   commands
 - **Usage limit** (`limit`, `auth`): that lab rests until its reset time (default 60 minutes) and the same step goes on, in the same worktree with the work so far, on another lab's model. No lab left: wait if the budget allows, otherwise finish `paused`, resumable.
 - **Busy** (`transient`): wait and retry the same model, twice.
 - **Unknown is not zero, skipped is not passed.** A session that reports no usage is counted as unknown. A run whose claims nobody could check finishes `needs_you`, not `done`.
-- **Governor.** Same failures twice: switch model. A third time: replan with a written reason. Again: stop. Fewer failures each round counts as progress. Hard stops: 6 check rounds, 2 replans, and the time, token and session budgets.
+- **Governor.** Same failures twice: switch model. A third time: replan with a written reason. Again: stop. If all that is left is what the checker twice could not tell, the person is asked: that is a fault in the claim, and rebuilding cannot settle it (it once rebuilt correct work five times). Fewer failures each round counts as progress. Hard stops: 6 check rounds, 2 replans, and the time, token and session budgets.
 - **One machine at a time.** Two reviews in a row found faults in keeping several machines in step, so longrun no longer tries. `status` and `report` show the newest copy and change nothing. `approve`, `change`, `resume` and `cancel` take the run over: the copy that got further is used, the other is kept in `.longrun/aside`, and commits a person made on the branch are kept under another name.
 - **A repository is not trusted to speak for its owner.** It cannot set what runs, what is pushed or what is switched off. Reviews kept finding ways round that rule, so nothing of the owner's lives in the repository any more. It may bring plain job types in `.longrun/jobs/*.md`; longrun refuses to start if anything else under `.longrun` is committed or linked. Local memory is in `~/.longrun/memory`. Flags are kept in `~/.longrun/mine/<id>.json`, hold for the rest of the run on this machine, and do not travel. On another machine, give them again. Without an id, commands only pick runs that have a file there. Naming a run that came with a repository means trusting its plan, just as running its tests would. A job type it brings is shown before approval, and adds to the checker's notes without replacing them.
 - **"Read only" is a request, not a wall, on Claude, Gemini and Antigravity:** planners and checkers have a shell there. They work in a throwaway checkout, so nothing they change is kept. Codex has a real read-only sandbox.

@@ -266,7 +266,7 @@ export class Engine {
     await this.loadBrief(goal);
 
     const plan = this.on("planner") ? await this.askForPlan(goal, job, change, s) : planWithoutPlanner(goal, job.name);
-    const hidden = this.on("checker") ? onlyPlainChecks(plan) : [];
+    const hidden = onlyPlainChecks(plan, this.on("checker"));
     const dir = await this.checkout("baseline", s.base, plan.setup);
     const notes = await checkBaseline(plan, dir, 2 * MINUTE, join(log.dir, "logs")).finally(() => this.drop("baseline"));
     if ((await run("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: git.repo, maxBuffer: 1 << 26 })).stdout.trim()) notes.push("Your folder has changes that are not committed. This run starts from the last commit, without them.");
@@ -305,7 +305,7 @@ export class Engine {
             const plan = parsePlan(result.text);
             const wrong = validatePlan(plan);
             // Without a checker there is nobody to hand such a claim to, so the planner gets one chance to do better.
-            if (!this.on("checker") && i === 0) wrong.push(...onlyPlainChecks(plan));
+            if (!this.on("checker") && i === 0) wrong.push(...onlyPlainChecks(structuredClone(plan), false));
             if (wrong.length === 0) return { ...plan, goal };
             problem = wrong.join("\n");
           } catch (err) {
@@ -436,6 +436,10 @@ export class Engine {
     await this.add({ kind: "governor", decision: decision.action, reason: decision.reason });
     if (decision.action === "stop") {
       await this.finish("failed", `Stopped: ${decision.reason}. The work so far is on branch ${s.branch}.`);
+      return true;
+    }
+    if (decision.action === "ask") {
+      await this.finish("needs_you", `The work is built and nothing was found wrong with it, but the checker twice could not tell: ${bad.map((c) => `${c.claim} (${c.evidence.slice(0, 300)})`).join("; ")}. Please look at branch ${s.branch}.`);
       return true;
     }
     if (decision.action === "replan") {
