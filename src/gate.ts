@@ -38,29 +38,17 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 
 // ---------- commands ----------
 
-const parses = (script: string): Promise<boolean> =>
-  // An unfinished heredoc is only a warning, so silence is needed too.
-  new Promise((done) => { execFile("bash", ["-n", "-c", script], { env: baseEnv() }, (err, _out, said) => { done(!err && !said); }); });
+const LOOK = '__s=("$?" "${PIPESTATUS[@]}"); for __c in "${__s[@]}"; do case $__c in 126|127) exit $__c;; esac; done; [ "${__s[0]}" -eq 0 ] || exit 1';
 
 /**
- * Makes every line of a check count. `bash -e` alone lets `! grep x file` and `a && b` fail unnoticed unless they come
- * last. So the script is cut into its smallest whole commands, and each one's result is looked at.
+ * Looks at the result of every line, because `bash -e` lets `! grep x file` and `a && b` fail unnoticed unless they
+ * come last. Plans may only hold checks where a line is one whole test (see `hides` in plan.ts), so this is enough.
  */
-export async function strict(script: string): Promise<string> {
-  const out: string[] = [];
-  let part: string[] = [];
-  for (const line of script.trim().split("\n")) {
-    part.push(line);
-    if (/\\$/.test(line) || !(await parses(part.join("\n")))) continue;
-    out.push(...part);
-    if (part.some((l) => l.trim() && !l.trim().startsWith("#"))) out.push("[ $? -eq 0 ] || exit 1");
-    part = [];
-  }
-  return [...out, ...part].join("\n");
-}
+const eachLine = (command: string): string =>
+  command.split("\n").flatMap((l) => (l.trim() && !l.trim().startsWith("#") ? [l, LOOK] : [])).join("\n");
 
-export async function runCommand(command: string, dir: string, timeoutMs: number, logDir: string, signal?: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
-  const r = await runProcess({ argv: ["bash", "-e", "-c", await strict(command)], cwd: dir, env: baseEnv(), timeoutMs, pidFile: join(logDir, `command-${randomBytes(4).toString("hex")}.pid`), ...(signal ? { signal } : {}) });
+export async function runCommand(script: string, dir: string, timeoutMs: number, logDir: string, signal?: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
+  const r = await runProcess({ argv: ["bash", "-e", "-c", script], cwd: dir, env: baseEnv(), timeoutMs, pidFile: join(logDir, `command-${randomBytes(4).toString("hex")}.pid`), ...(signal ? { signal } : {}) });
   const output = [r.stdout, r.stderr, r.spawnError ?? ""].map((s) => s.trim()).filter(Boolean).join("\n");
   return { code: r.code, output: tail(scrubSecrets(output), 64_000), timedOut: r.timedOut };
 }
@@ -119,7 +107,7 @@ export async function checkBaseline(plan: Plan, dir: string, timeoutMs: number, 
   const tidy = await tidier(dir);
   for (const item of plan.done) {
     if (!item.run) continue;
-    const r = await runCommand(item.run, dir, timeoutMs, logDir);
+    const r = await runCommand(eachLine(item.run), dir, timeoutMs, logDir);
     await tidy().catch(() => {});
     if (r.timedOut) notes.push(`${item.id} timed out after ${Math.round(timeoutMs / 1000)} s: ${item.run}`);
     else if (r.code === 0) notes.push(`${item.id} already passes before any work, so it proves little: ${item.run}`);
@@ -156,7 +144,7 @@ export async function runGate(input: GateInput): Promise<GateOutput> {
       set(item, stopped, "none");
       continue;
     }
-    const f = judgeCommand(await runCommand(item.run, input.dir, input.timeoutMs, input.logDir, input.signal), item.run, input.timeoutMs);
+    const f = judgeCommand(await runCommand(eachLine(item.run), input.dir, input.timeoutMs, input.logDir, input.signal), item.run, input.timeoutMs);
     if (input.signal?.aborted) set(item, stopped, "none");
     else set(item, f, "command");
     try {
@@ -206,21 +194,26 @@ export async function runGate(input: GateInput): Promise<GateOutput> {
   }
 
   const by = `builtin:${checker.ref.id}${fallback}`;
-  let result: AgentResult;
-  try {
-    result = await getAdapter(checker.ref.adapter).run(checker.ref, {
-      role: "checker", prompt: await checkerPrompt(input, judged), cwd: input.dir, access: "read",
-      timeoutMs: input.timeoutMs, logFile: `${log}.log`, signal: input.signal
-    });
-  } catch (e) {
-    result = { ok: false, text: "", usage: noUsage(), durationMs: 0, failure: { kind: "error", message: message(e) } };
+  const prompt = await checkerPrompt(input, judged);
+  for (let ask = 1; ; ask++) {
+    let result: AgentResult;
+    try {
+      result = await getAdapter(checker.ref.adapter).run(checker.ref, {
+        role: "checker", prompt, cwd: input.dir, access: "read", timeoutMs: input.timeoutMs, logFile: `${log}${ask > 1 ? `-${ask}` : ""}.log`, signal: input.signal
+      });
+    } catch (e) {
+      result = { ok: false, text: "", usage: noUsage(), durationMs: 0, failure: { kind: "error", message: message(e) } };
+    }
+    sessions.push({ ref: checker.ref, reason: checker.reason, result });
+    if (!result.ok) return notChecked(`the checker session failed (${result.failure?.kind ?? "error"}): ${tail(result.failure?.message ?? "", 300)}`, by);
+    const answers = parseFindings(result.text, plan.done.map((d) => d.id));
+    if (answers && (ask === 2 || judged.every((d) => answers.has(d.id)))) {
+      record(answers, by);
+      return finish();
+    }
+    // An answer nobody can read says nothing about the work, so the work is not sent back for it.
+    if (ask === 2 || input.signal?.aborted) return notChecked("the checker gave no readable answer, twice", by);
   }
-  sessions.push({ ref: checker.ref, reason: checker.reason, result });
-  if (!result.ok) {
-    return notChecked(`the checker session failed (${result.failure?.kind ?? "error"}): ${tail(result.failure?.message ?? "", 300)}`, by);
-  }
-  record(parseFindings(result.text, plan.done.map((d) => d.id)), by);
-  return finish();
 }
 
 // ---------- the built-in checker ----------
@@ -257,8 +250,8 @@ async function checkerPrompt(input: GateInput, judged: DoneItem[]): Promise<stri
       "The claims were written by a planner and may ask for less than the goal does. What the goal asks for and does not get is a gap, even if it was impossible. A matter of taste, or an improvement nobody asked for, is not a gap.",
     "Every verdict needs evidence: quote the text that decides it, with file and line, or a command and what it printed. " +
       "verified: you saw proof. refuted: you saw proof that it is false. unproven: you could not tell.",
-    "End with exactly one JSON code block, with every claim id in it:",
-    '```json\n{"claims":[{"id":"...","verdict":"verified|refuted|unproven","evidence":"path:line \\"quote\\""}],"task":{"gap":false,"evidence":""}}\n```'
+    "End your reply with these lines: one for every claim, by its id, then one for the task. Keep each on a single line.",
+    "CLAIM <id> | verified, refuted or unproven | path:line \"quote\"\nTASK | complete or gap | what is missing or wrong, with evidence"
   ].filter(Boolean).join("\n\n");
 }
 
@@ -274,37 +267,37 @@ function toFinding(v: Record<string, unknown>): Finding {
   return evidence ? { verdict, evidence } : { verdict: "unproven", evidence: `the checker said ${verdict} but gave no evidence` };
 }
 
-/** Lenient about wrapping, strict about meaning: with no readable JSON, the task itself is unproven. */
-function parseFindings(text: string, known: string[]): Map<string, Finding> {
+const ANSWER = /^[\s>*`|-]*(?:CLAIM\s+(.+?)|TASK)[\s*`]*\|([^|]*)\|?(.*)$/;
+
+/**
+ * Plain lines, because a small model that has done the check well can still get one bracket of JSON wrong.
+ * Where two lines disagree, the less favourable one counts. Null when there is no answer about the task to read.
+ */
+function parseFindings(text: string, known: string[]): Map<string, Finding> | null {
   const answers = new Map<string, Finding>();
-  const blocks = [...text.matchAll(/```[a-z]*[ \t]*\r?\n([\s\S]*?)```/gi)].map((m) => m[1] ?? "");
-  let data: unknown;
-  for (const candidate of [blocks.at(-1) ?? "", text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
-    try {
-      data = JSON.parse(candidate);
-      break;
-    } catch {
-      // try the next way of finding it
+  const task: Finding[] = [];
+  let answered = false;
+  for (const line of text.split("\n")) {
+    const m = ANSWER.exec(line);
+    if (!m) continue;
+    const id = m[1]?.replace(/^[`"'*<]+|[`"'*>:]+$/g, "");
+    const said = str(m[2]).replace(/[*`".]/g, "").toLowerCase();
+    const evidence = str(m[3]).replace(/\s*\|$/, "");
+    if (id === undefined) {
+      answered = true;
+      // Only a plain "complete" lets the task through. Anything else has to be looked at.
+      if (said === "complete") task.push({ verdict: "verified", evidence });
+      else task.push(said === "gap" && evidence ? toFinding({ verdict: "refuted", evidence }) : { verdict: "unproven", evidence: evidence || "the checker did not say plainly that the task as a whole is done" });
+      continue;
     }
+    const f = toFinding({ verdict: said, evidence });
+    // An objection to something nobody listed is still an objection, so it counts against the task as a whole.
+    if (!known.includes(id)) task.push({ ...f, evidence: `${id}: ${f.evidence}` });
+    else if ((answers.get(id)?.verdict ?? "verified") === "verified") answers.set(id, f);
   }
-  if (!isObject(data)) return answers.set("task", { verdict: "unproven", evidence: "the checker's reply had no readable JSON" });
-  let objection: Finding | null = null;
-  for (const c of Array.isArray(data["claims"]) ? data["claims"].filter(isObject) : []) {
-    const id = str(c["id"]);
-    // Two answers for one claim: keep the less favourable one.
-    if (!known.includes(id)) {
-      // An objection to something nobody listed is still an objection, so it counts against the task as a whole.
-      const f = toFinding(c);
-      if (f.verdict !== "verified" && objection?.verdict !== "refuted") objection = { ...f, evidence: `${id}: ${f.evidence}` };
-    } else if ((answers.get(id)?.verdict ?? "verified") === "verified") answers.set(id, toFinding(c));
-  }
-  const task = data["task"];
-  const said = isObject(task) ? str(task["verdict"]).toLowerCase() : "";
-  // Only a plain "no gap" lets the task through. Anything else has to be looked at.
-  if (isObject(task) && task["gap"] !== true && (said === "verified" || (said === "" && task["gap"] === false))) return objection ? answers.set("task", objection) : answers;
-  const evidence = isObject(task) ? str(task["evidence"]) : "";
-  const refuted = isObject(task) && (task["gap"] === true || said === "refuted");
-  return answers.set("task", refuted && evidence ? toFinding({ verdict: "refuted", evidence }) : { verdict: "unproven", evidence: evidence || "the checker did not say plainly that the task as a whole is done" });
+  if (!answered) return null;
+  const worst = task.find((f) => f.verdict === "refuted") ?? task.find((f) => f.verdict !== "verified");
+  return worst ? answers.set("task", worst) : answers;
 }
 
 // ---------- markscheme ----------
@@ -365,9 +358,11 @@ async function runMarkscheme(input: GateInput, argv: string[], checker: Choice, 
   const implicit = all.filter((c) => c["implicit"] === true).map(toFinding);
   const gap = (["refuted", "unproven", "skipped"] as const).map((v) => implicit.find((f) => f.verdict === v)).find(Boolean);
   if (gap) answers.set("task", gap);
-  // Exit 1 means something was not proven. If the claims do not show it, the two halves disagree: do not trust either.
-  if (r.code === 1 && ![...answers.values()].some((f) => f.verdict !== "verified") && answers.size >= claims.length) {
-    return failed("unusable", "contradicted itself", "");
+  // The exit code, the overall verdict and the claims all have to tell the same story, about every claim that was sent.
+  const clean = [...answers.values()].every((f) => f.verdict === "verified");
+  const verdict = str(data["verdict"]);
+  if (claims.some((c) => !answers.has(c.id)) || (r.code === 0) !== clean || (verdict !== "" && (verdict === "verified") !== clean)) {
+    return failed("unusable", "contradicted itself or left claims out", "");
   }
   const who = isObject(data["checker"]) ? str(data["checker"]["id"]) : "";
   const u = isObject(data["usage"]) ? data["usage"] : {};

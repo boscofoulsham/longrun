@@ -277,6 +277,20 @@ describe("checkpoint", () => {
     expect(sh(dir, "branch", "--contains", mine)).toMatch(/aside/);
   });
 
+  it("does not take what set-up rewrote for a builder's work, until a builder changes it", async () => {
+    const { dir, git } = await repo();
+    const wt = join(dir, ".longrun", "wt");
+    await git.addWorktree(wt, "HEAD");
+    put(wt, "a.txt", "rewritten by set-up\n");
+    await git.markSetUp(wt);
+    expect(await git.changed(wt)).toEqual([]);
+    put(wt, "b.txt", "work\n");
+    const commit = (await git.commitAll(wt, "step"))!;
+    expect(await git.changedFiles("HEAD", commit)).toEqual(["b.txt"]);
+    put(wt, "a.txt", "changed by the builder as well\n");
+    expect(await git.changed(wt)).toEqual(["a.txt"]);
+  });
+
   it("refuses to save or push anything that looks like a key", async () => {
     const { dir, git } = await repo();
     const origin = join(root, `origin${n++}.git`);

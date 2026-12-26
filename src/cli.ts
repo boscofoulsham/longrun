@@ -255,6 +255,7 @@ function background(argv: string[], log: RunLog): number {
   return 0;
 }
 
+process.stdout.on("error", (e: NodeJS.ErrnoException) => { if (e.code !== "EPIPE") throw e; }); // as in: longrun status | head
 main(process.argv.slice(2)).then(
   (code) => { process.exitCode = code; },
   (err: unknown) => {

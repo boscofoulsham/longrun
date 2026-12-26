@@ -33,7 +33,8 @@ function replies(answer: string | Partial<AgentResult>): void {
     return typeof answer === "string" ? { text: answer } : answer;
   }));
 }
-const json = (claims: unknown[], task: unknown = { gap: false, evidence: "" }): string => `Looked.\n\`\`\`json\n${JSON.stringify({ claims, task })}\n\`\`\``;
+type Said = { id: string; verdict: string; evidence: string };
+const lines = (claims: Said[], task = "complete |"): string => ["Looked.", ...claims.map((c) => `CLAIM ${c.id} | ${c.verdict} | ${c.evidence}`), `TASK | ${task}`].join("\n");
 const plan = (...done: DoneItem[]): Plan => ({ version: 2, goal: "Write a.txt", type: "code", summary: "", assumptions: [], protect: [], nodes: [], done });
 const RUNS: DoneItem = { id: "runs", claim: "the file is there", run: "test -f a.txt" };
 const TONE: DoneItem = { id: "tone", claim: "the tone is friendly" };
@@ -45,7 +46,7 @@ const verdicts = (o: GateOutput): Record<string, string> => Object.fromEntries(o
 const fake = (mode: string): string[] => [process.execPath, join(import.meta.dirname, "fakes/markscheme.mjs"), mode];
 
 test("a failing or broken command stops the gate before a checker is paid for", async () => {
-  replies(json([]));
+  replies(lines([]));
   const out = await gate(plan({ id: "bad", claim: "x", run: "echo why it broke >&2; exit 3" }, { id: "gone", claim: "y", run: "no-such-tool-here" }, RUNS, TONE));
   expect(verdicts(out)).toEqual({ bad: "refuted", gone: "unproven", runs: "verified", tone: "skipped" });
   expect(out.claims[0]!.evidence).toContain("why it broke");
@@ -60,7 +61,7 @@ test("a command that hangs is stopped and is not a pass", async () => {
 });
 
 test("what a command leaves behind does not reach the next command or the checker; setup's files stay", async () => {
-  replies(json([]));
+  replies(lines([]));
   writeFileSync(join(dir, "from-setup.txt"), "keep");
   const mess = "echo x > 'new file.txt'; mkdir -p d; echo y > d/z; echo changed > a.txt; git add -A; git -c user.name=t -c user.email=t@localhost commit -qm sneaky";
   const out = await gate(plan({ id: "mess", claim: "x", run: mess }, { id: "clean", claim: "y", run: "test ! -e 'new file.txt' && test ! -e d/z && grep -q one a.txt && test -f from-setup.txt" }));
@@ -75,7 +76,7 @@ test("nothing is ever cleaned in a person's own checkout", async () => {
 });
 
 test("the checker sees the claims but is told the summary is unproven, and its evidence is kept", async () => {
-  replies(json([{ id: "tone", verdict: "Verified", evidence: 'a.txt:1 "one"' }]));
+  replies(lines([{ id: "tone", verdict: "Verified", evidence: 'a.txt:1 "one"' }]));
   const out = await gate(plan(RUNS, TONE));
   expect(verdicts(out)).toEqual({ runs: "verified", tone: "verified" });
   expect(out.claims[1]).toMatchObject({ evidence: 'a.txt:1 "one"', checker: "builtin:stub" });
@@ -85,22 +86,27 @@ test("the checker sees the claims but is told the summary is unproven, and its e
 });
 
 test("answers that are missing, unreadable or without evidence are never a pass", async () => {
-  replies(json([{ id: "tone", verdict: "verified", evidence: "" }]));
+  replies(lines([{ id: "tone", verdict: "verified", evidence: "" }]));
   expect(verdicts(await gate(plan(TONE, { id: "other", claim: "z" })))).toEqual({ tone: "unproven", other: "unproven" });
+  // Asked once more, and then nobody has checked: the work is not sent back for the checker's bad form.
+  asked.length = 0;
   replies("Everything looks great, verified!");
-  expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "unproven" });
-  replies(json([{ id: "tone", verdict: "verified", evidence: "a" }, { id: "tone", verdict: "refuted", evidence: "b" }]));
+  expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "skipped" });
+  expect(asked).toHaveLength(2);
+  replies("| CLAIM `tone` | Verified. | a.txt:1 \"a | b\" |\n- **TASK** | complete | all there");
+  expect((await gate(plan(TONE))).claims).toMatchObject([{ id: "tone", verdict: "verified", evidence: 'a.txt:1 "a | b"' }]);
+  replies(lines([{ id: "tone", verdict: "verified", evidence: "a" }, { id: "tone", verdict: "refuted", evidence: "b" }]));
   expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "refuted" });
 });
 
 test("only a plain \"no gap\" lets the task through", async () => {
-  replies(json([], { gap: true, evidence: "a.txt:1 has one line, the goal asked for ten" }));
+  replies(lines([], "gap | a.txt:1 has one line, the goal asked for ten"));
   expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "refuted" });
-  for (const task of [{ gap: true, evidence: "" }, { verdict: "unproven", evidence: "could not run the app" }, { gap: false, verdict: "skipped" }, {}]) {
-    replies(json([], task));
+  for (const task of ["gap |", "unproven | could not run the app", "complete or gap | x", "not complete | x", "|"]) {
+    replies(lines([], task));
     expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "unproven" });
   }
-  replies(json([], { gap: false, evidence: "" }));
+  replies(lines([], "**Complete** | a.txt:1"));
   expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified" });
 });
 
@@ -132,14 +138,14 @@ test("markscheme can overturn a command that passed, but its doubt alone does no
 });
 
 test.each(["crash", "rubbish", "usage", "contradict", "skip:no such checker", "missing"])("markscheme unusable (%s): the built-in checker decides and says so", async (mode) => {
-  replies(json([{ id: "tone", verdict: "refuted", evidence: "a.txt:1" }]));
+  replies(lines([{ id: "tone", verdict: "refuted", evidence: "a.txt:1" }]));
   const out = await gate(plan(RUNS, TONE), { markscheme: mode === "missing" ? ["/no/such/markscheme"] : fake(mode) });
   expect(verdicts(out)).toEqual({ runs: "verified", tone: "refuted" });
   expect(out.claims[1]!.checker).toMatch(/^builtin:stub \(markscheme /);
 });
 
 test("markscheme skipping because of a usage limit is passed on as a limit, without trying the same lab again", async () => {
-  replies(json([]));
+  replies(lines([]));
   const out = await gate(plan(RUNS, TONE), { markscheme: fake("skip:You've hit your usage limit") });
   expect(verdicts(out)).toEqual({ runs: "verified", tone: "skipped", task: "skipped" });
   expect(out.sessions.map((s) => s.result.failure?.kind)).toEqual(["limit"]);
@@ -147,20 +153,22 @@ test("markscheme skipping because of a usage limit is passed on as a limit, with
 });
 
 test("every line of a command has to succeed, not only the last", async () => {
-  replies(json([]));
-  const bad = ["test -f missing.txt\ntest -f a.txt", "! grep -q one a.txt\ntest -f a.txt", "test -f missing.txt && grep -q one missing.txt\ntest -f a.txt", "! test -f \\\n  a.txt\n# a note\ntrue"];
+  replies(lines([]));
+  const bad = ["test -f missing.txt\ntest -f a.txt", "! grep -q one a.txt\ntest -f a.txt", "test -f missing.txt && grep -q one missing.txt\n# a note\n\ntest -f a.txt"];
   for (const run of bad) expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "refuted" }]);
-  const good = ["! grep -q nope a.txt\ntest -f a.txt", "for f in a.txt; do\n  test -f $f\ndone\ncat <<'X' | grep -q two\ntwo\n\"\nX\nif true; then\n  true\nfi", "cd .\nx=1\n\n# only a note\ntest $x = 1"];
+  const good = ["! grep -q nope a.txt\ntest -f a.txt", "cd .\nx=1\n\n# only a note\ntest $x = 1", "cat a.txt | grep -q one"];
   for (const run of good) expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "verified" }]);
+  // A missing tool proves nothing, even behind a "!" or a pipe.
+  for (const run of ["! no-such-tool x", "no-such-tool | cat"]) expect(verdicts(await gate(plan({ id: "all", claim: "x", run })))).toEqual({ all: "unproven" });
 });
 
 test("an objection counts, whatever the checker calls it", async () => {
   const fine = { id: "tone", verdict: "verified", evidence: "a" };
-  replies(json([fine, { id: "runs", verdict: "refuted", evidence: "a.txt is empty" }]));
+  replies(lines([fine, { id: "runs", verdict: "refuted", evidence: "a.txt is empty" }]));
   expect(verdicts(await gate(plan(RUNS, TONE)))).toEqual({ runs: "refuted", tone: "verified" });
   expect(asked[0]!.prompt).toContain("runs: the file is there");
   for (const id of ["task", "the file"]) {
-    replies(json([fine, { id, verdict: "refuted", evidence: "half is missing" }]));
+    replies(lines([fine, { id, verdict: "refuted", evidence: "half is missing" }]));
     expect(verdicts(await gate(plan(RUNS, TONE)))).toEqual({ runs: "verified", tone: "verified", task: "refuted" });
   }
 });
@@ -170,4 +178,17 @@ test("the baseline names commands that already pass or cannot start, and nothing
   expect(notes).toHaveLength(2);
   expect(notes[0]).toContain("runs already passes");
   expect(notes[1]).toContain("gone cannot start (exit 127)");
+});
+
+test("a markscheme that contradicts itself or leaves claims out is not believed", async () => {
+  const say = (code: number, out: unknown): string[] => [process.execPath, "-e", `console.log(${JSON.stringify(JSON.stringify(out))}); process.exit(${code})`, "--"];
+  const claim = { text: RUNS.claim, verdict: "verified", evidence: "e" };
+  const odd: [number, unknown][] = [
+    [1, { verdict: "refuted", claims: [] }], [0, { verdict: "verified", claims: [] }], [0, { verdict: "refuted", claims: [claim] }],
+    [1, { verdict: "refuted", claims: [{ ...claim, text: "The file is there.", verdict: "refuted" }, { ...claim, text: "another" }] }],
+  ];
+  for (const [code, out] of odd) {
+    replies(lines([], "gap | the built-in checker looked"));
+    expect(verdicts(await gate(plan(RUNS), { markscheme: say(code, out) }))).toEqual({ runs: "verified", task: "refuted" });
+  }
 });

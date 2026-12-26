@@ -231,7 +231,8 @@ export class Git {
     const base = (await readFile(join(wt.admin, "longrun-base"), "utf8")).split(" ")[0]!;
     const made = await this.withIndex(async (env) => {
       await this.text([...wt.args, "read-tree", base], wt.at(env));
-      return split0((await this.run([...wt.args, "ls-files", "-z", "--others", "--exclude-standard"], wt.at(env))).stdout);
+      const list = async (...args: string[]) => split0((await this.run([...wt.args, ...args], wt.at(env))).stdout);
+      return [...(await list("ls-files", "-z", "--others", "--exclude-standard")), ...(await list("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff"))];
     });
     const stamps = await Promise.all(made.map(async (p) => [p, await stamp(join(resolve(dir), p))] as const));
     await atomicWrite(join(wt.admin, "longrun-setup"), JSON.stringify(Object.fromEntries(stamps)));
@@ -245,10 +246,21 @@ export class Git {
     if (paths.length === 0) return;
     // Installed packages are never the work, even when a builder installs one more.
     const packages = new Set(paths.map((p) => PACKAGES.exec(p)?.[0]).filter((p) => p !== undefined));
-    const added = split0((await this.run([...wt.args, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=A", base], wt.at(env))).stdout);
+    const list = async (filter: string) => split0((await this.run([...wt.args, "diff", "--cached", "--name-only", "-z", "--no-renames", `--diff-filter=${filter}`, base], wt.at(env))).stdout);
+    const edited: string[] = []; // files of the project that set-up rewrote, such as a lock file
+    for (const p of await list("a")) if (made[p] !== undefined && made[p] === (await stamp(join(resolve(dir), p)))) edited.push(p);
+    if (edited.length > 0) await this.text(["--literal-pathspecs", ...wt.args, "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul", base], { ...wt.at(env), input: `${edited.join("\0")}\0` });
+    const added = await list("A");
     const same = await Promise.all(added.map(async (p) => packages.has(PACKAGES.exec(p)?.[0] ?? "") || (made[p] !== undefined && made[p] === (await stamp(join(resolve(dir), p))))));
     const leave = added.filter((_, i) => same[i]);
     if (leave.length > 0) await this.text([...wt.args, "update-index", "--force-remove", "-z", "--stdin"], { ...wt.at(env), input: `${leave.join("\0")}\0` });
+  }
+
+  /** Files git leaves out because of .gitignore: folders are not opened, installed packages and caches are not listed. */
+  async ignored(dir: string): Promise<string[]> {
+    const wt = await this.tree(dir);
+    const all = split0((await this.run([...wt.args, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], wt.at())).stdout);
+    return all.filter((p) => !PACKAGES.test(p) && !/(^|\/)(__pycache__|\.[^/]*cache|\.longrun)\/|\.pyc$/.test(p));
   }
 
   async addWorktree(dir: string, at: string): Promise<void> {

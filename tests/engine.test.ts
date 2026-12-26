@@ -1,6 +1,6 @@
 // The whole loop with fake models and real git: every path a long run can take, without a network.
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -144,7 +144,7 @@ describe("engine", () => {
   it("feeds the failing command's output to the repair step", async () => {
     let second = "";
     const { make } = await setup((_r, req, call) => {
-      if (req.role === "planner") return say(yaml(ONE, "done:\n  - id: has-a\n    claim: a is right\n    run: cat a.txt; grep -q hello a.txt\n"));
+      if (req.role === "planner") return say(yaml(ONE, "done:\n  - id: has-a\n    claim: a is right\n    run: cat a.txt && grep -q hello a.txt\n"));
       if (call < 3) return put(req, "a.txt", "goodbye-marker\n");
       second = req.prompt;
       return put(req, "a.txt", "hello\n");
@@ -243,7 +243,7 @@ describe("engine", () => {
       checkers.push(ref.id);
       const verdict = first ? "refuted" : "verified";
       first = false;
-      return say(`\`\`\`json\n{"claims":[{"id":"nice","verdict":"${verdict}","evidence":"a.txt:1 says hello"}],"task":{"verdict":"verified","evidence":"a.txt:1"}}\n\`\`\``);
+      return say(`CLAIM nice | ${verdict} | a.txt:1 says hello\nTASK | complete | a.txt:1`);
     }, undefined, { off: [] });
     const s = await go(await make());
     expect(checkers).toEqual(["beta", "beta"]);
@@ -308,6 +308,20 @@ describe("engine", () => {
     expect(foldEvents(events).limited.size).toBe(0);
   });
 
+  it("says so when git ignores what was made", async () => {
+    await writeFile(join(dir, ".gitignore"), "out/\n");
+    let told = "";
+    const { make, said } = await setup(async (_r, req) => {
+      if (req.role === "planner") return say(yaml(ONE));
+      if (req.prompt.includes("Fix has-a")) { told = req.prompt; return put(req, "a.txt", "hello\n"); }
+      await mkdir(join(req.cwd, "out"));
+      return put(req, "out/a.txt", "hello\n");
+    });
+    expect((await go(await make())).status).toBe("done");
+    expect(said.join("\n")).toMatch(/git ignores out\//);
+    expect(told).toMatch(/git ignores out\//);
+  });
+
   it("keeps a step that was committed but not merged when longrun stopped", async () => {
     let builds = 0;
     const { git, make, log } = await setup((_r, req) => {
@@ -344,7 +358,7 @@ describe("engine", () => {
 
   it("asks a busy checker again before it gives its lab a rest", async () => {
     let busy = 0;
-    const answer = '```json\n{"claims":[],"task":{"gap":false,"evidence":""}}\n```';
+    const answer = "TASK | complete |";
     const { make } = await setup(
       (_r, req) => (req.role === "planner" ? say(yaml(ONE)) : put(req, "a.txt", "hello\n")),
       () => (++busy < 3 ? fail({ kind: "transient", message: "503" }) : say(answer)), { off: [], checker: "beta", model: "alpha" });

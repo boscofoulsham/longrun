@@ -94,7 +94,8 @@ async function compare(git: Git, id: string): Promise<{ local: RunLog | null; ti
   const theirs = saved?.code === 0 ? saved.stdout : none;
   if (ours.length === 0 && theirs.length === 0) throw new Error(`there is no run ${id} here or on origin`);
   const split = !startsWith(ours, theirs) && !startsWith(theirs, ours);
-  const ahead = split ? steps(theirs) > steps(ours) || parse(theirs).at(-1)?.kind === "run.finished" : theirs.length > ours.length;
+  const rank = (log: Buffer) => (parse(log).some((e) => e.kind === "run.finished" && e.status === "done") ? 1e6 : 0) + steps(log);
+  const ahead = split ? rank(theirs) > rank(ours) : theirs.length > ours.length;
   // A run being worked on here is always the newest.
   const use = ahead && !(await local?.worker()) ? "origin" : "local";
   return { local, tip, theirs, use, split };

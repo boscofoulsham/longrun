@@ -11,7 +11,7 @@ import { stopOrphans } from "../adapters/process.ts";
 import { checkBaseline, runCommand, runGate } from "../gate.ts";
 import { guessJob, loadJobs } from "../jobs.ts";
 import { lessonsFrom } from "../lessons.ts";
-import { parsePlan, parseReplan, planHash, renderPlan, validatePlan } from "../plan.ts";
+import { onlyPlainChecks, parsePlan, parseReplan, planHash, renderPlan, validatePlan } from "../plan.ts";
 import { builderPrompt, parseOutcome, plannerPrompt, replanPrompt } from "../prompts.ts";
 import { renderReport } from "../report.ts";
 import type { PickInput, Router } from "../router.ts";
@@ -99,6 +99,7 @@ export class Engine {
   }
 
   private async openLive(title: string): Promise<void> {
+    if (!this.on("memory")) return;
     const file = join(this.d.log.dir, "live.json");
     this.liveId = await readFile(file, "utf8").then((t) => (JSON.parse(t) as { id: string }).id, () => null);
     if (this.liveId) return;
@@ -263,9 +264,11 @@ export class Engine {
     await this.loadBrief(goal);
 
     const plan = this.on("planner") ? await this.askForPlan(goal, job, change, s) : planWithoutPlanner(goal, job.name);
+    const hidden = this.on("checker") ? onlyPlainChecks(plan) : [];
     const dir = await this.checkout("baseline", s.base, plan.setup);
     const notes = await checkBaseline(plan, dir, 2 * MINUTE, join(log.dir, "logs")).finally(() => this.drop("baseline"));
     if ((await run("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: git.repo, maxBuffer: 1 << 26 })).stdout.trim()) notes.push("Your folder has changes that are not committed. This run starts from the last commit, without them.");
+    notes.push(...hidden);
     for (const e of log.events().slice(from)) if (e.kind === "note" && e.text.startsWith("setup ")) notes.push(e.text);
     if (jobs.some((j) => j.own && j.name === plan.type)) notes.push(`This repository brings its own "${plan.type}" job type. .longrun/jobs has what it tells the planner and the checker.`);
     const hash = planHash(plan);
@@ -299,6 +302,8 @@ export class Engine {
           try {
             const plan = parsePlan(result.text);
             const wrong = validatePlan(plan);
+            // Without a checker there is nobody to hand such a claim to.
+            if (!this.on("checker")) wrong.push(...onlyPlainChecks(plan));
             if (wrong.length === 0) return { ...plan, goal };
             problem = wrong.join("\n");
           } catch (err) {
@@ -351,8 +356,8 @@ export class Engine {
     await this.openLive(start.title);
     await this.loadBrief(start.goal);
     if (this.d.log.events().at(-1)?.kind !== "run.approved") {
-      await this.recoverMerged(start);
       await this.add({ kind: "run.resumed", reason });
+      await this.recoverMerged(start);
     }
     await this.live("running");
     try {
@@ -496,6 +501,8 @@ export class Engine {
     const unmerged = await git.unmerged(dir, s.branch);
     const leftOver = [...(unmerged ? [`(all of commit ${unmerged.slice(0, 10)}, which you stand on)`] : []), ...(await git.changed(dir)).slice(0, 20)];
 
+    const ignored = new Set(await git.ignored(dir));
+
     const ask = async (extra: string) => this.session(
       { role: "builder", type: s.type, difficulty: node.difficulty, ...(last && lastBuilder ? { exclude: [lastBuilder] } : {}) }, node.id,
       (previous) => ({
@@ -524,6 +531,12 @@ export class Engine {
     }
     let said = parseOutcome(result.text);
     const files = await git.changed(dir);
+    const lost = (await git.ignored(dir)).filter((p) => !ignored.has(p)).slice(0, 5);
+    if (lost.length > 0) {
+      const text = `git ignores ${lost.join(", ")}, so it is not part of the work. If it was asked for, change .gitignore or put it elsewhere`;
+      await this.add({ kind: "note", text });
+      said = { ...said, summary: `${said.summary}\nlongrun: ${text}.` };
+    }
     const message = `${node.title}\n\nLongrun-Step: ${node.id}${said.outcome ? `\nLongrun-Outcome: ${said.outcome}` : ""}`;
     let commit: string | null;
     try {
