@@ -49,7 +49,7 @@ In `longrun.yaml` in your project, or `~/.longrun/config.yaml` for everything:
 model: codex
 ```
 
-`auto` (the default) uses the model with the best measured results for that kind of job, and the first ready one until there are any. `claude:haiku` picks a model within a command line. The checker comes from a different lab when one is ready. [longrun.example.yaml](longrun.example.yaml) lists every setting, including how to add your own model.
+`auto` (the default) uses the model with the best measured results for that kind of job, and the first ready one until it has at least three results to go on. `claude:haiku` picks a model within a command line. The checker comes from a different lab when one is ready. [longrun.example.yaml](longrun.example.yaml) lists every setting, including how to add your own model.
 
 If a lab's usage limit is reached part way through a step, the next lab's model takes over the same folder and is told what is already there.
 

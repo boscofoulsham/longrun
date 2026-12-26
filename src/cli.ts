@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Commands. Each one is thin: open the run, build the engine, call it, print plainly.
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, openSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, lstatSync, openSync, realpathSync } from "node:fs";
+import { join, resolve, relative } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -33,6 +33,7 @@ const HELP = `longrun: give it one sentence, approve the plan once, come back to
 Options
   --model <id>       the model that builds: auto, claude, codex, gemini, your own id, or id:model
   --checker <id>     the model that checks (default: another lab's, where possible)
+  --planner <id>     the model that plans (default: the one that builds)
   --type <name>      code, research, growth, document, or your own (default: worked out from the goal)
   --yes              approve the plan without asking, unless it leaves out part of the goal
   --background       keep running after this command returns
@@ -83,6 +84,9 @@ async function main(argv: string[]): Promise<number> {
   const asked = resolve(o.repo ?? ".");
   const found = await Git.find(asked);
   const dir = found?.repo ?? asked;
+  // The work happens at the top of the repository, so "here" in a goal has to be spelled out.
+  const inside = found && existsSync(asked) ? relative(realpathSync(dir), realpathSync(asked)) : "";
+  const place = inside ? ` (Asked for in the folder ${inside}.)` : "";
   const minutes = number("minutes", o.minutes), tokens = number("tokens", o.tokens), sessions = number("sessions", o.sessions), parallel = number("parallel", o.parallel);
   const flags: ConfigFlags = {
     ...(o.model ? { model: o.model } : {}), ...(o.checker ? { checker: o.checker } : {}), ...(o.planner ? { planner: o.planner } : {}),
@@ -175,7 +179,7 @@ async function main(argv: string[]): Promise<number> {
       return EXIT["needs_you"]!;
     }
     if (command === "new" || command === "change" || (command === "resume" && !before.plan)) {
-      await engine.plan(command === "new" ? first : before.goal, o.type ?? null, command === "change" ? rest.slice(1).join(" ") : "");
+      await engine.plan(command === "new" ? `${first}${place}` : before.goal, o.type ?? null, command === "change" ? rest.slice(1).join(" ") : "");
       const s = engine.state();
       const proposed = log.events().findLast((e) => e.kind === "plan.proposed");
       console.log(renderPlan(s.plan!, proposed?.kind === "plan.proposed" ? proposed.notes : []));

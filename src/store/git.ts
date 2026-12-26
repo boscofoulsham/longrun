@@ -24,7 +24,7 @@ export interface GitOutput {
 
 const CONFIG = ["core.hooksPath=/dev/null", "core.fsmonitor=false", "core.quotePath=false", "commit.gpgSign=false", "tag.gpgSign=false", "gc.auto=0", "rerere.enabled=false"];
 const LOCAL_ENV = /^(PATH|HOME|USER|TMPDIR|XDG_CONFIG_HOME|GIT_CONFIG_GLOBAL)$/;
-const REMOTE_ENV = /^(GIT_CONFIG_\w+|GIT_SSH\w*|GIT_SSL_\w+|SSH_AUTH_SOCK|SSL_CERT_\w+|CURL_CA_BUNDLE|(https?|all|no)_proxy)$/i;
+const REMOTE_ENV = /^(GIT_CONFIG_\w+|GIT_SSH\w*|GIT_SSL_\w+|SSH_AUTH_SOCK|GH_\w+|GITHUB_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSL_CERT_\w+|CURL_CA_BUNDLE|(https?|all|no)_proxy)$/i;
 
 function gitEnv(remote: boolean, extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = {};

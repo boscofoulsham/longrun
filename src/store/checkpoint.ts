@@ -70,9 +70,9 @@ const remoteRef = (ref: string) => ref.replace("refs/heads/", "refs/remotes/orig
 /** Learns what other machines have done. Offline, the copy a clone already holds is better than nothing. */
 export async function fetchRuns(git: Git): Promise<void> {
   if ((await git.run(["remote", "get-url", "origin"])).code !== 0) return;
-  await git.run(["fetch", "--quiet", "origin", ...["longrun-state", "longrun"].map((b) => `+refs/heads/${b}/*:refs/remotes/origin/${b}/*`)], { remote: true, timeoutMs: 15_000 }).catch(() => {
-    console.error("warning: origin could not be reached, so its runs are shown as they were last time");
-  });
+  const r = await git.run(["fetch", "--quiet", "origin", ...["longrun-state", "longrun"].map((b) => `+refs/heads/${b}/*:refs/remotes/origin/${b}/*`)], { remote: true, timeoutMs: 15_000 }).catch(() => null);
+  if (r?.code === 0) return;
+  console.error(`warning: origin could not be reached, so its runs are shown as they were last time${r?.stderr ? `: ${r.stderr.trim().split("\n")[0]}` : ""}`);
 }
 
 /** Runs that origin has and this clone has not opened yet, newest first. */

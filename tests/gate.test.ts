@@ -88,7 +88,7 @@ test("the checker sees the claims but is told the summary is unproven, and its e
 
 test("answers that are missing, unreadable or without evidence are never a pass", async () => {
   replies(lines([{ id: "tone", verdict: "verified", evidence: "" }]));
-  expect(verdicts(await gate(plan(TONE, { id: "other", claim: "z" })))).toEqual({ tone: "unproven", other: "skipped" });
+  expect(verdicts(await gate(plan(TONE, { id: "other", claim: "z" })))).toEqual({ tone: "skipped", other: "skipped" });
   // Asked once more, and then nobody has checked: the work is not sent back for the checker's bad form.
   asked.length = 0;
   replies("Everything looks great, verified!");
@@ -222,4 +222,11 @@ test("a verdict in odd words is asked again, never taken for an objection to the
   }
   inTurn("CLAIM tone | refuted, mostly | a.txt:1\nTASK | gaps | a.txt:1 is short", "CLAIM tone | verified | e\nTASK | complete | e");
   expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "refuted", task: "refuted" });
+});
+
+test("markscheme is not asked to start a model that needs its own args", async () => {
+  replies(lines([]));
+  const out = await gate(plan(RUNS, TONE), { markscheme: fake("pass"), checker: { ref: { id: "stub", adapter: "stub", lab: "lab-b", args: ["--local"] }, reason: "set" } });
+  expect(asked.length).toBeGreaterThan(0);
+  expect(out.claims.find((c) => c.id === "tone")!.checker).toMatch(/markscheme cannot start stub/);
 });

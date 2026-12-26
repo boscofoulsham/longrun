@@ -63,7 +63,7 @@ export function renderStatus(id: string, s: RunState, working?: boolean): string
   const done = nodes.filter((n) => n.status === "done" || n.status === "skipped").length;
   const running = nodes.filter((n) => n.status === "running").map((n) => n.node.id);
   const stopped = working === false && ["running", "checking", "planning"].includes(s.status);
-  const lines = [`${id}  ${stopped ? "Stopped part way" : (HEAD[s.status] ?? s.status)}  ${s.title}`, `  steps ${done}/${nodes.length}${running.length ? `, now: ${running.join(", ")}` : ""}; checks run: ${s.gates.length}; ${time(s.spent.activeMs)}, ${count(s.spent.tokens)} new tokens`];
+  const lines = [`${id}  ${stopped ? "Stopped part way" : (HEAD[s.status] ?? s.status)}  ${s.title}`, `  steps ${done}/${nodes.length}${running.length ? `, now: ${running.join(", ")}` : ""}; checks run: ${s.gates.length}; ${time(s.spent.activeMs)}, ${s.spent.sessions > 0 && s.spent.unknownSessions === s.spent.sessions ? "tokens not reported" : `${count(s.spent.tokens)} new tokens`}`];
   if (s.result) lines.push(`  ${s.result}`);
   if (s.status === "awaiting_approval") lines.push(`  next: longrun approve ${id}`);
   if (stopped) lines.push(`  nothing on this machine is working on it. Unless another machine is: longrun resume ${id}`);

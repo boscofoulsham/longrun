@@ -56,7 +56,9 @@ class FakeCommonplace implements Commonplace {
   }
 
   async brief(_task: string, maxTokens: number): Promise<string> {
-    return (await readFile(join(this.dir, "brief.md"), "utf8").catch(() => "")).trim().slice(0, maxTokens * 4);
+    const read = async (name: string) => (await readFile(join(this.dir, name), "utf8").catch(() => "")).trim();
+    const lessons = (await read("lessons.md")).split("\n").slice(-10).join("\n");
+    return [await read("brief.md"), lessons && `Lessons from earlier runs here:\n${lessons}`].filter(Boolean).join("\n\n").slice(0, maxTokens * 4);
   }
 
   async start(run: StartInput): Promise<string | null> {

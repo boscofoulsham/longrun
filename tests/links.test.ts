@@ -116,6 +116,8 @@ test("local files hold the exact contract shapes, and updates made at once are a
   await mkdir(memoryDir(repo), { recursive: true });
   await writeFile(join(memoryDir(repo), "brief.md"), "remember this\n");
   expect(await c.brief("x", 100)).toBe("remember this");
+  await c.remember(["[observed] one lesson"]);
+  expect(await c.brief("x", 100)).toMatch(/^remember this\n\nLessons from earlier runs here:\n- \[observed\] one lesson/);
   const id = await c.start(RUN);
   await Promise.all(Array.from({ length: 10 }, (_, i) => c.update(id!, { event: { kind: "progress", text: `step ${i}` } })));
   const saved = await local();

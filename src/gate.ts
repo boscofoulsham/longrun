@@ -184,7 +184,10 @@ export async function runGate(input: GateInput): Promise<GateOutput> {
   };
 
   let fallback = "";
-  if (input.markscheme) {
+  // markscheme starts the checker by adapter and model alone, so a model that needs more could end up somewhere else.
+  const special = Boolean(checker.ref.args?.length || checker.ref.bin);
+  if (input.markscheme && special) fallback = ` (markscheme cannot start ${checker.ref.id} with its own args or bin)`;
+  if (input.markscheme && !special) {
     const passed = plan.done.filter((d) => d.run);
     const m = await runMarkscheme(input, input.markscheme, checker, [...passed, ...judged], log);
     if (m.session) sessions.push({ ref: checker.ref, reason: checker.reason, result: m.session });
@@ -254,6 +257,8 @@ async function checkerPrompt(input: GateInput, judged: DoneItem[]): Promise<stri
     `The builder's own summary. It is unproven:\n${fence("summary", tail(input.summary, 4000))}`,
     "Then decide whether the task as a whole has a concrete gap: something the goal asks for that is missing or wrong. " +
       "The claims were written by a planner and may ask for less than the goal does. What the goal asks for and does not get is a gap, even if it was impossible. A matter of taste, or an improvement nobody asked for, is not a gap.",
+    "The goal and the files it names outrank a claim. Where a claim asks for something they rule out, judge the work by them, call the claim verified if the work follows them, and say in the evidence how the claim is wrong. " +
+      "Look for faults the owner would meet in real use. An input that would never come up there is not a gap.",
     "Every verdict needs evidence: quote the text that decides it, with file and line, or a command and what it printed. " +
       "verified: you saw proof. refuted: you saw proof that it is false. unproven: you could not tell.",
     "End your reply with these lines: one for every claim, by its id, then one for the task. Keep each on a single line.",
@@ -292,11 +297,12 @@ function parseFindings(text: string, known: string[]): Map<string, Finding> {
     const m = ANSWER.exec(line);
     if (!m) continue;
     const id = m[1]?.replace(/^[`"'*<]+|[`"'*>:]+$/g, "");
+    const evidence = str(m[3]).replace(/\s*\|$/, "");
     // Only the words asked for count. Anything else is asked again, unless it is plainly an objection.
     const words = str(m[2]).toLowerCase().replace(/\(.*\)/g, " ").replace(/[^a-z ]/g, " ").trim().replace(/ +/g, " ");
     const said = /^(refuted|gap|incomplete|false|wrong|fail)/.test(words) ? "refuted" : /^(unproven|partly|partial|not )/.test(words) ? "unproven" : words;
+    if (id !== undefined && said === "verified" && !evidence) continue;
     if (!["refuted", "unproven", "skipped", id === undefined ? "complete" : "verified"].includes(said)) continue;
-    const evidence = str(m[3]).replace(/\s*\|$/, "");
     if (id === undefined) {
       // Only a plain "complete" lets the task through. Anything else has to be looked at.
       if (said === "complete") keepWorse(answers, "task", { verdict: "verified", evidence });

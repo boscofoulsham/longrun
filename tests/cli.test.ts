@@ -192,12 +192,21 @@ it("accepts job types from a repository and nothing else under .longrun", () => 
   expect(longrun("status").stderr).toMatch(/only accepts plain job types/);
 });
 
+it("says which folder the person was in, because the work happens at the top", () => {
+  mkdirSync(join(repo, "pkg/x"), { recursive: true });
+  const r = spawnSync(process.execPath, [CLI, "Write two small files here"], { cwd: join(repo, "pkg/x"), env, encoding: "utf8" });
+  expect(r.stdout).toContain("Write two small files here (Asked for in the folder pkg/x.)");
+});
+
 it("still works when origin does not answer", () => {
   longrun("Write two small files");
   execFileSync("git", ["remote", "add", "origin", "ssh://nobody@example.invalid/x"], { cwd: repo });
   const at = Date.now();
   const r = spawnSync(process.execPath, [CLI, "status", "--repo", repo], { env: { ...env, GIT_SSH_COMMAND: "sleep 60 #" }, encoding: "utf8" });
   expect(r.stdout).toMatch(/Write two small files/);
+  expect(r.stderr).toMatch(/origin could not be reached/);
+  execFileSync("git", ["remote", "set-url", "origin", join(top, "gone.git")], { cwd: repo });
+  expect(longrun("status").stderr).toMatch(/origin could not be reached/);
   expect(Date.now() - at).toBeLessThan(30_000);
 }, 40_000);
 
