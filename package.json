@@ -1,20 +1,24 @@
 {
   "name": "@boscofoulsham/longrun",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "A long-running agent harness: a planner writes a contract for done, parallel workers build in their own git worktrees, and an evaluator that never saw the work decides whether it ships.",
+  "description": "A harness for long, unattended AI agent jobs that is not tied to any one lab: one sentence in, one approval, checked work out.",
   "license": "MIT",
   "author": "Bosco Foulsham",
   "type": "module",
-  "engines": { "node": ">=22.18" },
-  "repository": { "type": "git", "url": "git+https://github.com/boscofoulsham/longrun.git" },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boscofoulsham/longrun.git"
+  },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "check": "npm run typecheck && npm run lint && npm test",
-    "eval": "node scripts/eval.ts",
-    "eval:mutants": "node scripts/eval-mutants.ts"
+    "eval:tasks": "node evals/grade.ts --self"
   },
   "dependencies": {
     "yaml": "^2.9.1",
@@ -27,5 +31,8 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"
+  },
+  "bin": {
+    "longrun": "./src/cli.ts"
   }
 }

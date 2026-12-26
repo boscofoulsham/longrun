@@ -1,0 +1,37 @@
+# Every longrun setting. A repository's longrun.yaml can be one line, for example "model: codex".
+# Keep this full version in ~/.longrun/config.yaml (or pass it with --config): the lines marked
+# (yours only) are refused in a repository file, so a cloned repo cannot choose what runs.
+
+model: auto # auto, or a model id below, or id:model, or id:model@effort
+checker: auto # auto uses a different lab from the builder where it can
+planner: auto # auto is the same model as the builder
+
+models: # added after the built-ins claude, codex and gemini, in order of preference
+  - claude:haiku # a smaller model through a built-in, listed so that auto may pick it
+  - id: my-tool # any other command line agent: the prompt goes on stdin (yours only)
+    adapter: generic
+    lab: example-lab
+    command: ["my-agent", "--non-interactive"]
+  - id: compatible # a second lab's model behind a Claude-compatible endpoint (yours only)
+    adapter: claude
+    lab: other-lab
+    model: their-model-name
+    env:
+      ANTHROPIC_BASE_URL: https://api.example.com/anthropic # no keys or tokens in this file
+  - id: local # an open-weight model on this machine, run through the codex adapter (yours only)
+    adapter: codex
+    lab: local
+    model: your-local-model-tag
+    args: ["--oss", "--local-provider", "ollama"]
+
+budget:
+  minutes: 120 # wall clock for the whole run
+  tokens: 3000000 # uncached input plus output, all sessions
+  sessions: 40 # agent sessions of any kind
+sessionMinutes: 30 # one session is stopped after this long
+parallel: 3 # builders working at once
+push: false # push the work branch and run state to origin after every step
+markscheme: null # argv prefix of the markscheme CLI, for example ["markscheme"]; null uses the built-in checker (yours only)
+results: ~/.longrun/results.jsonl # measured results the router reads and longrun adds to (yours only)
+# commonplace: { url: "https://memory.example.com/mcp", tokenEnv: COMMONPLACE_TOKEN } # unset reads COMMONPLACE_URL, else a local fake (yours only)
+off: [] # parts to switch off: planner, checker, parallel, governor, memory, router

@@ -160,6 +160,8 @@ export interface RunState {
   approved: boolean;
   nodes: Map<string, NodeState>;
   gates: GateRound[];
+  /** Check rounds before this index belong to an earlier go: a person resuming a stopped run gives it a fresh try. */
+  gatesBefore: number;
   replans: number;
   governor: { decision: GovernorDecision["action"]; reason: string }[];
   limited: Map<string, string>; // lab -> ISO time until which it is not used

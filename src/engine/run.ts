@@ -1,0 +1,635 @@
+// The loop. Everything it learns goes to the event log first, then the state is folded again from the log.
+import { execFile } from "node:child_process";
+import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { promisify } from "node:util";
+import { getAdapter } from "../adapters/index.ts";
+import { checkBaseline, runCommand, runGate } from "../gate.ts";
+import { guessJob, loadJobs } from "../jobs.ts";
+import { lessonsFrom } from "../lessons.ts";
+import { parsePlan, parseReplan, planHash, renderPlan, validatePlan } from "../plan.ts";
+import { builderPrompt, parseOutcome, plannerPrompt, replanPrompt } from "../prompts.ts";
+import { renderReport } from "../report.ts";
+import type { PickInput, Router } from "../router.ts";
+import { checkpoint } from "../store/checkpoint.ts";
+import type { Git } from "../store/git.ts";
+import type { RunLog } from "../store/log.ts";
+import type { AgentRequest, AgentResult, Choice, ClaimResult, Commonplace, Config, EventBody, LiveStatus, Needs, Part, Plan, PlanNode, Role, RunState } from "../types.ts";
+import { decide, decideBlocked, failing } from "./governor.ts";
+import { foldEvents, nextSteps } from "./state.ts";
+
+const run = promisify(execFile);
+const MINUTE = 60_000;
+const NODE_TRIES = 2;
+const CHECK_TIMEOUT = 10 * MINUTE;
+
+export interface Deps {
+  config: Config;
+  router: Router;
+  git: Git;
+  log: RunLog;
+  commonplace: Commonplace;
+  say?: (line: string) => void;
+  signal?: AbortSignal;
+  /** Test seams. */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Ends the run for now in a resumable way: a budget is used up, or every lab is out of usage. */
+class Pause extends Error {}
+/** longrun itself was told to stop. The log already holds everything, so nothing is written. */
+export class Interrupted extends Error {}
+
+export class Engine {
+  private readonly d: Deps;
+  private liveId: string | null = null;
+  private mergeQueue: Promise<unknown> = Promise.resolve();
+  private brief = "";
+
+  constructor(deps: Deps) {
+    this.d = deps;
+  }
+
+  state(): RunState {
+    return foldEvents(this.d.log.events());
+  }
+
+  private now(): number {
+    return (this.d.now ?? Date.now)();
+  }
+
+  private on(part: Part): boolean {
+    return !this.d.config.off.includes(part);
+  }
+
+  private get workRoot(): string {
+    return join(tmpdir(), `longrun-${this.d.log.id}`);
+  }
+
+  // ---------- telling people ----------
+
+  private async add(body: EventBody): Promise<void> {
+    await this.d.log.append(body);
+    const line = describe(body);
+    if (!line) return;
+    this.d.say?.(line);
+    if (!this.liveId) return;
+    if (body.kind === "gate") {
+      for (const c of body.claims) {
+        await this.d.commonplace.update(this.liveId, { event: { kind: "check", text: `${c.verdict}: ${c.claim}`, data: { claim: c.claim, verdict: c.verdict, evidence: c.evidence, checker: c.checker } } });
+      }
+      return;
+    }
+    const kind = body.kind === "governor" || body.kind === "run.approved" || body.kind === "plan.extended" ? "decision" : body.kind === "node.failed" || body.kind === "lab.limited" ? "error" : "progress";
+    await this.d.commonplace.update(this.liveId, { event: { kind, text: line } });
+  }
+
+  private async live(status: LiveStatus, needs: Needs | null = null): Promise<void> {
+    if (this.liveId) await this.d.commonplace.update(this.liveId, { status, needs });
+  }
+
+  private async openLive(title: string): Promise<void> {
+    const file = join(this.d.log.dir, "live.json");
+    this.liveId = await readFile(file, "utf8").then((t) => (JSON.parse(t) as { id: string }).id, () => null);
+    if (this.liveId) return;
+    this.liveId = await this.d.commonplace.start({
+      title, repo: basename(this.d.git.repo), agent: "longrun",
+      chat_url: process.env["LONGRUN_CHAT_URL"] ?? null, parent_id: process.env["LONGRUN_PARENT_RUN"] ?? null,
+    });
+    if (this.liveId) await this.d.log.writeFile("live.json", `${JSON.stringify({ id: this.liveId })}\n`);
+  }
+
+  private async save(): Promise<void> {
+    const s = this.state();
+    const warning = await checkpoint(this.d.git, this.d.log, this.d.config.push, s.branch);
+    if (warning) this.d.say?.(`warning: ${warning}`);
+  }
+
+  // ---------- sessions, budgets and failover ----------
+
+  private minutesLeft(): number {
+    const s = this.state();
+    const last = this.d.log.events().at(-1);
+    const sinceLast = last ? Math.max(0, this.now() - Date.parse(last.at)) : 0;
+    return this.d.config.budget.minutes - (s.spent.activeMs + sinceLast) / MINUTE;
+  }
+
+  private checkBudget(): void {
+    if (this.d.signal?.aborted) throw new Interrupted("stopped");
+    const { budget } = this.d.config;
+    const { spent } = this.state();
+    if (this.minutesLeft() <= 0) throw new Pause(`the time budget is used up (${budget.minutes} minutes)`);
+    if (spent.tokens >= budget.tokens) throw new Pause(`the token budget is used up (${spent.tokens} of ${budget.tokens})`);
+    if (spent.sessions >= budget.sessions) throw new Pause(`the session budget is used up (${budget.sessions})`);
+  }
+
+  private async wait(ms: number): Promise<void> {
+    if (this.d.sleep) return this.d.sleep(ms);
+    await new Promise<void>((done) => {
+      const t = setTimeout(done, ms);
+      this.d.signal?.addEventListener("abort", () => { clearTimeout(t); done(); }, { once: true });
+    });
+  }
+
+  /** The model to use now. Waits for a reset when that fits in the budget, otherwise pauses the run. */
+  private async choose(input: Omit<PickInput, "limited" | "now">): Promise<Choice> {
+    for (;;) {
+      this.checkBudget();
+      const { limited } = this.state();
+      const now = this.now();
+      const choice = this.d.router.pick({ ...input, limited, now });
+      if (choice) return choice;
+      const reset = this.d.router.nextReset(limited, now);
+      if (reset === null) {
+        const why = this.d.router.availability().map((a) => `${a.ref.id}: ${a.ok ? "resting" : a.reason}`).join("; ");
+        throw new Pause(`no model can be used (${why})`);
+      }
+      const ms = Math.max(1000, reset - now);
+      if (ms / MINUTE >= this.minutesLeft()) throw new Pause(`every usable lab is out of usage until ${new Date(reset).toISOString()}, which is past the time budget`);
+      await this.add({ kind: "note", text: `every usable lab is out of usage; waiting until ${new Date(reset).toISOString()}` });
+      await this.wait(ms);
+    }
+  }
+
+  private async noteSession(role: Role, node: string | undefined, choice: Choice, r: AgentResult): Promise<void> {
+    await this.add({ kind: "session", role, node, model: choice.ref.id, lab: choice.ref.lab, reason: choice.reason, ok: r.ok, usage: r.usage, durationMs: r.durationMs, failure: r.failure });
+  }
+
+  /** True when the failure means "use another lab"; the lab is then rested. */
+  private async restLab(choice: Choice, r: AgentResult, busyTries: number): Promise<boolean> {
+    const f = r.failure;
+    if (!f) return false;
+    const minutes = f.kind === "limit" ? 60 : f.kind === "auth" ? 24 * 60 : f.kind === "transient" && busyTries >= 2 ? 10 : 0;
+    if (minutes === 0) return false;
+    const reset = f.resetsAt ? Date.parse(f.resetsAt) : NaN;
+    const until = reset > this.now() ? reset : this.now() + minutes * MINUTE;
+    await this.add({ kind: "lab.limited", lab: choice.ref.lab, until: new Date(until).toISOString(), message: `${choice.ref.id}: ${f.message.slice(0, 200)}` });
+    return true;
+  }
+
+  /** One session, moving to another lab when one is out of usage. The prompt is rebuilt so a new model knows it took over. */
+  private async session(
+    pick: Omit<PickInput, "limited" | "now">, node: string | undefined,
+    request: (previous: Choice | null) => Omit<AgentRequest, "timeoutMs" | "signal" | "logFile" | "role">,
+    onChoice?: (c: Choice) => Promise<void>,
+  ): Promise<{ choice: Choice; result: AgentResult }> {
+    let previous: Choice | null = null;
+    let busy = 0;
+    for (;;) {
+      const choice = await this.choose(pick);
+      await onChoice?.(choice);
+      const timeoutMs = Math.max(MINUTE / 2, Math.min(this.d.config.sessionMinutes, this.minutesLeft()) * MINUTE);
+      const logFile = join(this.d.log.dir, "logs", `${String(this.d.log.events().length).padStart(4, "0")}-${pick.role}-${node ?? "run"}.log`);
+      const result = await getAdapter(choice.ref.adapter).run(choice.ref, { ...request(previous), role: pick.role, timeoutMs, logFile, ...(this.d.signal ? { signal: this.d.signal } : {}) });
+      if (this.d.signal?.aborted) throw new Interrupted("stopped");
+      await this.noteSession(pick.role, node, choice, result);
+      if (result.failure?.kind === "transient") busy++;
+      if (await this.restLab(choice, result, busy)) {
+        previous = choice;
+        busy = 0;
+        continue;
+      }
+      if (result.failure?.kind === "transient") {
+        await this.wait(busy * 15_000);
+        continue;
+      }
+      return { choice, result };
+    }
+  }
+
+  // ---------- fresh checkouts ----------
+
+  private async checkout(name: string, at: string, setup: string | undefined): Promise<string> {
+    const dir = join(this.workRoot, name);
+    await mkdir(this.workRoot, { recursive: true });
+    await this.d.git.addWorktree(dir, at);
+    if (setup) {
+      const r = await runCommand(setup, dir, CHECK_TIMEOUT, this.d.signal);
+      if (r.code !== 0) await this.add({ kind: "note", text: `setup "${setup}" failed in ${name} (exit ${r.code}): ${r.output.slice(-300)}` });
+      await this.ignoreSetupFiles(dir);
+    }
+    return dir;
+  }
+
+  /** What setup made (node_modules, a virtual environment) is not the builder's work, so it must not be committed. */
+  private async ignoreSetupFiles(dir: string): Promise<void> {
+    const git = async (...args: string[]) => (await run("git", args, { cwd: dir, maxBuffer: 1 << 26 })).stdout;
+    const made = (await git("status", "--porcelain", "-z", "--untracked-files=normal")).split("\0").filter((l) => l.startsWith("?? ")).map((l) => l.slice(3));
+    if (made.length === 0) return;
+    const file = (await git("rev-parse", "--path-format=absolute", "--git-path", "info/exclude")).trim();
+    await appendFile(file, made.map((p) => `/${p}\n`).join(""));
+  }
+
+  private async drop(name: string): Promise<void> {
+    await this.d.git.removeWorktree(join(this.workRoot, name)).catch(() => undefined);
+  }
+
+  // ---------- plan ----------
+
+  /** From one sentence to a plan waiting for approval. `change` is what the person wants different. */
+  async plan(goal: string, type: string | null, change = ""): Promise<Plan> {
+    const { git, log, config } = this.d;
+    await git.excludeLongrun();
+    if (log.events().length === 0) {
+      const title = goal.length > 70 ? `${goal.slice(0, 67)}...` : goal;
+      await log.append({ kind: "run.created", goal, type: type ?? "", base: await git.head(), branch: `longrun/${log.id}`, title });
+    }
+    const s = this.state();
+    if (s.approved) throw new Error("this run is already approved, so its plan is fixed. Start a new run to change it.");
+    await this.openLive(s.title);
+    await this.live("running");
+    const jobs = await loadJobs(git.repo);
+    const wanted = type ?? s.type;
+    const job = jobs.find((j) => j.name === wanted) ?? guessJob(goal, jobs);
+    if (type && job.name !== type) throw new Error(`unknown job type "${type}". Known: ${jobs.map((j) => j.name).join(", ")}. Add your own as .longrun/jobs/${type}.md`);
+    await this.loadBrief(goal);
+
+    const plan = this.on("planner") ? await this.askForPlan(goal, job, change, s) : planWithoutPlanner(goal, job.name);
+    const dir = await this.checkout("baseline", s.base, plan.setup);
+    const notes = await checkBaseline(plan, dir, 2 * MINUTE).finally(() => this.drop("baseline"));
+    if ((await run("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: git.repo, maxBuffer: 1 << 26 })).stdout.trim()) notes.push("Your folder has changes that are not committed. This run starts from the last commit, without them.");
+    const hash = planHash(plan);
+    await this.add({ kind: "plan.proposed", plan, hash, notes });
+    await log.writeFile("plan.md", renderPlan(plan, notes));
+    await this.live("needs_you", { question: `Approve the plan for: ${s.title}?`, options: [`longrun approve ${log.id}`, `longrun change ${log.id} "what to change"`, `longrun cancel ${log.id}`], url: null });
+    if (config.push) await git.createBranch(s.branch, s.base).catch(() => undefined);
+    await this.save();
+    return plan;
+  }
+
+  private async loadBrief(goal: string): Promise<void> {
+    const file = join(this.d.log.dir, "brief.md");
+    const saved = await readFile(file, "utf8").catch(() => null);
+    this.brief = saved ?? (this.on("memory") ? await this.d.commonplace.brief(goal, 1500) : "");
+    if (saved === null) await this.d.log.writeFile("brief.md", this.brief);
+  }
+
+  private async askForPlan(goal: string, job: Parameters<typeof plannerPrompt>[0]["job"], change: string, s: RunState): Promise<Plan> {
+    const dir = await this.checkout("planning", s.base, undefined);
+    try {
+      let prompt = plannerPrompt({ goal, type: job.name, job, brief: this.brief, files: await this.d.git.files(s.base, 200), without: this.d.config.off });
+      if (change && s.plan) prompt += `\n\nThe person read this plan and wants it changed.\nTheir words: ${JSON.stringify(change)}\nThe plan they read, as JSON:\n${JSON.stringify(s.plan)}\nReply with the whole new plan.`;
+      let problem = "";
+      for (let i = 0; i < 2; i++) {
+        const extra = problem ? `\n\nYour last plan could not be used. Fix these problems and reply with the whole plan again:\n${problem}` : "";
+        const { result } = await this.session({ role: "planner", type: job.name, difficulty: "hard" }, undefined, () => ({ prompt: prompt + extra, cwd: dir, access: "read" }));
+        if (!result.ok) problem = `the session failed: ${result.failure?.message ?? "no reason given"}`;
+        else {
+          try {
+            const plan = parsePlan(result.text);
+            const wrong = validatePlan(plan);
+            if (wrong.length === 0) return { ...plan, goal };
+            problem = wrong.join("\n");
+          } catch (err) {
+            problem = (err as Error).message;
+          }
+        }
+        await this.add({ kind: "note", text: `the plan could not be used: ${problem.slice(0, 400)}` });
+      }
+      throw new Error(`the planner did not produce a usable plan twice. Last problem: ${problem}`);
+    } finally {
+      await this.drop("planning");
+    }
+  }
+
+  async approve(by: string): Promise<void> {
+    const s = this.state();
+    if (s.approved) return;
+    if (!s.plan || !s.planHash) throw new Error("there is no plan to approve yet");
+    await this.d.git.createBranch(s.branch, s.base).catch(async (err: unknown) => {
+      if (!(await this.d.git.branchExists(s.branch))) throw err;
+    });
+    await this.openLive(s.title);
+    await this.add({ kind: "run.approved", hash: s.planHash, by });
+    await this.live("running");
+  }
+
+  async cancel(): Promise<void> {
+    await this.openLive(this.state().title);
+    await this.finish("cancelled", "cancelled by a person");
+  }
+
+  // ---------- the loop ----------
+
+  /** Runs an approved plan to its end. Safe to call again after a crash, a pause or a failure. */
+  async execute(reason = "resumed"): Promise<RunState> {
+    const start = this.state();
+    if (!start.approved) throw new Error("the plan is not approved yet");
+    if (start.status === "done" || start.status === "cancelled") return start;
+    await this.openLive(start.title);
+    await this.loadBrief(start.goal);
+    if (this.d.log.events().at(-1)?.kind !== "run.approved") {
+      await this.recoverMerged(start);
+      await this.add({ kind: "run.resumed", reason });
+    }
+    await this.live("running");
+    try {
+      while (!(await this.step()));
+    } catch (err) {
+      if (err instanceof Pause) await this.finish("paused", `Paused: ${err.message}. Everything so far is saved. Carry on with: longrun resume ${this.d.log.id}`);
+      else if (err instanceof Interrupted) await this.save();
+      else throw err;
+    } finally {
+      await this.cleanUp();
+    }
+    return this.state();
+  }
+
+  /** A crash can fall between moving the branch and writing node.done. The commit names its step, so nothing is built twice. */
+  private async recoverMerged(s: RunState): Promise<void> {
+    for (const n of s.nodes.values()) {
+      if (n.status !== "running") continue;
+      const commit = await this.d.git.findCommitByTrailer(s.branch, s.base, "Longrun-Step", n.node.id);
+      if (commit) await this.add({ kind: "node.done", node: n.node.id, commit, summary: "Finished just before longrun stopped; its summary was lost.", outcome: null, files: [] });
+    }
+  }
+
+  /** One turn of the loop: run what is ready, or check, or decide. True when the run is over. */
+  private async step(): Promise<boolean> {
+    this.checkBudget();
+    const s = this.state();
+    const next = nextSteps(s);
+    if (next.skip.length > 0) {
+      for (const k of next.skip) await this.add({ kind: "node.skipped", node: k.id, reason: k.reason });
+      return false;
+    }
+    if (next.ready.length > 0) {
+      await this.buildReady();
+      await this.save();
+      return false;
+    }
+    if (next.blocked.length > 0) {
+      return this.act(s, decideBlocked(s, next.blocked), []);
+    }
+    const claims = await this.check(s);
+    await this.save();
+    const bad = failing(claims);
+    if (bad.length === 0) {
+      const unchecked = claims.filter((c) => c.verdict === "skipped");
+      const lost = [...s.nodes.values()].filter((n) => n.status === "failed" && ![...s.nodes.values()].some((m) => m.status === "done" && m.node.when?.node === n.node.id));
+      if (lost.length > 0) {
+        await this.finish("needs_you", `Every check passed, but a planned step failed and nothing replaced it: ${lost.map((n) => `${n.node.title} (${n.lastFailure ?? "no reason"})`).join("; ")}. Please look at branch ${s.branch}.`);
+      } else if (unchecked.length === 0) {
+        await this.finish("done", `Done. All ${claims.length} checks passed. The work is on branch ${s.branch}.`);
+      } else {
+        await this.finish("needs_you", `The work is built, but nothing independent checked: ${unchecked.map((c) => c.claim).join("; ")}. Please look at branch ${s.branch}.`);
+      }
+      return true;
+    }
+    const after = this.state();
+    const decision = this.on("governor") || after.gates.length >= 12 ? decide(after) : ({ action: "repair", reason: "the governor is off" } as const);
+    return this.act(after, decision, bad);
+  }
+
+  private async act(s: RunState, decision: ReturnType<typeof decide>, bad: ClaimResult[]): Promise<boolean> {
+    await this.add({ kind: "governor", decision: decision.action, reason: decision.reason });
+    if (decision.action === "stop") {
+      await this.finish("failed", `Stopped: ${decision.reason}. The work so far is on branch ${s.branch}.`);
+      return true;
+    }
+    if (decision.action === "replan") {
+      const added = await this.replan(s, decision.reason);
+      if (added) return false;
+      if (bad.length === 0) {
+        await this.finish("failed", `Stopped: ${decision.reason}, and no usable new plan was found. The work so far is on branch ${s.branch}.`);
+        return true;
+      }
+    }
+    let n = 1;
+    while (s.nodes.has(`fix-${n}`)) n++;
+    const task = `The work is built but these checks failed. Find the cause of each, fix it, and prove it by running the command.\n${bad.map((c) => `- ${c.claim}\n  ${c.verdict} by ${c.checker}: ${c.evidence.slice(-1500)}`).join("\n")}`;
+    await this.add({
+      kind: "plan.extended", by: "repair", drop: [], reason: decision.reason,
+      nodes: [{ id: `fix-${n}`, title: `Fix ${bad.map((c) => c.id).join(", ")}`, task, needs: [], difficulty: "hard", writes: [] }],
+    });
+    return false;
+  }
+
+  private async replan(s: RunState, why: string): Promise<boolean> {
+    const dir = await this.checkout("replanning", await this.d.git.head(s.branch), undefined);
+    try {
+      const { result } = await this.session({ role: "planner", type: s.type, difficulty: "hard" }, undefined, () => ({ prompt: replanPrompt({ plan: s.plan!, state: s, why }), cwd: dir, access: "read" }));
+      if (!result.ok) return false;
+      const r = parseReplan(result.text, s.plan!, s);
+      // Whatever still waits on a failed step cannot run, so the new plan replaces it.
+      const stuck = nextSteps(s).blocked.map((b) => b.id);
+      await this.add({ kind: "plan.extended", by: "replan", nodes: r.nodes, drop: [...new Set([...r.drop, ...stuck])], reason: r.reason });
+      return r.nodes.length > 0;
+    } catch (err) {
+      if (err instanceof Pause || err instanceof Interrupted) throw err;
+      await this.add({ kind: "note", text: `the new plan could not be used: ${(err as Error).message.slice(0, 400)}` });
+      return false;
+    } finally {
+      await this.drop("replanning");
+    }
+  }
+
+  // ---------- building ----------
+
+  /** Runs ready steps, starting newly ready ones as others finish, until none is running. */
+  private async buildReady(): Promise<void> {
+    const limit = this.on("parallel") ? this.d.config.parallel : 1;
+    const active = new Map<string, Promise<void>>();
+    let stop: unknown = null;
+    for (;;) {
+      if (!stop) {
+        for (const node of nextSteps(this.state()).ready) {
+          if (active.size >= limit) break;
+          if (active.has(node.id)) continue;
+          active.set(node.id, this.build(node).catch((err: unknown) => { stop ??= err; }).finally(() => active.delete(node.id)));
+        }
+      }
+      if (active.size === 0) break;
+      await Promise.race(active.values());
+    }
+    if (stop) throw stop;
+  }
+
+  private async build(node: PlanNode): Promise<void> {
+    const { git } = this.d;
+    const s = this.state();
+    const plan = s.plan!;
+    const attempt = (s.nodes.get(node.id)?.attempts ?? 0) + 1;
+    const last = s.governor.at(-1)?.decision === "switch" && node.id.startsWith("fix-");
+    const lastBuilder = [...s.nodes.values()].filter((n) => n.status === "done" && n.model).at(-1)?.model;
+    // Marked running before anything slow, so the scheduler does not start it twice.
+    await this.add({ kind: "node.started", node: node.id, attempt, model: "choosing" });
+    const dir = await this.checkout(`step-${node.id}`, await git.head(s.branch), plan.setup);
+    const earlier = [...s.nodes.values()].filter((n) => n.status === "done" && n.summary && (node.needs.includes(n.node.id) || node.when?.node === n.node.id || node.id.startsWith("fix-")))
+      .map((n) => ({ id: n.node.id, title: n.node.title, summary: n.summary! }));
+    let feedback = s.nodes.get(node.id)?.lastFailure ?? "";
+
+    const ask = async (extra: string) => this.session(
+      { role: "builder", type: s.type, difficulty: node.difficulty, ...(last && lastBuilder ? { exclude: [lastBuilder] } : {}) }, node.id,
+      (previous) => ({
+        prompt: builderPrompt({
+          plan, node, earlier, brief: this.brief, feedback: extra, minutesLeft: Math.round(Math.min(this.d.config.sessionMinutes, this.minutesLeft())),
+          takeover: previous ? `${previous.ref.id} started this step and ran out of usage part way.` : null,
+        }),
+        cwd: dir, access: "write",
+      }),
+      async (c) => { await this.add({ kind: "node.started", node: node.id, attempt, model: c.ref.id }); },
+    );
+
+    let { result } = await ask(feedback);
+    const undone = await git.restore(dir, plan.protect);
+    if (undone.length > 0) await this.add({ kind: "note", text: `undid changes to protected files: ${undone.slice(0, 5).join(", ")}` });
+    if (!result.ok) {
+      const reason = `${result.failure?.kind ?? "error"}: ${result.failure?.message ?? "no reason given"}`.slice(0, 500);
+      const final = attempt >= NODE_TRIES;
+      // Work that exists is kept: the check decides whether it is good, not how the session ended.
+      if (!final || (await git.changed(dir)).length === 0) {
+        await this.add({ kind: "node.failed", node: node.id, attempt, reason, final });
+        if (final) await this.drop(`step-${node.id}`);
+        return;
+      }
+      result = { ...result, text: `Stopped early (${reason}). The files hold what was finished.` };
+    }
+    let said = parseOutcome(result.text);
+    const files = await git.changed(dir);
+    const message = `${node.title}\n\nLongrun-Step: ${node.id}`;
+    let commit = await git.commitAll(dir, message);
+    if (commit) {
+      let merged = await this.merge(s.branch, commit, message);
+      for (let i = 0; !merged.ok && i < 2; i++) {
+        // Another step changed the same lines. Bring its work in here and let the builder sort it out.
+        const conflicts = await git.mergeInWorktree(dir, s.branch);
+        if (conflicts.length > 0) {
+          await this.add({ kind: "note", text: `${node.id} and another step changed the same lines in ${conflicts.join(", ")}` });
+          feedback = `Your work is done, but another step changed the same lines. These files now hold conflict markers: ${conflicts.join(", ")}. Resolve them so both changes survive, and remove every marker.`;
+          said = { ...said, summary: `${said.summary}\n${parseOutcome((await ask(feedback)).result.text).summary}` };
+        }
+        commit = (await git.commitAll(dir, message)) ?? commit;
+        merged = await this.merge(s.branch, commit, message);
+      }
+      if (!merged.ok) {
+        await this.add({ kind: "node.failed", node: node.id, attempt, reason: `its work could not be merged: ${merged.conflicts.join(", ")}`, final: true });
+        await this.drop(`step-${node.id}`);
+        return;
+      }
+    }
+    await this.add({ kind: "node.done", node: node.id, commit: commit ?? (await git.head(s.branch)), summary: said.summary, outcome: said.outcome, files });
+    await this.drop(`step-${node.id}`);
+  }
+
+  private merge(branch: string, commit: string, message: string): ReturnType<Git["mergeInto"]> {
+    const turn = this.mergeQueue.then(() => this.d.git.mergeInto(branch, commit, message));
+    this.mergeQueue = turn.catch(() => undefined);
+    return turn;
+  }
+
+  // ---------- checking ----------
+
+  private async check(s: RunState): Promise<ClaimResult[]> {
+    await this.live("checking");
+    const plan = s.plan!;
+    const round = s.gates.length + 1;
+    const commit = await this.d.git.head(s.branch);
+    const done = [...s.nodes.values()].filter((n) => n.status === "done");
+    const builder = this.lastBuilder();
+    const files = (await this.d.git.diffStat(s.base, commit)).split("\n").map((l) => l.split("|")[0]!.trim()).filter(Boolean).slice(0, 200);
+    for (;;) {
+      const checker = this.on("checker") ? await this.choose({ role: "checker", type: s.type, difficulty: "hard", ...(builder ? { avoidLab: builder.lab } : {}) }) : null;
+      const dir = await this.checkout(`check-${round}`, commit, plan.setup);
+      const out = await runGate({
+        plan, dir, commit, files, checker, markscheme: this.d.config.markscheme,
+        summary: done.map((n) => `${n.node.title}: ${n.summary ?? ""}`).join("\n").slice(0, 6000),
+        builderLab: builder?.lab ?? "", builderModel: builder?.model ?? "",
+        timeoutMs: Math.max(MINUTE, Math.min(this.d.config.sessionMinutes, this.minutesLeft()) * MINUTE),
+        logDir: join(this.d.log.dir, "logs"), ...(this.d.signal ? { signal: this.d.signal } : {}),
+      }).finally(() => this.drop(`check-${round}`));
+      if (this.d.signal?.aborted) throw new Interrupted("stopped");
+      let again = false;
+      for (const x of out.sessions) {
+        await this.noteSession("checker", undefined, x, x.result);
+        again ||= await this.restLab(x, x.result, 2);
+      }
+      if (again) continue;
+      const passed = out.claims.length > 0 && out.claims.every((c) => c.verdict === "verified");
+      await this.add({ kind: "gate", round, commit, claims: out.claims, passed });
+      await this.measure(s, passed);
+      await this.live("running");
+      return out.claims;
+    }
+  }
+
+  private lastBuilder(): { model: string; lab: string } | null {
+    const e = this.d.log.events().filter((x) => x.kind === "session").filter((x) => x.role === "builder" && x.ok).at(-1);
+    return e ? { model: e.model, lab: e.lab } : null;
+  }
+
+  /** The builders of this round, and whether what they built passed. This is what the router learns from. */
+  private async measure(s: RunState, passed: boolean): Promise<void> {
+    const events = this.d.log.events();
+    const from = events.findLastIndex((e, i) => e.kind === "gate" && i < events.length - 1);
+    const per = new Map<string, { tokens: number; ms: number }>();
+    for (const e of events.slice(from + 1)) {
+      if (e.kind !== "session" || e.role !== "builder") continue;
+      const m = per.get(e.model) ?? { tokens: 0, ms: 0 };
+      per.set(e.model, { tokens: m.tokens + e.usage.inputTokens + e.usage.outputTokens, ms: m.ms + e.durationMs });
+    }
+    for (const [model, m] of per) {
+      await this.d.router.record({ model, type: s.type, role: "builder", passed, tokens: m.tokens, ms: m.ms, at: new Date(this.now()).toISOString(), source: "longrun" });
+    }
+  }
+
+  // ---------- the end ----------
+
+  private async finish(status: "done" | "failed" | "needs_you" | "paused" | "cancelled", result: string): Promise<void> {
+    await this.add({ kind: "run.finished", status, result });
+    const events = this.d.log.events();
+    const s = this.state();
+    if (this.on("memory") && status !== "cancelled") {
+      const lessons = lessonsFrom(s, events, basename(this.d.git.repo), new Date(this.now()).toISOString().slice(0, 10));
+      if (lessons.length > 0) await this.d.commonplace.remember(lessons);
+    }
+    const stat = s.approved ? await this.d.git.diffStat(s.base, s.branch).catch(() => "") : "";
+    await this.d.log.writeFile("report.md", renderReport(this.d.log.id, s, events, stat, this.d.commonplace.warnings()));
+    if (this.liveId) {
+      if (status === "done") {
+        await this.d.commonplace.update(this.liveId, { event: { kind: "handback", text: result } });
+        await this.d.commonplace.finish(this.liveId, "done", result);
+      } else if (status === "failed" || status === "cancelled") await this.d.commonplace.finish(this.liveId, "failed", result);
+      else await this.live("needs_you", { question: result, options: [`longrun resume ${this.d.log.id}`, `longrun status ${this.d.log.id}`], url: null });
+    }
+    await this.save();
+  }
+
+  private async cleanUp(): Promise<void> {
+    const s = this.state();
+    if (s.status === "running" || s.status === "checking") return; // interrupted: keep unfinished work for the resume
+    for (const n of s.nodes.keys()) await this.drop(`step-${n}`);
+    await rm(this.workRoot, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** With the planner off: one step, and one claim for the checker to judge. Used to measure what planning is worth. */
+export function planWithoutPlanner(goal: string, type: string): Plan {
+  return {
+    version: 2, goal, type, summary: "One step, no planning.", assumptions: [], protect: [],
+    nodes: [{ id: "do-it", title: "Do the whole job", task: goal, needs: [], difficulty: "normal", writes: [] }],
+    done: [{ id: "goal-met", claim: `The goal is fully met, including every requirement written in the repository that applies to it: ${goal}` }],
+  };
+}
+
+function describe(e: EventBody): string | null {
+  switch (e.kind) {
+    case "plan.proposed": return `plan ready: ${e.plan.nodes.length} step(s), ${e.plan.done.length} check(s)`;
+    case "run.approved": return `plan approved by ${e.by}`;
+    case "run.resumed": return `carrying on (${e.reason})`;
+    case "session": return `${e.role}${e.node ? ` ${e.node}` : ""} on ${e.model}: ${e.ok ? "finished" : `stopped (${e.failure?.kind})`} in ${Math.round(e.durationMs / 1000)}s, ${e.usage.known ? `${e.usage.inputTokens + e.usage.outputTokens} new tokens` : "usage not reported"}`;
+    case "node.started": return e.model === "choosing" ? null : `step ${e.node} started on ${e.model}${e.attempt > 1 ? ` (try ${e.attempt})` : ""}`;
+    case "node.done": return `step ${e.node} done${e.outcome ? ` (${e.outcome})` : ""}: ${e.files.length} file(s)`;
+    case "node.failed": return `step ${e.node} failed${e.final ? "" : ", trying again"}: ${e.reason}`;
+    case "node.skipped": return `step ${e.node} skipped: ${e.reason}`;
+    case "plan.extended": return `${e.by}: added ${e.nodes.map((n) => n.id).join(", ") || "nothing"}${e.drop.length ? `, dropped ${e.drop.join(", ")}` : ""} because ${e.reason}`;
+    case "gate": return `check ${e.round}: ${e.passed ? "passed" : e.claims.filter((c) => c.verdict !== "verified").map((c) => `${c.id} ${c.verdict}`).join(", ")}`;
+    case "governor": return `governor: ${e.decision}, ${e.reason}`;
+    case "lab.limited": return `${e.lab} rests until ${e.until}: ${e.message}`;
+    case "note": return e.text;
+    case "run.finished": return `${e.status}: ${e.result}`;
+    case "run.created": return null;
+  }
+}
