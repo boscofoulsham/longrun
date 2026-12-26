@@ -143,6 +143,9 @@ export interface NodeState {
   outcome?: string | null | undefined;
   lastFailure?: string | undefined;
   model?: string | undefined; // the model of the last attempt
+  failedAt?: number; // event numbers, to tell whether a later step made good a failed one
+  addedAt: number;
+  dropped?: boolean; // by a new plan, so it never comes back
 }
 export interface GateRound {
   round: number;

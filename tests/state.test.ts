@@ -30,6 +30,15 @@ describe("the graph", () => {
     expect(ids(n.blocked)).toEqual(["c", "d"]);
     expect(ids(next(g, done("a")).skip)).toEqual(["plan-b"]);
   });
+  it("after a pause, tries a failed step again with all that hung on it, unless its fallback already ran", () => {
+    const g = [node("live"), node("archive", { when: { node: "live", is: "failed" } }), node("chart", { when: { node: "live", is: "done" } }), node("post", { needs: ["chart"] })];
+    const skip = (id: string): EventBody => ({ kind: "node.skipped", node: id, reason: "r" });
+    const again: EventBody[] = [{ kind: "run.finished", status: "paused", result: "" }, { kind: "run.resumed", reason: "asked" }];
+    const settled = foldEvents(log([...start(g), failed("live"), skip("chart"), skip("post"), done("archive"), ...again]));
+    expect([...settled.nodes.values()].map((n) => n.status)).toEqual(["failed", "done", "skipped", "skipped"]);
+    const open = foldEvents(log([...start(g), failed("live"), skip("chart"), skip("post"), ...again]));
+    expect([...open.nodes.values()].map((n) => n.status)).toEqual(["pending", "pending", "pending", "pending"]);
+  });
   it("lets two branches meet again: one taken, one skipped", () => {
     const g = [node("a"), node("x", { when: { node: "a", outcome: "x" } }), node("y", { when: { node: "a", outcome: "y" } }), node("end", { needs: ["x", "y"] })];
     const skipped: EventBody = { kind: "node.skipped", node: "y", reason: "r" };

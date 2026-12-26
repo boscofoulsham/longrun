@@ -38,13 +38,15 @@ async function commitState(git: Git, log: RunLog): Promise<string | null> {
 async function pushBoth(git: Git, log: RunLog, branch: string): Promise<string | null> {
   if ((await git.run(["remote", "get-url", "origin"])).code !== 0) return "nothing was pushed: there is no origin";
   const refs = [stateRef(log.id)];
+  const kept = (await git.text(["for-each-ref", "--format=%(refname:lstrip=2)", `refs/heads/${branch}-*`])).split("\n").filter(Boolean);
   let warning: string | null = null;
   const base = log.events().find((e) => e.kind === "run.created")?.base;
-  if (await git.branchExists(branch)) {
-    const range = base ? `${base}..refs/heads/${branch}` : `refs/heads/${branch}`;
-    const added = (await git.text(["log", "-p", "--no-ext-diff", "--no-textconv", "--format=", range])).split("\n").filter((l) => l.startsWith("+"));
-    if (SECRET.test(added.join("\n"))) warning = `${branch} was not pushed: a commit on it looks as if it holds a secret`;
-    else refs.push(`refs/heads/${branch}`);
+  for (const name of [branch, ...kept]) {
+    if (!(await git.branchExists(name))) continue;
+    const range = base ? `${base}..refs/heads/${name}` : `refs/heads/${name}`;
+    const added = (await git.text(["log", "-p", "-m", "--no-ext-diff", "--no-textconv", "--format=", range])).split("\n").filter((l) => l.startsWith("+"));
+    if (SECRET.test(added.join("\n"))) warning = `${name} was not pushed: a commit on it looks as if it holds a secret`;
+    else refs.push(`refs/heads/${name}`);
   }
   const r = await git.run(["push", "--quiet", "origin", ...refs.map((ref) => `${ref}:${ref}`)], { remote: true });
   return r.code === 0 ? warning : `push failed: ${r.stderr.trim()}`;
@@ -65,7 +67,9 @@ const remoteRef = (ref: string) => ref.replace("refs/heads/", "refs/remotes/orig
 /** Learns what other machines have done. Offline, the copy a clone already holds is better than nothing. */
 export async function fetchRuns(git: Git): Promise<void> {
   if ((await git.run(["remote", "get-url", "origin"])).code !== 0) return;
-  await git.run(["fetch", "--quiet", "origin", ...["longrun-state", "longrun"].map((b) => `+refs/heads/${b}/*:refs/remotes/origin/${b}/*`)], { remote: true });
+  await git.run(["fetch", "--quiet", "origin", ...["longrun-state", "longrun"].map((b) => `+refs/heads/${b}/*:refs/remotes/origin/${b}/*`)], { remote: true, timeoutMs: 15_000 }).catch(() => {
+    console.error("warning: origin could not be reached, so its runs are shown as they were last time");
+  });
 }
 
 /** Runs that origin has and this clone has not opened yet, newest first. */

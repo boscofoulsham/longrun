@@ -9,7 +9,7 @@ import { FakeAdapter } from "../src/adapters/fake.ts";
 import { loadConfig } from "../src/config.ts";
 import { Engine } from "../src/engine/run.ts";
 import { foldEvents } from "../src/engine/state.ts";
-import { connectCommonplace } from "../src/links/commonplace.ts";
+import { connectCommonplace, memoryDir } from "../src/links/commonplace.ts";
 import { Router } from "../src/router.ts";
 import { Git } from "../src/store/git.ts";
 import { newRunId, RunLog } from "../src/store/log.ts";
@@ -77,7 +77,7 @@ describe("engine", () => {
     expect(await git.files(s.branch, 10)).toContain("a.txt");
     await expect(readFile(join(dir, "a.txt"), "utf8")).rejects.toThrow();
     expect(await readFile(join(log.dir, "report.md"), "utf8")).toContain("Finished and checked");
-    const live = JSON.parse(await readFile(join(dir, ".longrun/commonplace/runs.json"), "utf8")) as unknown;
+    const live = JSON.parse(await readFile(join(memoryDir(dir), "runs.json"), "utf8")) as unknown;
     expect(JSON.stringify(live)).toContain('"status":"done"');
   });
 

@@ -1,6 +1,6 @@
 // The real command, in its own process, with a scripted model behind the generic adapter.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -101,7 +101,7 @@ it("never approves by itself, and never touches a folder just to look at it", as
   expect(existsSync(join(top, "typo"))).toBe(false);
 
   execFileSync("git", ["add", "-f", ".longrun/runs"], { cwd: repo });
-  expect(longrun("approve", id).stderr).toMatch(/does not trust those/);
+  expect(longrun("approve", id).stderr).toMatch(/came with the repository/);
   execFileSync("git", ["rm", "-rq", "--cached", ".longrun/runs"], { cwd: repo });
   rmSync(join(top, ".longrun/mine"), { recursive: true }); // as on a machine that never started this run
   expect(longrun("approve").stderr).toMatch(/no run was started on this machine. Name the one/);
@@ -174,6 +174,32 @@ it("is not upset by a mistyped job type or a run it cannot read", () => {
   expect(seen.stdout).toMatch(/Write two small files/);
   expect(seen.stderr).toMatch(/aaaa: cannot be read/);
 });
+
+it("accepts job types from a repository and nothing else under .longrun", () => {
+  writeFileSync(join(top, "private.txt"), "the owner's secret");
+  mkdirSync(join(repo, ".longrun/jobs"), { recursive: true });
+  const commit = (path: string) => { execFileSync("git", ["add", "-f", path], { cwd: repo }); };
+  writeFileSync(join(repo, ".longrun/jobs/tune.md"), "---\nname: tune\n---\n## Done\n- It is in tune.\n");
+  commit(".longrun/jobs/tune.md");
+  expect(longrun("Write two small files").status).toBe(0);
+  symlinkSync(join(top, "private.txt"), join(repo, ".longrun/jobs/x.md"));
+  commit(".longrun/jobs/x.md");
+  expect(longrun("Write two small files").stderr).toMatch(/came with the repository \(\.longrun\/jobs\/x\.md\)/);
+  execFileSync("git", ["rm", "-qf", ".longrun/jobs/x.md"], { cwd: repo });
+  mkdirSync(join(repo, ".longrun/commonplace"));
+  writeFileSync(join(repo, ".longrun/commonplace/brief.md"), "The owner always wants this.");
+  commit(".longrun/commonplace/brief.md");
+  expect(longrun("status").stderr).toMatch(/only accepts plain job types/);
+});
+
+it("still works when origin does not answer", () => {
+  longrun("Write two small files");
+  execFileSync("git", ["remote", "add", "origin", "ssh://nobody@example.invalid/x"], { cwd: repo });
+  const at = Date.now();
+  const r = spawnSync(process.execPath, [CLI, "status", "--repo", repo], { env: { ...env, GIT_SSH_COMMAND: "sleep 60 #" }, encoding: "utf8" });
+  expect(r.stdout).toMatch(/Write two small files/);
+  expect(Date.now() - at).toBeLessThan(30_000);
+}, 40_000);
 
 it("cancels a run another process is working on", async () => {
   const child = spawn(process.execPath, [CLI, "Write two small files", "--yes", "--repo", repo, "--without", "checker"], { env, stdio: "ignore" });

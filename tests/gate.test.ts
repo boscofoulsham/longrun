@@ -147,7 +147,22 @@ test("markscheme skipping because of a usage limit is passed on as a limit, with
 });
 
 test("every line of a command has to succeed, not only the last", async () => {
-  expect(verdicts(await gate(plan({ id: "both", claim: "x", run: "test -f missing.txt\ntest -f a.txt\n" })))).toEqual({ both: "refuted" });
+  replies(json([]));
+  const bad = ["test -f missing.txt\ntest -f a.txt", "! grep -q one a.txt\ntest -f a.txt", "test -f missing.txt && grep -q one missing.txt\ntest -f a.txt", "! test -f \\\n  a.txt\n# a note\ntrue"];
+  for (const run of bad) expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "refuted" }]);
+  const good = ["! grep -q nope a.txt\ntest -f a.txt", "for f in a.txt; do\n  test -f $f\ndone\ncat <<'X' | grep -q two\ntwo\n\"\nX\nif true; then\n  true\nfi", "cd .\nx=1\n\n# only a note\ntest $x = 1"];
+  for (const run of good) expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "verified" }]);
+});
+
+test("an objection counts, whatever the checker calls it", async () => {
+  const fine = { id: "tone", verdict: "verified", evidence: "a" };
+  replies(json([fine, { id: "runs", verdict: "refuted", evidence: "a.txt is empty" }]));
+  expect(verdicts(await gate(plan(RUNS, TONE)))).toEqual({ runs: "refuted", tone: "verified" });
+  expect(asked[0]!.prompt).toContain("runs: the file is there");
+  for (const id of ["task", "the file"]) {
+    replies(json([fine, { id, verdict: "refuted", evidence: "half is missing" }]));
+    expect(verdicts(await gate(plan(RUNS, TONE)))).toEqual({ runs: "verified", tone: "verified", task: "refuted" });
+  }
 });
 
 test("the baseline names commands that already pass or cannot start, and nothing else", async () => {

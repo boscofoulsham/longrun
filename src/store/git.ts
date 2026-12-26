@@ -14,6 +14,7 @@ export interface GitRun {
   input?: string | Buffer;
   /** Talking to origin: cloud sessions sign in through GIT_CONFIG_* and reach it through a proxy. */
   remote?: boolean;
+  timeoutMs?: number;
 }
 export interface GitOutput {
   code: number;
@@ -37,7 +38,7 @@ export async function gitRun(cwd: string, args: string[], opts: GitRun = {}): Pr
     const child = execFile(
       "git",
       argv,
-      { cwd: opts.cwd ?? cwd, env: gitEnv(opts.remote ?? false, opts.env), encoding: "buffer", maxBuffer: 256 * 1024 * 1024, timeout: 120_000 },
+      { cwd: opts.cwd ?? cwd, env: gitEnv(opts.remote ?? false, opts.env), encoding: "buffer", maxBuffer: 256 * 1024 * 1024, timeout: opts.timeoutMs ?? 120_000 },
       (err, stdout, stderr) => {
         if (err && typeof err.code !== "number") fail(new Error(`git ${args[0]} did not finish: ${err.message}`));
         else done({ code: err ? (err.code as number) : 0, stdout, stderr: stderr.toString("utf8") });
@@ -183,7 +184,8 @@ export class Git {
     const file = join(await this.commonDir(), "info", "exclude");
     await mkdir(dirname(file), { recursive: true });
     const now = await readFile(file, "utf8").catch(() => "");
-    if (!now.split("\n").includes(".longrun/")) await appendFile(file, `${now && !now.endsWith("\n") ? "\n" : ""}.longrun/\n`);
+    // Job types are part of the project, so those can be committed.
+    if (!now.split("\n").includes("/.longrun/*")) await appendFile(file, `${now && !now.endsWith("\n") ? "\n" : ""}/.longrun/*\n!/.longrun/jobs/\n`);
   }
 
   async files(ref: string, max: number): Promise<string[]> {
@@ -441,6 +443,10 @@ export class Git {
       if (values.map((v) => v.trim()).includes(value)) return sha;
     }
     return null;
+  }
+
+  async changedFiles(from: string, to: string): Promise<string[]> {
+    return split0((await this.run(["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", await this.head(from), await this.head(to)])).stdout);
   }
 
   async diffStat(from: string, to: string): Promise<string> {

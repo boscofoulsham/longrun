@@ -30,8 +30,24 @@ export function foldEvents(events: RunEvent[]): RunState {
   return s;
 }
 
-function addNode(s: RunState, node: PlanNode): void {
-  s.nodes.set(node.id, { node, status: "pending", attempts: 0 });
+function addNode(s: RunState, node: PlanNode, seq: number): void {
+  s.nodes.set(node.id, { node, status: "pending", attempts: 0, addedAt: seq });
+}
+
+/** A failed step is made good by a step that ran because it failed, or by a repair or new plan that came later. */
+export function replaced(s: RunState, id: string): boolean {
+  const at = s.nodes.get(id)?.failedAt ?? Infinity;
+  return [...s.nodes.values()].some((m) => m.status === "done" && (m.node.when?.node === id || m.addedAt > at));
+}
+
+/** Gives failed steps another go, and with them the steps that were skipped because of it. */
+function retryFailed(s: RunState): void {
+  const again = [...s.nodes.values()].filter((n) => n.status === "failed" && !replaced(s, n.node.id));
+  for (let n = again.shift(); n; n = again.shift()) {
+    Object.assign(n, { status: "pending", attempts: 0 });
+    const id = n.node.id;
+    again.push(...[...s.nodes.values()].filter((m) => m.status === "skipped" && !m.dropped && (m.node.when?.node === id || m.node.needs.includes(id))));
+  }
 }
 
 function change(s: RunState, id: string, patch: Partial<NodeState>): void {
@@ -50,7 +66,7 @@ function apply(s: RunState, e: RunEvent): void {
       s.planHash = e.hash;
       s.type = e.plan.type;
       s.nodes.clear();
-      for (const n of e.plan.nodes) addNode(s, n);
+      for (const n of e.plan.nodes) addNode(s, n, e.seq);
       s.status = "awaiting_approval";
       return;
     case "run.approved":
@@ -68,7 +84,7 @@ function apply(s: RunState, e: RunEvent): void {
         s.replans = 0;
         s.governor = [];
         s.result = null;
-        for (const n of s.nodes.values()) if (n.status === "failed") Object.assign(n, { status: "pending", attempts: 0 });
+        retryFailed(s);
       }
       // Being cut off is not the step's fault, so it does not use up one of its tries.
       for (const n of s.nodes.values()) if (n.status === "running") Object.assign(n, { status: "pending", attempts: n.attempts - 1 });
@@ -88,14 +104,14 @@ function apply(s: RunState, e: RunEvent): void {
       change(s, e.node, { status: "done", commit: e.commit, summary: e.summary, outcome: e.outcome });
       return;
     case "node.failed":
-      change(s, e.node, { status: e.final ? "failed" : "pending", lastFailure: e.reason });
+      change(s, e.node, { status: e.final ? "failed" : "pending", lastFailure: e.reason, failedAt: e.seq });
       return;
     case "node.skipped":
       change(s, e.node, { status: "skipped", summary: e.reason });
       return;
     case "plan.extended":
-      for (const id of e.drop) if (s.nodes.get(id)?.status !== "done") change(s, id, { status: "skipped", summary: e.reason });
-      for (const n of e.nodes) addNode(s, n);
+      for (const id of e.drop) if (s.nodes.get(id)?.status !== "done") change(s, id, { status: "skipped", summary: e.reason, dropped: true });
+      for (const n of e.nodes) addNode(s, n, e.seq);
       if (e.by === "replan") s.replans++;
       return;
     case "gate":

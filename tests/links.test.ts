@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { connectCommonplace } from "../src/links/commonplace.ts";
+import { connectCommonplace, memoryDir } from "../src/links/commonplace.ts";
 import type { Commonplace, Config } from "../src/types.ts";
 import { startFakeCommonplace } from "./fakes/commonplace.ts";
 import type { FakeServer } from "./fakes/commonplace.ts";
@@ -13,6 +13,7 @@ let server: FakeServer | undefined;
 beforeEach(async () => {
   repo = await mkdtemp(join(tmpdir(), "longrun-links-"));
   vi.stubEnv("TEST_MEMORY_TOKEN", TOKEN);
+  vi.stubEnv("HOME", repo);
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -23,7 +24,7 @@ const connect = (url: string | null): Commonplace =>
   connectCommonplace({ commonplace: url ? { url, tokenEnv: "TEST_MEMORY_TOKEN" } : null, off: [] } as unknown as Config, repo);
 const RUN = { title: "Tidy the docs", repo: "demo", agent: "longrun", chat_url: null, parent_id: null };
 const local = async (): Promise<{ runs: Record<string, unknown>[]; events: Record<string, unknown>[] }> =>
-  JSON.parse(await readFile(join(repo, ".longrun/commonplace/runs.json"), "utf8"));
+  JSON.parse(await readFile(join(memoryDir(repo), "runs.json"), "utf8"));
 
 test.each([false, true])("a whole run against a strict server (event stream: %s)", async (sse) => {
   server = await startFakeCommonplace({ sse, token: TOKEN, brief: "x".repeat(100) });
@@ -95,7 +96,7 @@ test("a dead server costs one attempt, warns once, explains the proxy, and keeps
   expect(fetches).toHaveBeenCalledTimes(1);
   fetches.mockRestore();
   expect((await local()).runs[0]).toMatchObject({ status: "checking" });
-  expect(await readFile(join(repo, ".longrun/commonplace/lessons.md"), "utf8")).toBe("- [observed] a lesson\n");
+  expect(await readFile(join(memoryDir(repo), "lessons.md"), "utf8")).toBe("- [observed] a lesson\n");
   const warnings = c.warnings().join("\n");
   expect(warnings).toContain("cannot connect");
   expect(warnings).toContain("NODE_USE_ENV_PROXY=1");
@@ -112,8 +113,8 @@ test("a refused sign-in is a warning that does not show the token", async () => 
 
 test("local files hold the exact contract shapes, and updates made at once are all kept", async () => {
   const c = connect(null);
-  await mkdir(join(repo, ".longrun/commonplace"), { recursive: true });
-  await writeFile(join(repo, ".longrun/commonplace/brief.md"), "remember this\n");
+  await mkdir(memoryDir(repo), { recursive: true });
+  await writeFile(join(memoryDir(repo), "brief.md"), "remember this\n");
   expect(await c.brief("x", 100)).toBe("remember this");
   const id = await c.start(RUN);
   await Promise.all(Array.from({ length: 10 }, (_, i) => c.update(id!, { event: { kind: "progress", text: `step ${i}` } })));

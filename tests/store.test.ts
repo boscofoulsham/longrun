@@ -293,6 +293,11 @@ describe("checkpoint", () => {
     await log.append(created(base));
     expect(await checkpoint(git, log, true, "longrun/x")).toMatch(/longrun\/x was not pushed/);
     expect(sh(origin, "branch", "--list", "longrun/x")).toBe("");
+    // Work kept after a clash goes up under its own name.
+    sh(dir, "branch", "-f", "longrun/x", "main");
+    sh(dir, "branch", "longrun/x-two", "main");
+    await checkpoint(git, log, true, "longrun/x");
+    expect(sh(origin, "branch", "--list", "longrun/*", "--format=%(refname:short)").split("\n")).toEqual(["longrun/x", "longrun/x-two"]);
     const saved = await git.head(`longrun-state/${log.id}`);
     await log.append({ kind: "note", text: fake });
     expect(await checkpoint(git, log, false, "longrun/x")).toMatch(/secret/);

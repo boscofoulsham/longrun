@@ -100,9 +100,10 @@ async function main(argv: string[]): Promise<number> {
   // Only a new goal may create a repository or its first commit.
   if (command !== "new" && !found) throw new Usage(`${dir} is not a git repository, so it has no runs`);
   const git = found && command !== "new" ? found : await Git.ensureRepo(dir);
-  // Runs are never committed to the project itself, so these came with the repository and not from its owner.
+  // A project may bring job types and nothing else. Any other committed file or link here did not come from the owner.
   const link = [join(dir, ".longrun"), runsDir(dir)].some((p) => lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink());
-  if (link || (await git.run(["ls-files", "--", ".longrun/runs"])).stdout.length > 0) throw new Usage(`${dir} has run folders that came with the repository (.longrun/runs is committed or a link). longrun does not trust those. Remove them first`);
+  const brought = (await git.text(["ls-files", "-s", "-z", "--", ":(icase).longrun"])).split("\0").filter((l) => l && !/^100(644|755) \w+ 0\t\.longrun\/jobs\/[^/]+\.md$/.test(l));
+  if (link || brought.length > 0) throw new Usage(`${dir} has files under .longrun that came with the repository (${brought.map((l) => l.split("\t")[1]).slice(0, 3).join(", ") || "it is a link"}). longrun only accepts plain job types in .longrun/jobs/*.md. Remove the others first`);
   if (command !== "new") await fetchRuns(git);
   const known = [...new Set([...(await listRuns(git.repo)), ...(await runsOnOrigin(git))])].sort().reverse();
   /** The run the person means. Without an id, only one they started or named before on this machine will do. */
@@ -123,7 +124,8 @@ async function main(argv: string[]): Promise<number> {
       }
       const { events, working, report } = seen;
       const s = foldEvents(events);
-      if (command === "report") console.log(report ?? renderStatus(id, s, working));
+      // While a run goes on, its last report is about an earlier stop.
+      if (command === "report") console.log(["running", "checking"].includes(s.status) ? renderStatus(id, s, working) : (report ?? renderStatus(id, s, working)));
       else if (o.json) console.log(JSON.stringify({ id, status: s.status, working, title: s.title, branch: s.branch, result: s.result, spent: s.spent, steps: [...s.nodes.values()].map((n) => ({ id: n.node.id, status: n.status, model: n.model })), checks: s.gates.at(-1)?.claims ?? [] }));
       else console.log(renderStatus(id, s, working));
     }
@@ -157,11 +159,11 @@ async function main(argv: string[]): Promise<number> {
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
+  const engine = new Engine({
+    config, router: await Router.create(config), git, log, commonplace: connectCommonplace(config, git.repo), signal: stop.signal,
+    say: (line) => console.error(`[${new Date().toTimeString().slice(0, 5)}] ${line}`),
+  });
   try {
-    const engine = new Engine({
-      config, router: await Router.create(config), git, log, commonplace: connectCommonplace(config, git.repo), signal: stop.signal,
-      say: (line) => console.error(`[${new Date().toTimeString().slice(0, 5)}] ${line}`),
-    });
     if (command === "cancel") {
       await engine.cancel();
       return 0;
@@ -202,6 +204,7 @@ async function main(argv: string[]): Promise<number> {
       console.log(`Stopped. Carry on with: longrun resume ${log.id}`);
       return 130;
     }
+    if (!engine.state().plan) (err as Error).message += `\nWhen that is sorted out: longrun resume ${log.id}`;
     throw err;
   } finally {
     process.off("SIGINT", onSignal);

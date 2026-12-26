@@ -1,8 +1,9 @@
 // Live run state (contract A), the starting brief (contract C) and lessons, over MCP. Falls back to local files.
 // Nothing here may throw: a memory server that is down must not stop a run.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
 import { scrubSecrets } from "../adapters/process.ts";
 import type { Commonplace, Config, LiveEvent, LiveStatus } from "../types.ts";
 
@@ -39,7 +40,11 @@ function tidyLessons(lines: string[]): string[] {
 
 // ---------- local files ----------
 
-/** The exact contract shapes, written to <repo>/.longrun/commonplace. Used until the real server has them. */
+/** Kept in the owner's home, not in the repository: a clone could bring its own "memory", or a link to the owner's files. */
+export const memoryDir = (repo: string): string =>
+  join(homedir(), ".longrun", "memory", `${basename(repo)}-${createHash("sha256").update(resolve(repo)).digest("hex").slice(0, 6)}`);
+
+/** The exact contract shapes, in files. Used until the real server has them. */
 class FakeCommonplace implements Commonplace {
   readonly name = "local files";
   private readonly dir: string;
@@ -47,7 +52,7 @@ class FakeCommonplace implements Commonplace {
   private queue: Promise<void> = Promise.resolve();
 
   constructor(repo: string) {
-    this.dir = join(repo, ".longrun", "commonplace");
+    this.dir = memoryDir(repo);
   }
 
   async brief(_task: string, maxTokens: number): Promise<string> {
@@ -315,7 +320,7 @@ class McpCommonplace implements Commonplace {
     const clean = tidyLessons(lines);
     if (clean.length === 0) return;
     if ((await this.has("memory_append")) && (await this.call("memory_append", { path: LESSONS, lines: clean })) !== null) return;
-    this.problems.add("commonplace: lessons could not be sent, so they are in .longrun/commonplace/lessons.md");
+    this.problems.add("commonplace: lessons could not be sent, so they are in ~/.longrun/memory");
     await this.local.remember(clean);
   }
 

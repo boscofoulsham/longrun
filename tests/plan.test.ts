@@ -10,7 +10,7 @@ const plan = (nodes: PlanNode[], extra: Partial<Plan> = {}): Plan => ({
 });
 const stateOf = (statuses: Record<string, NodeStatus>, nodes: PlanNode[] = []): RunState => ({
   status: "running", goal: "g", type: "code", title: "t", base: "b", branch: "x", plan: null, planHash: null, approved: true,
-  nodes: new Map(Object.entries(statuses).map(([id, status]) => [id, { node: nodes.find((n) => n.id === id) ?? node(id), status, attempts: 1 }])),
+  nodes: new Map(Object.entries(statuses).map(([id, status]) => [id, { node: nodes.find((n) => n.id === id) ?? node(id), status, attempts: 1, addedAt: 0 }])),
   gates: [], gatesBefore: 0, replans: 0, governor: [], limited: new Map(), spent: { sessions: 0, tokens: 0, unknownSessions: 0, costUsd: 0, activeMs: 0 }, result: null,
 });
 const problemsOf = (f: () => unknown): string[] => {

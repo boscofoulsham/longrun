@@ -72,7 +72,7 @@ It does code, research, growth campaigns and documents. Each kind has its own pl
 ## Works with
 
 - **[markscheme](https://github.com/boscofoulsham/markscheme)** as the final gate, through `markscheme verify`. Without it a small built-in checker does the job.
-- **[mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace)** for the starting brief, live run state and lessons learnt. Without it, a local folder.
+- **[mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace)** for the starting brief, live run state and lessons learnt. Without it, files in `~/.longrun/memory`.
 
 RESULTS_GO_HERE
 

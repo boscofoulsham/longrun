@@ -20,7 +20,7 @@ import type { Git } from "../store/git.ts";
 import type { RunLog } from "../store/log.ts";
 import type { AgentRequest, AgentResult, Choice, ClaimResult, Commonplace, Config, EventBody, LiveStatus, Needs, Part, Plan, PlanNode, Role, RunState } from "../types.ts";
 import { decide, decideBlocked, failing } from "./governor.ts";
-import { foldEvents, nextSteps, RESTING } from "./state.ts";
+import { foldEvents, nextSteps, replaced, RESTING } from "./state.ts";
 
 const run = promisify(execFile);
 const MINUTE = 60_000;
@@ -400,7 +400,7 @@ export class Engine {
     const bad = failing(claims);
     if (bad.length === 0) {
       const unchecked = claims.filter((c) => c.verdict === "skipped");
-      const lost = [...s.nodes.values()].filter((n) => n.status === "failed" && !this.replaced(n.node.id));
+      const lost = [...s.nodes.values()].filter((n) => n.status === "failed" && !replaced(s, n.node.id));
       if (lost.length > 0) {
         await this.finish("needs_you", `Every check passed, but a planned step failed and nothing replaced it: ${lost.map((n) => `${n.node.title} (${n.lastFailure ?? "no reason"})`).join("; ")}. Please look at branch ${s.branch}.`);
       } else if (unchecked.length === 0) {
@@ -413,15 +413,6 @@ export class Engine {
     const after = this.state();
     const decision = this.on("governor") || after.gates.length >= 12 ? decide(after) : ({ action: "repair", reason: "the governor is off" } as const);
     return this.act(after, decision, bad);
-  }
-
-  /** A failed step is made good by a step that ran because it failed, or by a repair or new plan that came later. */
-  private replaced(id: string): boolean {
-    const { nodes } = this.state();
-    const events = this.d.log.events();
-    const at = events.findLastIndex((e) => e.kind === "node.failed" && e.node === id);
-    const later = events.slice(at + 1).flatMap((e) => (e.kind === "plan.extended" ? e.nodes.map((n) => n.id) : []));
-    return [...nodes.values()].some((m) => m.status === "done" && (m.node.when?.node === id || later.includes(m.node.id)));
   }
 
   private async act(s: RunState, decision: ReturnType<typeof decide>, bad: ClaimResult[]): Promise<boolean> {
@@ -598,7 +589,7 @@ export class Engine {
     const commit = await this.d.git.head(s.branch);
     const done = [...s.nodes.values()].filter((n) => n.status === "done");
     const builder = this.lastBuilder();
-    const files = (await this.d.git.diffStat(s.base, commit)).split("\n").map((l) => l.split("|")[0]!.trim()).filter(Boolean).slice(0, 200);
+    const files = (await this.d.git.changedFiles(s.base, commit)).slice(0, 200);
     for (let busy = 0; ; ) {
       const checker = this.on("checker") ? await this.choose({ role: "checker", type: s.type, difficulty: "hard", ...(builder ? { avoidLab: builder.lab, builder: builder.model } : {}) }) : null;
       const dir = await this.checkout(`check-${round}`, commit, plan.setup);

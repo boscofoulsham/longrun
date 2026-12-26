@@ -94,7 +94,10 @@ const text = z.preprocess((v) => (typeof v === "number" ? String(v) : (v ?? ""))
 const id = z.preprocess(slug, z.string("is missing").regex(/^[a-z0-9][a-z0-9-]*$/, "needs a short kebab-case name").max(60));
 const ids = z.preprocess((v) => list(typeof v === "number" ? String(v) : v), z.array(id));
 const strings = z.preprocess(list, z.array(z.string()));
-const sentences = z.preprocess((v) => (typeof v === "string" ? [v] : (v ?? [])), z.array(text));
+const sentences = z.preprocess((v) => {
+  const all = typeof v === "string" ? [v] : (v ?? []);
+  return Array.isArray(all) ? all.filter((x) => !(typeof x === "string" && /^(none|n\/a|nothing)?\.?$/i.test(x.trim()))) : all;
+}, z.array(text));
 const command = z.preprocess((v) => optional(Array.isArray(v) ? v.join(" && ") : v), z.string().trim().optional());
 
 const WhenSchema = z.preprocess(
