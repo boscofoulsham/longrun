@@ -10,10 +10,12 @@ $ longrun "Write the two small tools described in SPEC.md, tally.py and best.py.
 Steps
  1. Write tally.py and best.py [build-tools] (easy)
 Done when
-  - tally.py leaves out rows whose qty is not a whole number above 0 and ends with the count of skipped rows.
-     (a command decides)
-  - best.py gets its rows from reading code defined in tally.py, and has no copy of its own.
+  - tally.py and best.py exist at the repository root.
+     $ test -f tally.py && test -f best.py
+  - best.py imports the file-reading code from tally.py rather than duplicating it.
      (a separate checker decides)
+Assumed
+  - A shop whose rows are all skipped is not listed. The skipped line still counts its rows.
 Nothing has been built. Next: longrun approve 20261226-1504-69be
 ```
 
@@ -23,7 +25,7 @@ Built by Bosco Foulsham, December 2026. Version 1 (Claude only, code only) is at
 
 ## Set up
 
-You need Node 22.18 or later, git 2.38 or later, and at least one AI command line that is signed in: [Claude Code](https://code.claude.com/docs), [Codex CLI](https://developers.openai.com/codex), [Gemini CLI](https://geminicli.com), or any command that takes a prompt on standard input.
+You need Node 22.18 or later, git 2.38 or later, and at least one AI command line that is signed in: [Claude Code](https://code.claude.com/docs), [Codex CLI](https://developers.openai.com/codex), [Gemini CLI](https://geminicli.com) (paid key or enterprise licence), [Antigravity CLI](https://antigravity.google), or any command that takes a prompt on standard input.
 
 ```bash
 git clone https://github.com/boscofoulsham/longrun && cd longrun && npm ci && npm link
@@ -62,7 +64,7 @@ If a lab's usage limit is reached part way through a step, the next lab's model 
 ## What it does, in order
 
 1. Reads the brief from your memory server, if you have one.
-2. One session plans: a few steps and a written definition of done, mostly commands. The commands are tried on today's files first, so a broken or already-passing check shows up before you approve.
+2. One session plans: a few steps and a written definition of done. A plain command decides where one can, and the checker decides the rest. The commands are tried on today's files first, so a broken or already-passing check shows up before you approve.
 3. You approve once. The definition of done cannot change after that.
 4. Builders work, each in its own copy. Independent steps run at the same time. Steps can branch on what an earlier step found.
 5. The commands run in a fresh copy. Then a separate session tries to prove the work wrong.
@@ -76,14 +78,29 @@ It does code, research, growth campaigns and documents. Each kind has its own pl
 - **[markscheme](https://github.com/boscofoulsham/markscheme)** as the final gate, through `markscheme verify`. Without it a small built-in checker does the job.
 - **[mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace)** for the starting brief, live run state and lessons learnt. Without it, files in `~/.longrun/memory`.
 
-RESULTS_GO_HERE
+## Does it help?
+
+Measured on six realistic jobs. Full tables, limits and the parts that did not help are in [the proof](docs/PROOF.md).
+
+| Set-up | Passed | New tokens per job |
+| --- | --- | --- |
+| Claude Sonnet, plain | 11 of 12 | 31k |
+| Claude Sonnet, longrun | 21 of 22 | 104k |
+| Claude Haiku, plain | 15 of 18 | 70k |
+| Haiku builds and checks, longrun | 9 of 12 | 428k |
+| Haiku builds, Sonnet checks, longrun | 12 of 12 | 344k |
+
+- **For a job that fits in one sitting, use a strong model on its own.** longrun costs at least three times as much and the work is not measurably better.
+- **Killed after 40 seconds**, 6 of 6 longrun jobs were resumed and passed. Plain sessions left 5 of 6 unfinished.
+- **Jobs moved between Claude and an OpenAI model**, once in each direction, and both passed.
+- **The checker should be at least as strong as the builder.** Set it with `--checker`.
 
 ## Limits
 
 - Commands planned by the model run on the machine longrun is on, with your user's access. Run it somewhere you would let an agent work: a cloud session, a container, a runner.
 - A finished run means the listed checks passed and a separate session found no gap. It does not mean there are no bugs. Read the report.
 - State from a step that was cut off half way survives on the same machine, not across machines. Another machine starts that step again.
-- NOT_RUN_LIVE
+- Not run live yet: GPT through a ChatGPT plan, Gemini CLI, Antigravity CLI, a real usage limit, and the Actions workflow with a real sign-in. These are tested against recorded replies. Codex CLI has run live with the open model gpt-oss-20b.
 
 ## Licence
 
