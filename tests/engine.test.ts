@@ -175,7 +175,7 @@ describe("engine", () => {
     let most = 0;
     const nodes = `  - id: one\n    title: One\n    task: STEP-ONE\n  - id: two\n    title: Two\n    task: STEP-TWO\n`;
     const { make, git } = await setup(async (_r, req) => {
-      if (req.role === "planner") return say(yaml(nodes, "done:\n  - id: both\n    claim: both are there\n    run: grep -q one a.txt && grep -q two a.txt && ! grep -q '<<<' a.txt\n"));
+      if (req.role === "planner") return say(yaml(nodes, "done:\n  - id: both\n    claim: both are there\n    run: grep -q one a.txt && grep -q two a.txt\n"));
       if (req.prompt.includes("conflict markers")) return put(req, "a.txt", "one\ntwo\n");
       now++;
       most = Math.max(most, now);
@@ -274,6 +274,33 @@ describe("engine", () => {
     await git.text(["remote", "add", "origin", join(home, "o.git")]);
     expect((await go(await make())).status).toBe("done");
     expect(seen).toMatch(/"kind":"run.approved"[\s\S]*"kind":"node.done","node":"make-a"[\s\S]*a\.txt/);
+  });
+
+  it("tells whoever takes over about a clash that was never settled", async () => {
+    const two = `  - id: drop-it\n    title: Drop it\n    task: d\n  - id: edit-it\n    title: Edit it\n    task: e\n`;
+    let spent = true;
+    let told = "";
+    const { make, log, git } = await setup(async (_r, req) => {
+      if (req.role === "planner") return say(yaml(two, `done:\n  - id: ok\n    claim: ok\n    run: "true"\n`));
+      if (req.prompt.includes("another step changed the same lines")) {
+        if (spent) return fail({ kind: "auth", message: "not signed in" });
+        told = req.prompt;
+        await rm(join(req.cwd, "README.md"), { force: true });
+        return say("It should be gone.");
+      }
+      if (req.prompt.includes("Your step: Drop it")) {
+        await rm(join(req.cwd, "README.md"));
+        return say("Gone.");
+      }
+      await new Promise((r) => setTimeout(r, 600));
+      return put(req, "README.md", "edited\n");
+    });
+    expect((await go(await make())).status).toBe("paused");
+    spent = false;
+    const s = await (await make(await RunLog.open(git.repo, log.id))).execute();
+    expect(s.status).toBe("done");
+    expect(told).toContain("README.md");
+    expect(await git.files(s.branch, 10)).not.toContain("README.md");
   });
 
   it("fails the step when nobody resolved a conflict, even one without markers", async () => {

@@ -44,7 +44,11 @@ const LOOK = '__s=("$?" "${PIPESTATUS[@]}"); for __c in "${__s[@]}"; do case $__
  * One line, then a look at its result. `bash -e` alone would let `a && b` fail unnoticed, and "!" or a pipe would hide
  * a missing tool. `hides` in plan.ts lets only single, whole lines get this far.
  */
-const oneLine = (command: string): string => `${command.trim()}\n${LOOK}`;
+const oneLine = (command: string): string => {
+  // grep says 1 for "not there" and 2 for "could not look", and "!" makes both look like a pass.
+  const search = /^\s*!\s*(git\s+)?([ef]?grep|rg)\b/.test(command) ? 's=${PIPESTATUS[0]}; if [ "$s" -gt 1 ]; then exit 127; fi; [ "$s" -eq 1 ]\n' : "";
+  return `${command.trim()}\n${search}${LOOK}`;
+};
 
 export async function runCommand(script: string, dir: string, timeoutMs: number, logDir: string, signal?: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
   const r = await runProcess({ argv: ["bash", "-e", "-c", script], cwd: dir, env: baseEnv(), timeoutMs, pidFile: join(logDir, `command-${randomBytes(4).toString("hex")}.pid`), ...(signal ? { signal } : {}) });
@@ -288,12 +292,15 @@ function parseFindings(text: string, known: string[]): Map<string, Finding> {
     const m = ANSWER.exec(line);
     if (!m) continue;
     const id = m[1]?.replace(/^[`"'*<]+|[`"'*>:]+$/g, "");
-    const said = str(m[2]).replace(/[*`".]/g, "").toLowerCase();
+    // Only the words asked for count. Anything else is asked again, unless it is plainly an objection.
+    const words = str(m[2]).toLowerCase().replace(/\(.*\)/g, " ").replace(/[^a-z ]/g, " ").trim().replace(/ +/g, " ");
+    const said = /^(refuted|gap|incomplete|false|wrong|fail)/.test(words) ? "refuted" : /^(unproven|partly|partial|not )/.test(words) ? "unproven" : words;
+    if (!["refuted", "unproven", "skipped", id === undefined ? "complete" : "verified"].includes(said)) continue;
     const evidence = str(m[3]).replace(/\s*\|$/, "");
     if (id === undefined) {
       // Only a plain "complete" lets the task through. Anything else has to be looked at.
       if (said === "complete") keepWorse(answers, "task", { verdict: "verified", evidence });
-      else keepWorse(answers, "task", said === "gap" && evidence ? toFinding({ verdict: "refuted", evidence }) : { verdict: "unproven", evidence: evidence || "the checker did not say plainly that the task as a whole is done" });
+      else keepWorse(answers, "task", said === "refuted" && evidence ? toFinding({ verdict: "refuted", evidence }) : { verdict: "unproven", evidence: evidence || "the checker did not say plainly that the task as a whole is done" });
       continue;
     }
     const f = toFinding({ verdict: said, evidence });

@@ -70,7 +70,7 @@ class FakeCommonplace implements Commonplace {
   }
 
   async update(id: string, change: Change): Promise<void> {
-    await this.change(id, { ...(change.agent ? { agent: change.agent } : {}), ...(change.status ? { status: change.status } : {}), ...(change.needs !== undefined ? { needs: change.needs } : {}) }, change.event);
+    await this.change(id, { ...(change.status ? { status: change.status } : {}), ...(change.needs !== undefined ? { needs: change.needs } : {}) }, change.event);
   }
 
   async finish(id: string, status: LiveStatus, result: string): Promise<void> {

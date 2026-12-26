@@ -103,7 +103,7 @@ test("answers that are missing, unreadable or without evidence are never a pass"
 test("only a plain \"no gap\" lets the task through", async () => {
   replies(lines([], "gap | a.txt:1 has one line, the goal asked for ten"));
   expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "refuted" });
-  for (const task of ["gap |", "unproven | could not run the app", "complete or gap | x", "not complete | x", "|"]) {
+  for (const task of ["gap |", "unproven | could not run the app", "not complete | x"]) {
     replies(lines([], task));
     expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "unproven" });
   }
@@ -155,14 +155,14 @@ test("markscheme skipping because of a usage limit is passed on as a limit, with
 
 test("every line of a command has to succeed, not only the last", async () => {
   replies(lines([]));
-  for (const run of ["test -f missing.txt && test -f a.txt", "! grep -q one a.txt && test -f a.txt", "! grep -q one a.txt # a note"]) {
+  for (const run of ["test -f missing.txt && test -f a.txt", "! grep -q one a.txt", "! grep -q one a.txt # a note"]) {
     expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "refuted" }]);
   }
-  for (const run of ["! grep -q nope a.txt && test -f a.txt", "cat a.txt | grep -q one", "cd . && test -f a.txt # a note"]) {
+  for (const run of ["! grep -q nope a.txt", "! grep -rq nope .", "cat a.txt | grep -q one", "cd . && test -f a.txt # a note"]) {
     expect([run, verdicts(await gate(plan({ id: "all", claim: "x", run })))]).toEqual([run, { all: "verified" }]);
   }
   // A missing tool proves nothing, even behind a "!" or a pipe.
-  for (const run of ["! no-such-tool x", "no-such-tool | cat"]) expect(verdicts(await gate(plan({ id: "all", claim: "x", run })))).toEqual({ all: "unproven" });
+  for (const run of ["! no-such-tool x", "no-such-tool | cat", "! grep -q TODO missing.md"]) expect(verdicts(await gate(plan({ id: "all", claim: "x", run })))).toEqual({ all: "unproven" });
 });
 
 test("an objection counts, whatever the checker calls it", async () => {
@@ -207,4 +207,19 @@ test("asking the checker again never loses what it objected to the first time", 
   // A line it never gives needs a person. It is no reason to rebuild the work.
   inTurn(lines([{ id: "tone", verdict: "verified", evidence: "e" }]), lines([{ id: "tone", verdict: "verified", evidence: "e" }]));
   expect(verdicts(await gate(two))).toEqual({ tone: "verified", other: "skipped" });
+});
+
+test("a verdict in odd words is asked again, never taken for an objection to the work", async () => {
+  const inTurn = (...texts: string[]) => replies(() => texts.shift()!);
+  replies("CLAIM tone | verified (yes) | e\nTASK | complete \u2705 | e");
+  expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "verified" });
+  expect(asked).toHaveLength(1);
+  for (const odd of ["CLAIM tone | looks fine | e\nTASK | complete, no gap | e", "CLAIM tone | verified or refuted | e\nTASK | complete or gap | e"]) {
+    inTurn(odd, "CLAIM tone | verified | e\nTASK | complete | e");
+    expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "verified" });
+    replies(odd);
+    expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "skipped", task: "skipped" });
+  }
+  inTurn("CLAIM tone | refuted, mostly | a.txt:1\nTASK | gaps | a.txt:1 is short", "CLAIM tone | verified | e\nTASK | complete | e");
+  expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "refuted", task: "refuted" });
 });

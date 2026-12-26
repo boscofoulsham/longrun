@@ -434,6 +434,15 @@ export class Git {
     throw new Error(`${branch} kept changing underneath the merge (or is locked), so it was not moved`);
   }
 
+  /** A merge that was stopped before anybody settled it: the files that clash, and the step's own commit. */
+  async openMerge(dir: string): Promise<{ paths: string[]; own: string } | null> {
+    const wt = await this.tree(dir);
+    const [own = "", theirs = ""] = (await readFile(join(wt.admin, "longrun-base"), "utf8").catch(() => "")).split(" ");
+    if (!theirs || !existsSync(join(wt.admin, "MERGE_HEAD"))) return null;
+    const paths = split0((await this.run([...wt.args, "diff", "--name-only", "-z", "--diff-filter=U"], wt.at())).stdout);
+    return paths.length > 0 ? { paths, own } : null;
+  }
+
   async mergeInWorktree(dir: string, ref: string): Promise<string[]> {
     const theirs = await this.head(ref);
     await this.commitAll(dir, "longrun: work so far");

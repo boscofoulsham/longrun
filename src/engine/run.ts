@@ -45,6 +45,9 @@ class Pause extends Error {}
 /** longrun itself was told to stop. The log already holds everything, so nothing is written. */
 export class Interrupted extends Error {}
 
+const OFFLINE = " NOT ON ORIGIN: ";
+const clash = (paths: string[]): string => `Your work is done, but another step changed the same lines. These files clash and may hold conflict markers: ${paths.join(", ")}. If one step deleted a file, decide whether it should be gone. Resolve them so both changes survive, and remove every marker.`;
+
 export class Engine {
   private readonly d: Deps;
   private liveId: string | null = null;
@@ -83,7 +86,6 @@ export class Engine {
     if (!line) return;
     this.d.say?.(line);
     if (!this.liveId || body.kind === "run.finished") return; // the handback says how it ended
-    if (body.kind === "node.started") await this.d.commonplace.update(this.liveId, { agent: `longrun (${body.model})` });
     if (body.kind === "gate") {
       for (const c of body.claims) {
         await this.d.commonplace.update(this.liveId, { event: { kind: "check", text: `${c.verdict}: ${c.claim}`, data: { claim: c.claim, verdict: c.verdict, evidence: c.evidence, checker: c.checker } } });
@@ -349,7 +351,11 @@ export class Engine {
     if (!start.approved) throw new Error("the plan is not approved yet");
     if (start.status === "done" || start.status === "cancelled") {
       if (this.d.config.push) await this.save(); // finished here, but perhaps never pushed
-      return start;
+      const [told = "", late] = (start.result ?? "").split(OFFLINE);
+      if (late === undefined || this.unsaved || !this.d.config.push) return start;
+      await this.add({ kind: "run.finished", status: start.status, result: told });
+      await this.save();
+      return this.state();
     }
     if (await this.d.git.isCheckedOut(start.branch)) throw new Error(`${start.branch} is checked out somewhere, and longrun needs to move it. Switch that checkout to another branch, then: longrun resume ${this.d.log.id}`);
     for (const n of start.nodes.values()) {
@@ -500,7 +506,8 @@ export class Engine {
     const dir = await this.checkout(`step-${node.id}`, await git.head(s.branch), plan.setup);
     const earlier = [...s.nodes.values()].filter((n) => n.status === "done" && n.summary && (node.needs.includes(n.node.id) || node.when?.node === n.node.id || node.id.startsWith("fix-")))
       .map((n) => ({ id: n.node.id, title: n.node.title, summary: n.summary! }));
-    const feedback = s.nodes.get(node.id)?.lastFailure ?? "";
+    const open = await git.openMerge(dir);
+    const feedback = [s.nodes.get(node.id)?.lastFailure, open && clash(open.paths)].filter(Boolean).join("\n\n");
     // Files from a session that longrun or the machine cut off: whoever builds now must know they are there.
     const unmerged = await git.unmerged(dir, s.branch);
     const leftOver = [...(unmerged ? [`(all of commit ${unmerged.slice(0, 10)}, which you stand on)`] : []), ...(await git.changed(dir)).slice(0, 20)];
@@ -526,8 +533,10 @@ export class Engine {
       const reason = `${result.failure?.kind ?? "error"}: ${result.failure?.message ?? "no reason given"}`.slice(0, 500);
       const final = attempt >= NODE_TRIES;
       // Work that exists is kept: the check decides whether it is good, not how the session ended.
-      if (!final || ((await git.changed(dir)).length === 0 && !unmerged)) {
-        await this.add({ kind: "node.failed", node: node.id, attempt, reason, final });
+      // An open clash is not finished work: a deletion on one side would be undone without a trace.
+      if (!final || open || ((await git.changed(dir)).length === 0 && !unmerged)) {
+        if (final && open) await git.updateRef(`refs/heads/${s.branch}-${node.id}`, open.own, "");
+        await this.add({ kind: "node.failed", node: node.id, attempt, reason: final && open ? `${reason}. Its work clashes with another step's and is kept on branch ${s.branch}-${node.id}` : reason, final });
         if (final) await this.drop(`step-${node.id}`);
         return;
       }
@@ -562,8 +571,7 @@ export class Engine {
         conflicts ??= await git.mergeInWorktree(dir, s.branch);
         if (conflicts.length > 0) {
           await this.add({ kind: "note", text: `${node.id} and another step changed the same lines in ${conflicts.join(", ")}` });
-          const why = `Your work is done, but another step changed the same lines. These files now hold conflict markers: ${conflicts.join(", ")}. Resolve them so both changes survive, and remove every marker.`;
-          const { result: again } = await ask(why);
+          const { result: again } = await ask(clash(conflicts));
           if (!again.ok) break; // nobody resolved it, and a deletion on one side leaves no marker to notice that by
           said = { ...said, summary: `${said.summary}\n${parseOutcome(again.text).summary}` };
           await git.restore(dir, plan.protect);
@@ -665,7 +673,7 @@ export class Engine {
 
   private async finish(status: "done" | "failed" | "needs_you" | "paused" | "cancelled", result: string): Promise<void> {
     await this.save(); // first, so that the result can say whether the work got to origin
-    if (this.d.config.push && this.unsaved) result += ` NOT ON ORIGIN: ${this.unsaved}`;
+    if (this.d.config.push && this.unsaved) result += `${OFFLINE}${this.unsaved}`;
     await this.add({ kind: "run.finished", status, result });
     const events = this.d.log.events();
     const s = this.state();
