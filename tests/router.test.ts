@@ -106,10 +106,10 @@ describe("checker", () => {
   it("then another model of the same lab, then the same model afresh", async () => {
     const r = await make({ models: two });
     expect(r.pick(ask())?.ref.id).toBe("claude:haiku");
-    const other = r.pick(ask({ role: "checker", avoidLab: "anthropic" }));
+    const other = r.pick(ask({ role: "checker", avoidLab: "anthropic", builder: "claude:haiku" }));
     expect(other?.ref.id).toBe("claude:opus");
     expect(other?.reason).toMatch(/another model of the builder's lab/);
-    const same = (await make({ models: two.slice(0, 1) })).pick(ask({ role: "checker", avoidLab: "anthropic" }));
+    const same = (await make({ models: two.slice(0, 1) })).pick(ask({ role: "checker", avoidLab: "anthropic", builder: "claude:haiku" }));
     expect(same?.ref.id).toBe("claude:haiku");
     expect(same?.reason).toMatch(/fresh session/);
   });
@@ -117,6 +117,7 @@ describe("checker", () => {
   it("uses an explicit checker if usable, else falls back and says why", async () => {
     const r = await make({ checker: "claude" });
     expect(r.pick(ask({ role: "checker", avoidLab: "anthropic" }))?.ref.id).toBe("claude");
+    expect(r.pick(ask({ role: "checker", avoidLab: "anthropic", builder: "claude" }))?.ref.id).toBe("claude");
     const c = r.pick(ask({ role: "checker", avoidLab: "openai", limited: new Map([["anthropic", LATER]]) }));
     expect(c?.ref.id).toBe("gemini");
     expect(c?.reason).toMatch(/claude is out of usage/);

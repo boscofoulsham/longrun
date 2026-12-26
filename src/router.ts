@@ -11,6 +11,7 @@ export interface PickInput {
   type: string;
   difficulty: Difficulty;
   avoidLab?: string;
+  builder?: string | undefined; // id of the model that built it, so a checker can be another one
   exclude?: string[];
   limited: Map<string, string>;
   now: number;
@@ -47,7 +48,6 @@ export class Router {
   private readonly config: Config;
   private readonly probes: Probe[];
   private readonly measured: Measured[];
-  private readonly lastBuilder = new Map<string, ModelRef>(); // by lab, so the checker can differ from it
 
   private constructor(config: Config, probes: Probe[], measured: Measured[]) {
     this.config = config;
@@ -103,7 +103,6 @@ export class Router {
       const best = this.best(pool, role, input.type);
       choice = pinned === "auto" ? best : { ref: best.ref, reason: `${pinned} ${this.whyNot(pinned, input)}, so moved to ${best.ref.id}: ${best.reason}` };
     }
-    if (input.role === "builder") this.lastBuilder.set(choice.ref.lab, choice.ref);
     return choice;
   }
 
@@ -119,9 +118,9 @@ export class Router {
     const others = pool.filter((r) => r.lab !== lab);
     if (others.length > 0) return say(this.best(others, "checker", input.type), "a different lab from the builder");
 
-    // Only the builder's lab is left. After a resume nothing is remembered, so assume the usual builder.
-    const builder = this.lastBuilder.get(lab) ?? pool.find((r) => r.id === this.config.model) ?? this.best(pool, "builder", input.type).ref;
-    const different = pool.filter((r) => !sameModel(r, builder));
+    // Only the builder's lab is left.
+    const builder = pool.find((r) => r.id === input.builder);
+    const different = pool.filter((r) => !builder || !sameModel(r, builder));
     if (different.length > 0) return say(this.best(different, "checker", input.type), "no other lab is usable, so another model of the builder's lab");
     return say(this.best(pool, "checker", input.type), "no other model is usable, so the same model in a fresh session");
   }
