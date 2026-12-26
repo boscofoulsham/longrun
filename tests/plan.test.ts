@@ -150,7 +150,9 @@ describe("prompts", () => {
   it("the yaml the planner is shown is itself a valid plan", () => {
     const text = plannerPrompt({ goal: "g", type: "code", job, brief: "", files: ["a.ts"], without: [] });
     const p = parsePlan(text);
-    expect(p).toMatchObject({ setup: "npm ci", nodes: [{ id: "short-name", difficulty: "normal" }] });
+    expect(p).toMatchObject({ nodes: [{ id: "short-name", difficulty: "normal" }] });
+    // A copied example command would break jobs that need no set-up.
+    expect(p.setup).toBeUndefined();
     expect(text).toContain("PLAN-ADVICE");
     expect(text).toContain("DONE-ADVICE");
   });

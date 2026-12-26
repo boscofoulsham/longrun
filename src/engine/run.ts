@@ -531,7 +531,7 @@ export class Engine {
     const builder = this.lastBuilder();
     const files = (await this.d.git.diffStat(s.base, commit)).split("\n").map((l) => l.split("|")[0]!.trim()).filter(Boolean).slice(0, 200);
     for (;;) {
-      const checker = this.on("checker") ? await this.choose({ role: "checker", type: s.type, difficulty: "hard", ...(builder ? { avoidLab: builder.lab } : {}) }) : null;
+      const checker = this.on("checker") ? await this.choose({ role: "checker", type: s.type, difficulty: "hard", ...(builder ? { avoidLab: builder.lab, exclude: [builder.model] } : {}) }) : null;
       const dir = await this.checkout(`check-${round}`, commit, plan.setup);
       const out = await runGate({
         plan, dir, commit, files, checker, markscheme: this.d.config.markscheme,

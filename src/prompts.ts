@@ -34,17 +34,17 @@ export function plannerPrompt(i: { goal: string; type: string; job: JobType; bri
     `# Goal\n${i.goal.trim()}`,
     `# How to plan
 1. Read first. Open every file the goal names or depends on (brief, spec, data, the code to change, its tests, project instructions). What you miss, everyone misses.
-2. Write "done" next. Go through the goal and those files one requirement at a time. Each one that matters gets a line, including limits, named edge cases and what must stay the same. If two sources conflict, say which you follow in assumptions.
+2. Write "done" next. Go through the goal and those files one requirement at a time. Each one that matters gets a line, including limits, named edge cases and what must stay the same. Usually 4 to 10 lines: merge ones that overlap. If two sources conflict, say which you follow in assumptions.
 3. Then the steps.
 
 Rules for "done":
 - Prefer a shell command (\`run\`, POSIX sh, from the repository root, exit 0 = true) for each claim. It must fail on today's repository because the claim is not yet true, and pass only when it is. A check that existing behaviour is kept may pass today.
 - Test the result itself: run the program with inline input and compare the output, or measure the file. Put the expected values in the command, taken from the requirement. A test file a builder writes proves nothing alone, and looking for a word does not show the point was made.
 - Every line must trace to the goal or a file. Your own good ideas, extra facts and design choices go in the task, not here: a builder who meets the goal another way must still pass.
-- Each command must work alone after \`setup\`, without the network, secrets or files outside the repository. If one relies on a path or wording you chose, put it in the claim.
+- Each command must work alone after \`setup\`, without the network, secrets or files outside the repository. The work is committed by then, so \`git status\` shows nothing. If one relies on a path or wording you chose, put it in the claim.
 - Try each command now, if it changes nothing here: a broken command stops good work.
 - Leave out \`run\` only for what a command cannot tell. Word it so a stranger with the files could decide yes or no.
-${i.without.includes("checker") ? "- No checker will run for this job, so every line needs a command.\n" : ""}- Put existing tests, source data and anything else that must not change in \`protect\`.
+${i.without.includes("checker") ? "- No checker will run for this job, so every line needs a command.\n" : ""}- \`protect\` lists paths or globs of existing tests, source data and anything else that must not change. Edits to them are undone, so leave out any file a builder has to edit and have new tests go in new files.
 
 Rules for steps:
 - Use ONE step unless parts are truly independent or a later step depends on a finding. A handover costs more than it saves. Checking and reviewing are not steps.${i.without.includes("parallel") ? "" : "\n- Steps without `needs` between them run at the same time: they must not write the same files."}
@@ -67,8 +67,7 @@ goal: the goal, word for word
 type: ${i.type}
 summary: two or three plain sentences for the person approving
 assumptions: []
-# setup only if a fresh checkout needs it
-setup: npm ci
+setup: ""                 # a command such as npm ci, only if a fresh checkout needs it and it would work there
 protect: []
 ${NODE_YAML}
 done:

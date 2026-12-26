@@ -82,18 +82,12 @@ async function tidier(dir: string): Promise<() => Promise<void>> {
     const root = (await git(dir, ["rev-parse", "--show-toplevel"])).trim();
     const head = (await git(root, ["rev-parse", "HEAD"])).trim();
     const before = await dirtyPaths(root);
-    const added = async (): Promise<[string, string][]> => [...(await dirtyPaths(root))].filter(([path]) => !before.has(path));
-    const paths = (list: [string, string][]): string => list.map(([path]) => path).join("\0");
-    const fromStdin = ["--pathspec-from-file=-", "--pathspec-file-nul"];
     return async () => {
-      if ((await git(root, ["rev-parse", "HEAD"])).trim() !== head) await git(root, ["reset", "-q", "--soft", head]);
-      const changed = await added();
-      if (changed.length === 0) return;
-      await git(root, ["reset", "-q", ...fromStdin, head], paths(changed)); // unstage, so new files show as untracked
-      const left = await added();
-      for (const [path] of left.filter(([, code]) => code === "??")) await rm(join(root, path), { recursive: true, force: true });
-      const edited = left.filter(([, code]) => code !== "??");
-      if (edited.length > 0) await git(root, ["checkout", "-q", ...fromStdin, head], paths(edited));
+      await git(root, ["reset", "-q", head]); // undoes commits and staging, leaves the files
+      const changed = [...(await dirtyPaths(root))].filter(([path]) => !before.has(path));
+      for (const [path, code] of changed) if (code === "??") await rm(join(root, path), { recursive: true, force: true });
+      const edited = changed.filter(([, code]) => code !== "??").map(([path]) => path).join("\0");
+      if (edited) await git(root, ["checkout", "-q", "--pathspec-from-file=-", "--pathspec-file-nul", head], edited);
     };
   } catch {
     return nothing; // not a git checkout: nothing to compare with
@@ -308,7 +302,7 @@ async function runMarkscheme(input: GateInput, argv: string[], checker: Choice, 
   const r = await runProcess({
     argv: [...argv, "verify", "--handback", handback, "--json", "--repo", input.dir, "--checker", model ? `${adapter}:${model}` : adapter,
       "--builder-lab", input.builderLab, "--timeout", String(Math.ceil(input.timeoutMs / 1000))],
-    cwd: input.dir, env: baseEnv(signIn), timeoutMs: input.timeoutMs + 15_000, logFile: `${log}.markscheme.log`,
+    cwd: input.dir, env: { ...baseEnv(signIn), ...checker.ref.env }, timeoutMs: input.timeoutMs + 15_000, logFile: `${log}.markscheme.log`,
     ...(input.signal ? { signal: input.signal } : {})
   });
   if (r.spawnError) return { kind: "unusable", why: "could not start" };
