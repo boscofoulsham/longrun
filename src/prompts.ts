@@ -34,7 +34,7 @@ export function plannerPrompt(i: { goal: string; type: string; job: JobType; bri
     `# Goal\n${i.goal.trim()}`,
     `# How to plan
 1. Read first. Open every file the goal names or depends on (brief, spec, data, the code to change, its tests, project instructions). What you miss, everyone misses.
-2. Write "done" next. Go through the goal and those files one requirement at a time, and group them into 3 to 7 lines, including limits, named edge cases and what must stay the same. If two sources conflict, say which you follow in assumptions. Never shrink the goal quietly: if part of it cannot be met, or you would drop it, put that part in \`left_out\` with the reason. A person decides about it. What is only hard to check is not left out.
+2. Write "done" next. Go through the goal and those files one requirement at a time, and group them into 3 to 7 lines, including limits, named edge cases and what must stay the same. If two sources conflict, say which you follow in assumptions. Never shrink the goal quietly: if the finished work will lack something the goal itself asks for, put that in \`left_out\` with the reason. This stops the job until a person agrees, so use it for nothing else: choices, gaps in the sources and notes for the person are assumptions, what the person does with the work afterwards belongs in the work, and what is only hard to check still gets a line under "done".
 3. Then the steps.
 
 Rules for "done":
