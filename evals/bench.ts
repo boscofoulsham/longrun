@@ -2,7 +2,7 @@
 //   node evals/bench.ts --out <dir> --model claude:sonnet --arms plain,full,-planner --tasks all --repeats 2 --jobs 4
 // Every arm gets the same one sentence, the same files and the same model. Graders are never in the agent's folder.
 import { spawn } from "node:child_process";
-import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const { values: o } = parseArgs({
   options: {
     out: { type: "string" }, model: { type: "string", default: "claude:sonnet" }, checker: { type: "string" }, arms: { type: "string", default: "plain,full" },
-    tasks: { type: "string", default: "all" }, repeats: { type: "string", default: "1" }, jobs: { type: "string", default: "3" }, minutes: { type: "string", default: "60" }, brief: { type: "string" }, from: { type: "string", default: "1" },
+    tasks: { type: "string", default: "all" }, repeats: { type: "string", default: "1" }, jobs: { type: "string", default: "3" }, minutes: { type: "string", default: "60" }, brief: { type: "string" }, from: { type: "string", default: "1" }, "kill-after": { type: "string" },
   },
 });
 if (!o.out) throw new Error("--out <dir> is needed");
@@ -40,6 +40,28 @@ function sh(argv: string[], cwd: string, timeoutMs: number, env = process.env): 
   });
 }
 
+const killAfter = o["kill-after"] ? Number(o["kill-after"]) * 1000 : 0;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The machine dies: kill -9 everything working inside these folders. */
+async function pullThePlug(prefixes: string[]): Promise<void> {
+  for (const pid of (await readdir("/proc")).filter((p) => /^\d+$/.test(p) && Number(p) !== process.pid)) {
+    const cwd = await readlink(`/proc/${pid}/cwd`).catch(() => "");
+    if (!prefixes.some((p) => cwd.startsWith(p))) continue;
+    try { process.kill(Number(pid), "SIGKILL"); } catch { /* already gone */ }
+  }
+}
+
+/** Waits for the first builder to start, lets it work for `killAfter`, then pulls the plug. */
+async function crash(work: string, over: () => boolean): Promise<void> {
+  const runs = join(work, ".longrun", "runs");
+  for (let started = 0; !over(); await sleep(500)) {
+    const id = (await readdir(runs).catch(() => []))[0];
+    if (!started && id && (await readFile(join(runs, id, "events.jsonl"), "utf8").catch(() => "")).includes('"kind":"node.started"')) started = Date.now();
+    if (started && Date.now() - started > killAfter) return pullThePlug([work, join(tmpdir(), `longrun-${id}`)]);
+  }
+}
+
 async function one(task: string, arm: string, repeat: number): Promise<Row> {
   const spec = parse(await readFile(join(here, "tasks", task, "task.yaml"), "utf8")) as { goal: string; type: string };
   const dir = await mkdtemp(join(tmpdir(), "bench-"));
@@ -54,6 +76,7 @@ async function one(task: string, arm: string, repeat: number): Promise<Row> {
   const began = Date.now();
   if (arm === "plain") {
     const ref = resolveModel(loadConfig(work), o.model!);
+    if (killAfter) setTimeout(() => void pullThePlug([work]), killAfter).unref();
     const r = await getAdapter(ref.adapter).run(ref, { role: "builder", prompt: spec.goal, cwd: work, access: "write", timeoutMs: minutes * 60_000, logFile: join(kept, "session.log") });
     Object.assign(row, { status: r.ok ? "said done" : `failed: ${r.failure?.kind}`, sessions: 1, newTokens: r.usage.inputTokens + r.usage.outputTokens, cachedTokens: r.usage.cachedTokens, outputTokens: r.usage.outputTokens, costUsd: r.usage.costUsd ?? 0 });
     await writeFile(join(kept, "reply.md"), r.text);
@@ -63,8 +86,13 @@ async function one(task: string, arm: string, repeat: number): Promise<Row> {
       await mkdir(join(work, ".longrun", "commonplace"), { recursive: true });
       await cp(resolve(o.brief), join(work, ".longrun", "commonplace", "brief.md"));
     }
-    const r = await sh([process.execPath, join(here, "..", "src", "cli.ts"), spec.goal, "--yes", "--repo", work, "--model", o.model!, ...(o.checker ? ["--checker", o.checker] : []), "--type", spec.type, "--minutes", o.minutes!, ...without],
+    const cli = join(here, "..", "src", "cli.ts");
+    let over = false;
+    if (killAfter) void crash(work, () => over);
+    let r = await sh([process.execPath, cli, spec.goal, "--yes", "--repo", work, "--model", o.model!, ...(o.checker ? ["--checker", o.checker] : []), "--type", spec.type, "--minutes", o.minutes!, ...without],
       work, (minutes + 5) * 60_000, { ...process.env, HOME: process.env["HOME"] });
+    over = true;
+    if (killAfter && r.code === null) r = await sh([process.execPath, cli, "resume", "--repo", work], work, (minutes + 5) * 60_000);
     await writeFile(join(kept, "output.txt"), r.out);
     const runs = join(work, ".longrun", "runs");
     const id = (await readdir(runs).catch(() => []))[0];

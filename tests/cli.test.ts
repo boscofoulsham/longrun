@@ -57,6 +57,22 @@ it("plans, waits for approval, survives kill -9 half way, and finishes without r
   await until(() => builds().includes("second"));
   child.kill("SIGKILL");
   await new Promise((r) => child.once("exit", r));
+  expect(longrun("status", id).stdout).toMatch(/Stopped part way[\s\S]*longrun resume/);
+  // longrun is dead but its session is not: a resume has to stop it, or two would write to one folder.
+  const logs = join(repo, ".longrun/runs", id, "logs");
+  const pidFile = readdirSync(logs).find((f) => f.endsWith(".pid"))!;
+  const orphan = (JSON.parse(readFileSync(join(logs, pidFile), "utf8")) as { pid: number }).pid;
+  expect(() => process.kill(orphan, 0)).not.toThrow();
+
+  const second = spawn(process.execPath, [CLI, "resume", id, "--repo", repo, "--without", "checker"], { env, stdio: "pipe" });
+  let said = "";
+  second.stderr.on("data", (d: Buffer) => { said += d.toString(); });
+  await until(() => builds().match(/second/g)?.length === 2);
+  expect(said).toMatch(/stopped a session left over/);
+  expect(longrun("status", id).stdout).toMatch(/Running/);
+  second.kill("SIGINT");
+  expect(await new Promise((r) => second.once("exit", r))).toBe(130);
+  expect(existsSync(join(repo, ".longrun/runs", id, "lock"))).toBe(false);
 
   writeFileSync(join(top, "go"), "");
   const resumed = longrun("resume", id);
@@ -66,6 +82,36 @@ it("plans, waits for approval, survives kill -9 half way, and finishes without r
   expect(longrun("status", id, "--json").stdout).toContain('"status":"done"');
   expect(execFileSync("git", ["show", `longrun/${id}:b.txt`], { cwd: repo, encoding: "utf8" })).toBe("b");
   expect(existsSync(join(repo, "a.txt"))).toBe(false);
+});
+
+it("never approves by itself, and never touches a folder just to look at it", async () => {
+  longrun("Write two small files");
+  const id = readdirSync(join(repo, ".longrun/runs"))[0]!;
+  const resumed = longrun("resume", id);
+  expect(resumed.stdout).toMatch(/not approved yet/);
+  expect(existsSync(join(top, "builds"))).toBe(false);
+  expect(longrun("cancel", id).status).toBe(0);
+  expect(longrun("approve", id).stderr).toMatch(/was cancelled/);
+
+  const plain = join(top, "plain");
+  mkdirSync(plain);
+  writeFileSync(join(plain, "credentials.json"), "{}");
+  for (const dir of [plain, join(top, "typo")]) expect(spawnSync(process.execPath, [CLI, "status", "--repo", dir], { env, encoding: "utf8" }).stderr).toMatch(/not a git repository/);
+  expect(readdirSync(plain)).toEqual(["credentials.json"]);
+  expect(existsSync(join(top, "typo"))).toBe(false);
+
+  execFileSync("git", ["add", "-f", ".longrun/runs"], { cwd: repo });
+  expect(longrun("approve").stderr).toMatch(/does not trust those/);
+});
+
+it("cancels a run another process is working on", async () => {
+  const child = spawn(process.execPath, [CLI, "Write two small files", "--yes", "--repo", repo, "--without", "checker"], { env, stdio: "ignore" });
+  await until(() => existsSync(join(top, "builds")) && readFileSync(join(top, "builds"), "utf8").includes("second"));
+  const ended = new Promise((r) => child.once("exit", r));
+  const id = readdirSync(join(repo, ".longrun/runs"))[0]!;
+  expect(longrun("cancel", id).status).toBe(0);
+  expect(await ended).toBe(130);
+  expect(longrun("status", id).stdout).toMatch(/Cancelled/);
 });
 
 it("explains mistakes in plain words", () => {

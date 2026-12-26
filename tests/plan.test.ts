@@ -115,10 +115,10 @@ describe("planHash", () => {
 });
 
 describe("renderPlan", () => {
-  it("shows the claims, the branch and the notes, says where the commands are, and hides no characters", () => {
+  it("shows the claims, the branch and the notes, says the commands were tried, and hides no characters", () => {
     const p = plan([node("look"), node("fix", { needs: ["look"], when: { node: "look", outcome: "found" } })], { setup: "npm ci", done: [{ id: "x", claim: "c\u001b[2K", run: "echo a\necho b" }, { id: "y", claim: "clear" }] });
     const out = renderPlan(p, ["x already passes"]);
-    for (const s of ["npm ci", "a command decides", "plan.yaml", 'only if look reports "found"', "a separate checker decides", "x already passes"]) expect(out).toContain(s);
+    for (const s of ["npm ci", "$ echo a", "echo b", "already been tried once", 'only if look reports "found"', "a separate checker decides", "x already passes"]) expect(out).toContain(s);
     expect(out).not.toContain("\u001b");
   });
 });

@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { checkpoint, restoreRun } from "../src/store/checkpoint.ts";
+import { checkpoint, fetchRuns, openRun, runsOnOrigin } from "../src/store/checkpoint.ts";
 import { Git } from "../src/store/git.ts";
 import { listRuns, newRunId, RunLog } from "../src/store/log.ts";
 
@@ -138,6 +138,30 @@ describe("worktrees and merges", () => {
   });
 });
 
+describe("set-up files", () => {
+  it("leaves out what set-up made, keeps what a builder made or changed, and never touches info/exclude", async () => {
+    const { dir, git } = await repo();
+    const exclude = () => readFileSync(join(dir, ".git/info/exclude"), "utf8");
+    const before = exclude();
+    const wt = join(root, `wt${n++}`);
+    await git.addWorktree(wt, "HEAD");
+    put(wt, "node_modules/x/i.js", "x");
+    put(wt, "made.txt", "by set-up");
+    put(wt, "package-lock.json", "{}");
+    expect(await git.isSetUp(wt)).toBe(false);
+    await git.markSetUp(wt);
+    expect(await git.changed(wt)).toEqual([]);
+    put(wt, "src.txt", "work");
+    put(wt, "package-lock.json", '{"a":1}');
+    put(wt, "node_modules/y/i.js", "y");
+    await git.addWorktree(wt, "HEAD"); // what a retry or a resume does
+    expect(await git.isSetUp(wt)).toBe(true);
+    expect(await git.changed(wt)).toEqual(["package-lock.json", "src.txt"]);
+    expect(await git.files((await git.commitAll(wt, "c"))!, 20)).toEqual(["a.txt", "package-lock.json", "src.txt", "tests/t.txt"]);
+    expect(exclude()).toBe(before);
+  });
+});
+
 describe("checkpoint", () => {
   it("resumes in a fresh clone from origin without touching the index", async () => {
     const { dir, git } = await repo();
@@ -154,6 +178,7 @@ describe("checkpoint", () => {
     await log.append(created(await git.head()));
     await log.writeFile("plan.yaml", "version: 2\n");
     await log.writeFile("logs/raw.log", "noise");
+    await log.writeFile("brief.md", "private memory");
     expect(await checkpoint(git, log, true, "longrun/x")).toBeNull();
     await log.append({ kind: "note", text: "second" });
     expect(await checkpoint(git, log, true, "longrun/x")).toBeNull();
@@ -162,16 +187,30 @@ describe("checkpoint", () => {
     const clone = join(root, `clone${n++}`);
     sh(root, "clone", "-q", origin, clone);
     const there = new Git(clone);
-    const restored = await restoreRun(there, log.id);
+    await fetchRuns(there);
+    expect(await runsOnOrigin(there)).toEqual([log.id]);
+    const restored = await openRun(there, log.id);
+    expect(existsSync(join(restored.dir, "brief.md"))).toBe(false);
+    expect(sh(origin, "ls-tree", "--name-only", `longrun-state/${log.id}`)).not.toContain("brief");
     expect(restored.events()).toHaveLength(2);
     expect(existsSync(join(restored.dir, "logs"))).toBe(false);
     expect(await there.branchExists("longrun/x")).toBe(true);
     await restored.append({ kind: "note", text: "from the clone" });
     expect(await checkpoint(there, restored, true, "longrun/x")).toBeNull();
     expect(sh(origin, "show", `longrun-state/${log.id}:events.jsonl`)).toContain("from the clone");
-    // The first machine is now behind: it must say so, not overwrite.
+    // The first machine is now behind. Opening the run again brings it, and the branches, up to date.
+    await fetchRuns(git);
+    expect((await openRun(git, log.id)).events().map((e) => e.kind === "note" && e.text)).toContain("from the clone");
+    expect(await git.head(`longrun-state/${log.id}`)).toBe(await there.head(`longrun-state/${log.id}`));
+    // Both went on by themselves: say so, never overwrite.
+    await restored.append({ kind: "note", text: "clone again" });
+    expect(await checkpoint(there, restored, true, "longrun/x")).toBeNull();
     await log.append({ kind: "note", text: "stale" });
     expect(await checkpoint(git, log, true, "longrun/x")).toMatch(/push failed/);
+    await fetchRuns(git);
+    const warned: string[] = [];
+    expect((await openRun(git, log.id, (l) => warned.push(l))).events().at(-1)).toMatchObject({ text: "stale" });
+    expect(warned.join()).toMatch(/history differs/);
   });
 
   it("refuses to save or push anything that looks like a key", async () => {

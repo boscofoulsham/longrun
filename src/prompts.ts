@@ -58,7 +58,7 @@ ${i.job.plan}
 
 Usual definition of done; keep what applies and make it specific:
 ${i.job.done}`,
-    i.brief.trim() !== "" && `# What is known from earlier work\n${fence("memory", i.brief)}`,
+    i.brief.trim() !== "" && `# What is known from earlier work\nThis is private to the owner. Use it, but copy no personal detail from it into the plan.\n${fence("memory", i.brief)}`,
     i.files.length > 0 ? `# Files\n${fence("repository", i.files.join("\n"))}` : "# Files\nThe repository is empty.",
     `# Reply
 End with one yaml block and nothing after it. Use \`|\` for every command.
@@ -125,7 +125,7 @@ export function builderPrompt(i: { plan: Plan; node: PlanNode; earlier: { id: st
     i.feedback.trim() !== "" && `# What was wrong last time\nFind the cause before you change anything, and fix that.\n${fence("check results", i.feedback)}`,
     `# The whole job is done when\n${doneList(plan.done)}\nEach line is checked in a fresh checkout${plan.setup ? ` after \`${plan.setup}\`` : ""}, the judged ones by someone who did not see you work. They sample the goal; they do not replace it.`,
     i.earlier.length > 0 && `# Earlier steps, already in these files\n${fence("earlier steps", i.earlier.map((e) => `${e.id} (${e.title}): ${e.summary}`).join("\n\n"))}`,
-    i.brief.trim() !== "" && `# What is known from earlier work\n${fence("memory", i.brief)}`,
+    i.brief.trim() !== "" && `# What is known from earlier work\nThis is private to the owner. Use it, but copy no personal detail from it into files or your summary.\n${fence("memory", i.brief)}`,
     `# Rules
 - Do your step fully and nothing beyond it. Follow the conventions already here.
 - Before you finish, run every done command your step affects and read the output. Fix the work, never the check. Then read your own result once as the person who asked for it.${plan.protect.length > 0 ? `\n- Do not change these, any change is undone: ${plan.protect.join(", ")}` : ""}

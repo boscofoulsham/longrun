@@ -84,13 +84,13 @@ jobs:
         run: |
           longrun() { node "$RUNNER_TEMP/longrun/src/cli.ts" "$@" --model "$MODEL" --minutes "$MINUTES" --push; }
           code=0
+          OUT="$RUNNER_TEMP/out.txt"
           case "$ACTION" in
-            plan) longrun "$GOAL" > out.txt || code=$? ;;
-            go) longrun "$GOAL" --yes > out.txt || code=$? ;;
-            *) longrun "$ACTION" "$RUN" > out.txt || code=$? ;;
+            plan) longrun "$GOAL" > "$OUT" || code=$? ;;
+            go) longrun "$GOAL" --yes > "$OUT" || code=$? ;;
+            *) longrun "$ACTION" "$RUN" > "$OUT" || code=$? ;;
           esac
-          { echo '```text'; cat out.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-          rm -f out.txt
+          { echo '```text'; cat "$OUT"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           # 3 means paused or waiting for a person: not a failure of this job.
           if [ "$code" = 3 ]; then echo "::warning::longrun needs you, see the summary"; exit 0; fi
           exit "$code"

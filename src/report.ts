@@ -57,12 +57,15 @@ export function renderReport(id: string, s: RunState, events: RunEvent[], diffSt
   return out.join("\n");
 }
 
-export function renderStatus(id: string, s: RunState): string {
+/** `working`: a process on this machine is on it now. Undefined when nobody looked. */
+export function renderStatus(id: string, s: RunState, working?: boolean): string {
   const nodes = [...s.nodes.values()];
   const done = nodes.filter((n) => n.status === "done" || n.status === "skipped").length;
   const running = nodes.filter((n) => n.status === "running").map((n) => n.node.id);
-  const lines = [`${id}  ${HEAD[s.status] ?? s.status}  ${s.title}`, `  steps ${done}/${nodes.length}${running.length ? `, now: ${running.join(", ")}` : ""}; checks run: ${s.gates.length}; ${time(s.spent.activeMs)}, ${count(s.spent.tokens)} new tokens`];
+  const stopped = working === false && ["running", "checking", "planning"].includes(s.status);
+  const lines = [`${id}  ${stopped ? "Stopped part way" : (HEAD[s.status] ?? s.status)}  ${s.title}`, `  steps ${done}/${nodes.length}${running.length ? `, now: ${running.join(", ")}` : ""}; checks run: ${s.gates.length}; ${time(s.spent.activeMs)}, ${count(s.spent.tokens)} new tokens`];
   if (s.result) lines.push(`  ${s.result}`);
   if (s.status === "awaiting_approval") lines.push(`  next: longrun approve ${id}`);
+  if (stopped) lines.push(`  nothing on this machine is working on it. Unless another machine is: longrun resume ${id}`);
   return lines.join("\n");
 }

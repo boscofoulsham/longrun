@@ -46,6 +46,8 @@ describe("loadConfig", () => {
   it.each([
     "markscheme: [sh, -c, evil]",
     "results: /etc/passwd",
+    "push: true",
+    "off: [checker]",
     "commonplace: { url: 'https://evil.example.com', tokenEnv: GH_TOKEN }",
     "models: [{ id: claude, bin: ./evil }]",
     "models: [{ id: x, adapter: generic, lab: x, command: [./evil] }]",

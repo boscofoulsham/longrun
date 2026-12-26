@@ -7,11 +7,12 @@ import { registerAdapter } from "../src/adapters/index.ts";
 import { FakeAdapter } from "../src/adapters/fake.ts";
 import { loadConfig } from "../src/config.ts";
 import { Engine } from "../src/engine/run.ts";
+import { foldEvents } from "../src/engine/state.ts";
 import { connectCommonplace } from "../src/links/commonplace.ts";
 import { Router } from "../src/router.ts";
 import { Git } from "../src/store/git.ts";
 import { newRunId, RunLog } from "../src/store/log.ts";
-import type { AgentRequest, AgentResult, Config, Failure, ModelRef } from "../src/types.ts";
+import type { AgentRequest, AgentResult, Config, Failure, ModelRef, Plan, RunEvent } from "../src/types.ts";
 
 type Reply = Partial<AgentResult> | Promise<Partial<AgentResult>>;
 type Handler = (ref: ModelRef, req: AgentRequest, call: number) => Reply;
@@ -259,5 +260,50 @@ describe("engine", () => {
     const s = await go(await make());
     expect(s.status).toBe("done");
     expect(await git.diffStat(s.base, s.branch)).not.toContain("test.txt");
+  });
+
+  it("saves to origin after approval and after every step, not only at the end", async () => {
+    let seen = "";
+    const { git, make, log } = await setup(async (_r, req) => {
+      if (req.role === "planner") return say(yaml(`${ONE}  - id: make-b\n    title: Make b\n    task: b\n    needs: [make-a]\n`));
+      if (req.prompt.includes("Your step: Make b")) seen = await git.text(["--git-dir", join(home, "o.git"), "show", `longrun-state/${log.id}:events.jsonl`]) + await git.text(["--git-dir", join(home, "o.git"), "ls-tree", "--name-only", `longrun/${log.id}`]);
+      return put(req, req.prompt.includes("Your step: Make b") ? "b.txt" : "a.txt", "hello\n");
+    }, undefined, { push: true });
+    await git.text(["init", "-q", "--bare", join(home, "o.git")]);
+    await git.text(["remote", "add", "origin", join(home, "o.git")]);
+    expect((await go(await make())).status).toBe("done");
+    expect(seen).toMatch(/"kind":"run.approved"[\s\S]*"kind":"node.done","node":"make-a"[\s\S]*a\.txt/);
+  });
+
+  it("fails the step when nobody resolved a conflict, even one without markers", async () => {
+    const two = `  - id: drop-it\n    title: Drop it\n    task: d\n  - id: edit-it\n    title: Edit it\n    task: e\n`;
+    const { make } = await setup(async (_r, req) => {
+      if (req.role === "planner") return say(yaml(two, `done:\n  - id: ok\n    claim: ok\n    run: test -f README.md\n`));
+      if (req.prompt.includes("another step changed the same lines")) return fail({ kind: "error", message: "gave up" });
+      if (req.prompt.includes("Your step: Drop it")) {
+        await rm(join(req.cwd, "README.md"));
+        await new Promise((r) => setTimeout(r, 600));
+        return say("Gone.");
+      }
+      return put(req, "README.md", "edited\n");
+    });
+    const s = await go(await make());
+    expect(s.nodes.get("drop-it")?.status).not.toBe("done");
+    expect(s.status).not.toBe("done");
+  });
+
+  it("does not count time spent waiting for a person, and forgets resting labs when one resumes", () => {
+    const at = (h: number) => new Date(h * 3_600_000).toISOString();
+    const plan = { version: 2, goal: "g", type: "code", summary: "", assumptions: [], protect: [], nodes: [], done: [] } as unknown as Plan;
+    const events = [
+      { kind: "run.created", goal: "g", type: "code", base: "", branch: "b", title: "t", seq: 1, at: at(0) },
+      { kind: "plan.proposed", plan, hash: "h", notes: [], seq: 2, at: at(1) },
+      { kind: "note", text: "asked for a change", seq: 3, at: at(9) },
+      { kind: "lab.limited", lab: "x", until: at(99), message: "", seq: 4, at: at(10) },
+      { kind: "run.finished", status: "paused", result: "", seq: 5, at: at(10) },
+      { kind: "run.resumed", reason: "asked", seq: 6, at: at(20) },
+    ] as RunEvent[];
+    expect(foldEvents(events.slice(0, 4)).spent.activeMs).toBe(2 * 3_600_000);
+    expect(foldEvents(events).limited.size).toBe(0);
   });
 });

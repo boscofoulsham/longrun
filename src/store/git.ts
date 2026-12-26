@@ -76,6 +76,16 @@ interface Scan {
   dropped: string[]; // of those, what must never be committed
 }
 
+interface Tree { admin: string; at: (env?: Record<string, string>) => GitRun; args: string[] }
+
+const PACKAGES = /^(?:.*\/)?(?:node_modules|\.venv|venv|__pycache__)\//;
+
+/** Changes whenever a file is written to. */
+async function stamp(path: string): Promise<string> {
+  const s = await lstat(path).catch(() => null);
+  return s ? `${s.size}:${s.mtimeMs}:${s.ino}` : "gone";
+}
+
 export class Git {
   readonly repo: string;
   constructor(repo: string) {
@@ -93,15 +103,22 @@ export class Git {
     return r.stdout.toString("utf8").replace(/\n$/, "");
   }
 
+  /** The repository `dir` is in, from its top folder. Null when there is none. Changes nothing. */
+  static async find(dir: string): Promise<Git | null> {
+    if (!existsSync(dir)) return null;
+    const top = await gitRun(dir, ["rev-parse", "--show-toplevel"], {});
+    return top.code === 0 ? new Git(top.stdout.toString("utf8").replace(/\n$/, "")) : null;
+  }
+
   static async ensureRepo(dir: string): Promise<Git> {
     await mkdir(dir, { recursive: true });
-    const git = new Git(dir);
+    const git = (await Git.find(dir)) ?? new Git(dir);
     if ((await git.run(["rev-parse", "--git-dir"])).code !== 0) await git.text(["init", "-q", "-b", "main"]);
     if ((await git.run(["rev-parse", "-q", "--verify", "HEAD"])).code === 0) return git;
     await git.excludeLongrun();
     await git.withIndex(async (env) => {
       // The person did not choose what goes into this commit, so leave out what usually holds keys.
-      await git.text(["add", "-A", "--", ".", ":(exclude,glob)**/.env*", ":(exclude,glob)**/*.pem", ":(exclude,glob)**/*.key"], { env });
+      await git.text(["add", "-A", "--", ".", ":(exclude,glob)**/.env*", ":(exclude,glob)**/*.pem", ":(exclude,glob)**/*.key", ":(exclude,glob)**/*credentials*", ":(exclude,glob)**/id_*"], { env });
       const tree = await git.text(["write-tree"], { env });
       await git.text(["update-ref", "HEAD", await git.commitTree(tree, [], "longrun: first commit")]);
     });
@@ -200,6 +217,38 @@ export class Git {
     await this.text(["worktree", "prune"]);
   }
 
+  /** True when set-up has already run here, so whatever is new since then is a builder's work. */
+  async isSetUp(dir: string): Promise<boolean> {
+    const admin = await this.adminDir(resolve(dir));
+    return admin !== null && existsSync(join(admin, "longrun-setup"));
+  }
+
+  /** What set-up made (installed packages, generated files) is not a builder's work until a builder changes it. */
+  async markSetUp(dir: string): Promise<void> {
+    const wt = await this.tree(dir);
+    const base = (await readFile(join(wt.admin, "longrun-base"), "utf8")).split(" ")[0]!;
+    const made = await this.withIndex(async (env) => {
+      await this.text([...wt.args, "read-tree", base], wt.at(env));
+      return split0((await this.run([...wt.args, "ls-files", "-z", "--others", "--exclude-standard"], wt.at(env))).stdout);
+    });
+    const stamps = await Promise.all(made.map(async (p) => [p, await stamp(join(resolve(dir), p))] as const));
+    await atomicWrite(join(wt.admin, "longrun-setup"), JSON.stringify(Object.fromEntries(stamps)));
+  }
+
+  /** Stage everything in a private index, except what set-up made and nobody has touched since. */
+  private async stage(dir: string, wt: Tree, base: string, env: Record<string, string>, pathspec: string[]): Promise<void> {
+    await this.text([...wt.args, "add", "-A", "--", ".", ...pathspec], wt.at(env));
+    const made = JSON.parse(await readFile(join(wt.admin, "longrun-setup"), "utf8").catch(() => "{}")) as Record<string, string>;
+    const paths = Object.keys(made);
+    if (paths.length === 0) return;
+    // Installed packages are never the work, even when a builder installs one more.
+    const packages = new Set(paths.map((p) => PACKAGES.exec(p)?.[0]).filter((p) => p !== undefined));
+    const added = split0((await this.run([...wt.args, "diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=A", base], wt.at(env))).stdout);
+    const same = await Promise.all(added.map(async (p) => packages.has(PACKAGES.exec(p)?.[0] ?? "") || (made[p] !== undefined && made[p] === (await stamp(join(resolve(dir), p))))));
+    const leave = added.filter((_, i) => same[i]);
+    if (leave.length > 0) await this.text([...wt.args, "update-index", "--force-remove", "-z", "--stdin"], { ...wt.at(env), input: `${leave.join("\0")}\0` });
+  }
+
   async addWorktree(dir: string, at: string): Promise<void> {
     const path = resolve(dir);
     await serialised(this.repo, async () => {
@@ -225,7 +274,7 @@ export class Git {
   }
 
   /** git arguments and environment that work on a worktree whatever has happened to its .git file. */
-  private async tree(dir: string): Promise<{ admin: string; at: (env?: Record<string, string>) => GitRun; args: string[] }> {
+  private async tree(dir: string): Promise<Tree> {
     const path = resolve(dir);
     const admin = await this.adminDir(path);
     if (!admin) throw new Error(`${path} is not a worktree of this repository`);
@@ -248,7 +297,7 @@ export class Git {
       const list = async (args: string[]) => (await run(args)).split("\0").filter(Boolean);
       await run(["read-tree", base]);
       const nested = (await list(["ls-files", "-z", "--others", "--exclude-standard"])).filter((p) => p.endsWith("/"));
-      await run(["add", "-A", "--", ".", ...nested.map((p) => `:(exclude,literal)${p.slice(0, -1)}`)]);
+      await this.stage(dir, wt, base, env, nested.map((p) => `:(exclude,literal)${p.slice(0, -1)}`));
       const raw = await list(["diff", "--cached", "--raw", "-z", "--no-renames", base]);
       let files: string[] = [];
       const dropped = [...nested];
@@ -315,7 +364,7 @@ export class Git {
     const commit = await this.withIndex(async (env) => {
       const run = (args: string[]) => this.text([...wt.args, ...args], wt.at(env));
       await run(["read-tree", s.base]);
-      await run(["add", "-A", "--", "."]);
+      await this.stage(dir, wt, s.base, env, []);
       if (s.theirs) {
         const markers = await this.run([...wt.args, "diff", "--cached", "--check", s.base], wt.at(env));
         const left = markers.stdout.toString().split("\n").filter((l) => l.includes("leftover conflict marker"));
@@ -337,12 +386,15 @@ export class Git {
     await atomicWrite(join(wt.admin, "longrun-base"), commit);
   }
 
+  /** Moving a checked-out branch would leave that checkout looking as if it had undone the work. */
+  async isCheckedOut(branch: string): Promise<boolean> {
+    return (await this.text(["worktree", "list", "--porcelain"])).split("\n").includes(`branch refs/heads/${branch}`);
+  }
+
   async mergeInto(branch: string, commit: string, message: string): Promise<{ ok: true; head: string } | { ok: false; conflicts: string[] }> {
     const ref = `refs/heads/${branch}`;
     const theirs = await this.head(commit);
-    const listed = await this.text(["worktree", "list", "--porcelain"]);
-    // Moving a checked-out branch would leave that checkout looking as if it had undone the work.
-    if (listed.split("\n").includes(`branch ${ref}`)) throw new Error(`${branch} is checked out; switch that checkout to another branch`);
+    if (await this.isCheckedOut(branch)) throw new Error(`${branch} is checked out`);
     for (let attempt = 0; attempt < 2; attempt++) {
       const ours = await this.head(ref);
       // Already there: a resumed run may merge the same step twice.

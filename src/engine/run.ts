@@ -1,11 +1,12 @@
 // The loop. Everything it learns goes to the event log first, then the state is folded again from the log.
 import { execFile } from "node:child_process";
-import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { stringify } from "yaml";
 import { getAdapter } from "../adapters/index.ts";
+import { stopOrphans } from "../adapters/process.ts";
 import { checkBaseline, runCommand, runGate } from "../gate.ts";
 import { guessJob, loadJobs } from "../jobs.ts";
 import { lessonsFrom } from "../lessons.ts";
@@ -18,7 +19,7 @@ import type { Git } from "../store/git.ts";
 import type { RunLog } from "../store/log.ts";
 import type { AgentRequest, AgentResult, Choice, ClaimResult, Commonplace, Config, EventBody, LiveStatus, Needs, Part, Plan, PlanNode, Role, RunState } from "../types.ts";
 import { decide, decideBlocked, failing } from "./governor.ts";
-import { foldEvents, nextSteps } from "./state.ts";
+import { foldEvents, nextSteps, RESTING } from "./state.ts";
 
 const run = promisify(execFile);
 const MINUTE = 60_000;
@@ -47,6 +48,7 @@ export class Engine {
   private readonly d: Deps;
   private liveId: string | null = null;
   private mergeQueue: Promise<unknown> = Promise.resolve();
+  private saving: Promise<void> = Promise.resolve();
   private brief = "";
 
   constructor(deps: Deps) {
@@ -102,10 +104,13 @@ export class Engine {
     if (this.liveId) await this.d.log.writeFile("live.json", `${JSON.stringify({ id: this.liveId })}\n`);
   }
 
-  private async save(): Promise<void> {
-    const s = this.state();
-    const warning = await checkpoint(this.d.git, this.d.log, this.d.config.push, s.branch);
-    if (warning) this.d.say?.(`warning: ${warning}`);
+  /** Saves the run to git, one save at a time. After every step, so a lost machine loses at most the steps in progress. */
+  private save(): Promise<void> {
+    this.saving = this.saving.then(async () => {
+      const warning = await checkpoint(this.d.git, this.d.log, this.d.config.push, this.state().branch);
+      if (warning) this.d.say?.(`warning: ${warning}`);
+    });
+    return this.saving;
   }
 
   // ---------- sessions, budgets and failover ----------
@@ -113,7 +118,7 @@ export class Engine {
   private minutesLeft(): number {
     const s = this.state();
     const last = this.d.log.events().at(-1);
-    const sinceLast = last ? Math.max(0, this.now() - Date.parse(last.at)) : 0;
+    const sinceLast = last && !RESTING.has(last.kind) ? Math.max(0, this.now() - Date.parse(last.at)) : 0;
     return this.d.config.budget.minutes - (s.spent.activeMs + sinceLast) / MINUTE;
   }
 
@@ -206,21 +211,12 @@ export class Engine {
     const dir = join(this.workRoot, name);
     await mkdir(this.workRoot, { recursive: true });
     await this.d.git.addWorktree(dir, at);
-    if (setup) {
+    if (setup && !(await this.d.git.isSetUp(dir))) {
       const r = await runCommand(setup, dir, CHECK_TIMEOUT, this.d.signal);
       if (r.code !== 0) await this.add({ kind: "note", text: `setup "${setup}" failed in ${name} (exit ${r.code}): ${r.output.slice(-300)}` });
-      await this.ignoreSetupFiles(dir);
+      await this.d.git.markSetUp(dir);
     }
     return dir;
-  }
-
-  /** What setup made (node_modules, a virtual environment) is not the builder's work, so it must not be committed. */
-  private async ignoreSetupFiles(dir: string): Promise<void> {
-    const git = async (...args: string[]) => (await run("git", args, { cwd: dir, maxBuffer: 1 << 26 })).stdout;
-    const made = (await git("status", "--porcelain", "-z", "--untracked-files=normal")).split("\0").filter((l) => l.startsWith("?? ")).map((l) => l.slice(3));
-    if (made.length === 0) return;
-    const file = (await git("rev-parse", "--path-format=absolute", "--git-path", "info/exclude")).trim();
-    await appendFile(file, made.map((p) => `/${p}\n`).join(""));
   }
 
   private async drop(name: string): Promise<void> {
@@ -238,7 +234,9 @@ export class Engine {
       await log.append({ kind: "run.created", goal, type: type ?? "", base: await git.head(), branch: `longrun/${log.id}`, title });
     }
     const s = this.state();
-    if (s.approved) throw new Error("this run is already approved, so its plan is fixed. Start a new run to change it.");
+    if (s.approved || s.status === "cancelled") throw new Error(`this run is ${s.approved ? "already approved, so its plan is fixed" : "cancelled"}. Start a new run instead.`);
+    await stopOrphans(join(log.dir, "logs"));
+    if (change) await this.add({ kind: "note", text: `asked for a change to the plan: ${change}` });
     await this.openLive(s.title);
     await this.live("running");
     const jobs = await loadJobs(git.repo);
@@ -298,6 +296,7 @@ export class Engine {
 
   async approve(by: string): Promise<void> {
     const s = this.state();
+    if (s.status === "cancelled") throw new Error("this run was cancelled. Start a new run instead.");
     if (s.approved) return;
     if (!s.plan || !s.planHash) throw new Error("there is no plan to approve yet");
     await this.d.git.createBranch(s.branch, s.base).catch(async (err: unknown) => {
@@ -306,6 +305,7 @@ export class Engine {
     await this.openLive(s.title);
     await this.add({ kind: "run.approved", hash: s.planHash, by });
     await this.live("running");
+    await this.save();
   }
 
   async cancel(): Promise<void> {
@@ -320,6 +320,8 @@ export class Engine {
     const start = this.state();
     if (!start.approved) throw new Error("the plan is not approved yet");
     if (start.status === "done" || start.status === "cancelled") return start;
+    if (await this.d.git.isCheckedOut(start.branch)) throw new Error(`${start.branch} is checked out somewhere, and longrun needs to move it. Switch that checkout to another branch, then: longrun resume ${this.d.log.id}`);
+    if ((await stopOrphans(join(this.d.log.dir, "logs"))) > 0) this.d.say?.("stopped a session left over from last time");
     await this.openLive(start.title);
     await this.loadBrief(start.goal);
     if (this.d.log.events().at(-1)?.kind !== "run.approved") {
@@ -505,6 +507,7 @@ export class Engine {
           await this.add({ kind: "note", text: `${node.id} and another step changed the same lines in ${conflicts.join(", ")}` });
           const why = `Your work is done, but another step changed the same lines. These files now hold conflict markers: ${conflicts.join(", ")}. Resolve them so both changes survive, and remove every marker.`;
           const { result: again } = await ask(why);
+          if (!again.ok) break; // nobody resolved it, and a deletion on one side leaves no marker to notice that by
           said = { ...said, summary: `${said.summary}\n${parseOutcome(again.text).summary}` };
           await git.restore(dir, plan.protect);
         }
@@ -523,10 +526,14 @@ export class Engine {
     }
     await this.add({ kind: "node.done", node: node.id, commit: commit ?? (await git.head(s.branch)), summary: said.summary, outcome: said.outcome, files });
     await this.drop(`step-${node.id}`);
+    await this.save();
   }
 
   private merge(branch: string, commit: string, message: string): ReturnType<Git["mergeInto"]> {
-    const turn = this.mergeQueue.then(() => this.d.git.mergeInto(branch, commit, message));
+    const turn = this.mergeQueue.then(async () => {
+      if (await this.d.git.isCheckedOut(branch)) throw new Pause(`${branch} is checked out, and longrun needs to move it. Switch that checkout to another branch`);
+      return this.d.git.mergeInto(branch, commit, message);
+    });
     this.mergeQueue = turn.catch(() => undefined);
     return turn;
   }
@@ -611,6 +618,7 @@ export class Engine {
   private async cleanUp(): Promise<void> {
     const s = this.state();
     if (s.status === "running" || s.status === "checking") return; // interrupted: keep unfinished work for the resume
+    if (s.status === "paused" && [...s.nodes.values()].some((n) => n.status === "running")) return;
     for (const n of s.nodes.keys()) await this.drop(`step-${n}`);
     await rm(this.workRoot, { recursive: true, force: true }).catch(() => undefined);
   }

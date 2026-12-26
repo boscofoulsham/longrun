@@ -1,7 +1,8 @@
 // Running a lab's CLI safely: a small environment, its own process group, bounded output, no secrets on disk.
 import { spawn } from "node:child_process";
-import { createWriteStream, mkdirSync, type WriteStream } from "node:fs";
-import { dirname } from "node:path";
+import { createWriteStream, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from "node:fs";
+import { dirname, join } from "node:path";
+import { startedAt } from "../store/log.ts";
 import type { FailureKind, Usage } from "../types.ts";
 
 export interface SpawnSpec {
@@ -40,6 +41,45 @@ function killGroup(pid: number, signal: NodeJS.Signals): void {
 }
 function killAll(): void {
   for (const pid of live) killGroup(pid, "SIGKILL");
+}
+
+/** Notes a session's process on disk, so a resume can stop it if longrun is killed and the session is not. */
+async function notePid(logFile: string | undefined, pid: number): Promise<string | null> {
+  if (!logFile) return null;
+  const file = `${logFile}.pid`;
+  const start = await startedAt(pid);
+  if (start === null || !live.has(pid)) return null;
+  try {
+    writeFileSync(file, JSON.stringify({ pid, start }));
+    return file;
+  } catch {
+    return null;
+  }
+}
+
+/** Stops sessions that outlived the longrun that started them. Returns how many. */
+export async function stopOrphans(logDir: string): Promise<number> {
+  let names: string[];
+  try {
+    names = readdirSync(logDir).filter((n) => n.endsWith(".pid"));
+  } catch {
+    return 0;
+  }
+  let stopped = 0;
+  for (const name of names) {
+    try {
+      const { pid, start } = JSON.parse(readFileSync(join(logDir, name), "utf8")) as { pid: number; start: string };
+      // The start time shows it is the same process and not a newer one with the same number.
+      if (!live.has(pid) && (await startedAt(pid)) === start) {
+        killGroup(pid, "SIGKILL");
+        stopped++;
+      }
+    } catch {
+      // half written: the process it was for is unknown
+    }
+    rmSync(join(logDir, name), { force: true });
+  }
+  return stopped;
 }
 
 /** Children are detached, so nothing else would stop them when longrun itself is stopped. */
@@ -148,6 +188,7 @@ export function runProcess(spec: SpawnSpec): Promise<SpawnResult> {
       hookExit();
       live.add(pid);
     }
+    const noted = pid === undefined ? Promise.resolve(null) : notePid(spec.logFile, pid);
 
     const log = openLog(spec.logFile);
     const secrets = secretValues(spec.env);
@@ -216,6 +257,7 @@ export function runProcess(spec: SpawnSpec): Promise<SpawnResult> {
       if (pid !== undefined) {
         killGroup(pid, "SIGKILL"); // anything left in the background ends with the session
         live.delete(pid);
+        void noted.then((file) => { if (file) rmSync(file, { force: true }); });
       }
       outLines.end();
       errLines.end();

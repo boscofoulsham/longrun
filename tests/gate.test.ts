@@ -93,10 +93,14 @@ test("answers that are missing, unreadable or without evidence are never a pass"
   expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "refuted" });
 });
 
-test("a gap in the whole task counts only with evidence", async () => {
+test("only a plain \"no gap\" lets the task through", async () => {
   replies(json([], { gap: true, evidence: "a.txt:1 has one line, the goal asked for ten" }));
   expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "refuted" });
-  replies(json([], { gap: true, evidence: "" }));
+  for (const task of [{ gap: true, evidence: "" }, { verdict: "unproven", evidence: "could not run the app" }, { gap: false, verdict: "skipped" }, {}]) {
+    replies(json([], task));
+    expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "unproven" });
+  }
+  replies(json([], { gap: false, evidence: "" }));
   expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified" });
 });
 
@@ -107,10 +111,8 @@ test("a checker that hits its limit is reported, and nothing passes because of i
   expect(out.sessions[0]!.result.failure?.kind).toBe("limit");
 });
 
-test("no checker: judged claims are skipped; `only` limits what is judged, not the commands", async () => {
+test("no checker: judged claims are skipped, never passed", async () => {
   expect(verdicts(await gate(plan(RUNS, TONE), { checker: null }))).toEqual({ runs: "verified", tone: "skipped" });
-  replies(json([{ id: "tone", verdict: "verified", evidence: "a.txt:1" }]));
-  expect(verdicts(await gate(plan(RUNS, TONE, { id: "other", claim: "z" }), { only: ["tone"] }))).toEqual({ runs: "verified", tone: "verified" });
 });
 
 test("markscheme decides when it is there, and is called as contract B says", async () => {

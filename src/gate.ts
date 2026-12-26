@@ -21,7 +21,6 @@ export interface GateInput {
   checker: Choice | null;
   markscheme: string[] | null;
   /** Judged claims to look at again. The others are left out of the answer. Commands always all run. */
-  only?: string[];
   signal?: AbortSignal;
   /** For each command, and for the checker session. */
   timeoutMs: number;
@@ -111,12 +110,12 @@ export async function checkBaseline(plan: Plan, dir: string, timeoutMs: number):
 // ---------- the gate ----------
 
 export async function runGate(input: GateInput): Promise<GateOutput> {
-  const { plan, checker, only } = input;
+  const { plan, checker } = input;
   const found = new Map<string, ClaimResult>();
   const set = (item: { id: string; claim: string }, f: Finding, by: string): void => {
     found.set(item.id, { id: item.id, claim: item.claim, verdict: f.verdict, evidence: scrubSecrets(f.evidence), checker: by });
   };
-  const judged = plan.done.filter((d) => !d.run && (!only || only.includes(d.id)));
+  const judged = plan.done.filter((d) => !d.run);
   const sessions: GateOutput["sessions"] = [];
   const finish = (): GateOutput => ({
     claims: [...plan.done.map((d) => d.id), "task"].flatMap((id) => found.get(id) ?? []),
@@ -273,13 +272,12 @@ function parseFindings(text: string): Map<string, Finding> {
     if (id !== "task" && (answers.get(id)?.verdict ?? "verified") === "verified") answers.set(id, toFinding(c));
   }
   const task = data["task"];
-  if (!isObject(task) || (typeof task["gap"] !== "boolean" && !str(task["verdict"]))) {
-    answers.set("task", { verdict: "unproven", evidence: "the checker did not say whether the task as a whole is done" });
-  } else if (task["gap"] === true || str(task["verdict"]).toLowerCase() === "refuted") {
-    const f = toFinding({ verdict: "refuted", evidence: task["evidence"] });
-    if (f.verdict === "refuted") answers.set("task", f); // a gap nobody can point to is not a gap
-  }
-  return answers;
+  const said = isObject(task) ? str(task["verdict"]).toLowerCase() : "";
+  // Only a plain "no gap" lets the task through. Anything else has to be looked at.
+  if (isObject(task) && task["gap"] !== true && (said === "verified" || (said === "" && task["gap"] === false))) return answers;
+  const evidence = isObject(task) ? str(task["evidence"]) : "";
+  const refuted = isObject(task) && (task["gap"] === true || said === "refuted");
+  return answers.set("task", refuted && evidence ? toFinding({ verdict: "refuted", evidence }) : { verdict: "unproven", evidence: evidence || "the checker did not say plainly that the task as a whole is done" });
 }
 
 // ---------- markscheme ----------
@@ -337,7 +335,8 @@ async function runMarkscheme(input: GateInput, argv: string[], checker: Choice, 
     const hit = explicit.length === claims.length ? explicit[i] : explicit.find((c) => str(c["text"]) === claim.claim.trim());
     if (hit) answers.set(claim.id, toFinding(hit));
   });
-  const gap = all.filter((c) => c["implicit"] === true).map(toFinding).find((f) => f.verdict === "refuted");
+  const implicit = all.filter((c) => c["implicit"] === true).map(toFinding);
+  const gap = (["refuted", "unproven", "skipped"] as const).map((v) => implicit.find((f) => f.verdict === v)).find(Boolean);
   if (gap) answers.set("task", gap);
   // Exit 1 means something was not proven. If the claims do not show it, the two halves disagree: do not trust either.
   if (r.code === 1 && ![...answers.values()].some((f) => f.verdict !== "verified") && answers.size >= claims.length) {

@@ -12,6 +12,8 @@ export function emptyState(): RunState {
   };
 }
 
+/** After these a run stands still until a person acts, so the time until the next event is not working time. */
+export const RESTING = new Set<RunEvent["kind"]>(["plan.proposed", "run.finished"]);
 const STOPPED = new Set(["done", "failed", "needs_you", "paused", "cancelled"]);
 
 export function foldEvents(events: RunEvent[]): RunState {
@@ -19,7 +21,7 @@ export function foldEvents(events: RunEvent[]): RunState {
   let previous: RunEvent | null = null;
   for (const e of events) {
     // Time spent waiting for a person, or switched off, is not working time.
-    if (previous && e.kind !== "run.approved" && e.kind !== "run.resumed") {
+    if (previous && !RESTING.has(previous.kind) && e.kind !== "run.approved" && e.kind !== "run.resumed") {
       s.spent.activeMs += Math.max(0, Date.parse(e.at) - Date.parse(previous.at));
     }
     apply(s, e);
@@ -57,6 +59,8 @@ function apply(s: RunState, e: RunEvent): void {
       s.status = "running";
       return;
     case "run.resumed":
+      // Someone may have signed in or topped up since. A lab that is still out says so again at once.
+      s.limited.clear();
       if (STOPPED.has(s.status)) {
         // A person chose to go again, so the budget and the governor start afresh.
         s.spent = emptyState().spent;

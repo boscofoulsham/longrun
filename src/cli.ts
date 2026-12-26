@@ -14,7 +14,7 @@ import { connectCommonplace } from "./links/commonplace.ts";
 import { renderPlan } from "./plan.ts";
 import { renderStatus } from "./report.ts";
 import { Router } from "./router.ts";
-import { restoreRun } from "./store/checkpoint.ts";
+import { fetchRuns, openRun, runsOnOrigin } from "./store/checkpoint.ts";
 import { Git } from "./store/git.ts";
 import { listRuns, newRunId, RunLog } from "./store/log.ts";
 import type { Part, RunState } from "./types.ts";
@@ -80,7 +80,9 @@ async function main(argv: string[]): Promise<number> {
   const off = (o.without ?? "").split(",").map((p) => p.trim()).filter(Boolean);
   const wrong = off.find((p) => !PARTS.includes(p as Part));
   if (wrong) throw new Usage(`--without does not know "${wrong}". Parts: ${PARTS.join(", ")}`);
-  const dir = resolve(o.repo ?? ".");
+  const asked = resolve(o.repo ?? ".");
+  const found = await Git.find(asked);
+  const dir = found?.repo ?? asked;
   const minutes = number("minutes", o.minutes), tokens = number("tokens", o.tokens), sessions = number("sessions", o.sessions), parallel = number("parallel", o.parallel);
   const config = loadConfig(dir, {
     ...(o.model ? { model: o.model } : {}), ...(o.checker ? { checker: o.checker } : {}), ...(o.planner ? { planner: o.planner } : {}),
@@ -94,35 +96,50 @@ async function main(argv: string[]): Promise<number> {
     return router.availability().some((a) => a.ok) ? 0 : 1;
   }
 
-  const git = await Git.ensureRepo(dir);
+  // Only a new goal may create a repository or its first commit.
+  if (command !== "new" && !found) throw new Usage(`${dir} is not a git repository, so it has no runs`);
+  const git = found && command !== "new" ? found : await Git.ensureRepo(dir);
+  // Runs are never committed to the project itself, so these came with the repository and not from its owner.
+  if ((await git.run(["ls-files", "--", ".longrun/runs"])).stdout.length > 0) throw new Usage(`${dir} has run folders committed under .longrun/runs. longrun does not trust those. Remove them from git first`);
+  if (command !== "new") await fetchRuns(git);
   const find = async (id: string | undefined): Promise<RunLog> => {
     const wanted = id ?? (await listRuns(git.repo))[0];
-    if (!wanted) throw new Usage(`there are no runs in ${git.repo} yet`);
-    return restoreRun(git, wanted);
+    if (wanted) return openRun(git, wanted, (line) => console.error(line));
+    const there = await runsOnOrigin(git);
+    throw new Usage(there.length > 0 ? `no run has been opened here yet. Name one from origin: ${there.slice(0, 5).join(", ")}` : `there are no runs in ${git.repo} yet`);
   };
 
   if (command === "status" || command === "report") {
-    const ids = rest[0] || command === "report" ? [rest[0]] : (await listRuns(git.repo)).slice(0, 10);
+    const ids = rest[0] || command === "report" ? [rest[0]] : [...new Set([...(await listRuns(git.repo)), ...(await runsOnOrigin(git))])].sort().reverse().slice(0, 10);
     if (ids.length === 0) console.log("no runs yet");
     for (const id of ids) {
       const log = await find(id);
       const s = foldEvents(log.events());
-      if (command === "report") console.log(await readFile(join(log.dir, "report.md"), "utf8").catch(() => renderStatus(log.id, s)));
-      else if (o.json) console.log(JSON.stringify({ id: log.id, status: s.status, title: s.title, branch: s.branch, result: s.result, spent: s.spent, steps: [...s.nodes.values()].map((n) => ({ id: n.node.id, status: n.status, model: n.model })), checks: s.gates.at(-1)?.claims ?? [] }));
-      else console.log(renderStatus(log.id, s));
+      const working = (await log.worker()) !== null;
+      if (command === "report") console.log(await readFile(join(log.dir, "report.md"), "utf8").catch(() => renderStatus(log.id, s, working)));
+      else if (o.json) console.log(JSON.stringify({ id: log.id, status: s.status, working, title: s.title, branch: s.branch, result: s.result, spent: s.spent, steps: [...s.nodes.values()].map((n) => ({ id: n.node.id, status: n.status, model: n.model })), checks: s.gates.at(-1)?.claims ?? [] }));
+      else console.log(renderStatus(log.id, s, working));
     }
     return 0;
   }
 
   if ((command === "change" && rest.length < 2) || (command === "cancel" && rest.length < 1)) throw new Usage(`see longrun --help for how to use ${command}`);
-  const log = command === "new" ? await RunLog.create(git.repo, newRunId()) : await find(rest[0]);
+  let log = command === "new" ? await RunLog.create(git.repo, newRunId()) : await find(rest[0]);
+  if (command === "cancel") {
+    await stopWorker(log);
+    log = await RunLog.open(git.repo, log.id); // it wrote more before it stopped
+  }
   if (o.background && command !== "new" && command !== "change" && command !== "cancel") return background(argv, log);
 
   const release = await log.lock();
   const stop = new AbortController();
-  const onSignal = () => { console.error("\nstopping; everything so far is saved"); stop.abort(); };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
+  const onSignal = () => {
+    if (stop.signal.aborted) process.exit(130); // asked twice
+    console.error("\nstopping; saving what is done so far");
+    stop.abort();
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   try {
     const engine = new Engine({
       config, router: await Router.create(config), git, log, commonplace: connectCommonplace(config, git.repo), signal: stop.signal,
@@ -132,8 +149,12 @@ async function main(argv: string[]): Promise<number> {
       await engine.cancel();
       return 0;
     }
-    if (command === "new" || command === "change") {
-      const before = engine.state();
+    const before = engine.state();
+    if (command === "resume" && !before.approved && before.plan && !o.yes) {
+      console.log(`${renderPlan(before.plan, [])}\nThis plan is not approved yet. Next: longrun approve ${log.id}`);
+      return EXIT["needs_you"]!;
+    }
+    if (command === "new" || command === "change" || (command === "resume" && !before.plan)) {
       await engine.plan(command === "new" ? first : before.goal, o.type ?? null, command === "change" ? rest.slice(1).join(" ") : "");
       const s = engine.state();
       const proposed = log.events().findLast((e) => e.kind === "plan.proposed");
@@ -162,8 +183,18 @@ async function main(argv: string[]): Promise<number> {
     }
     throw err;
   } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
     await release().catch(() => undefined);
   }
+}
+
+/** Asks the process working on this run to stop, and waits for it to save and let go. */
+async function stopWorker(log: RunLog): Promise<void> {
+  const pid = await log.worker();
+  if (pid === null) return;
+  process.kill(pid, "SIGTERM");
+  for (let i = 0; i < 100 && (await log.worker()) !== null; i++) await new Promise((r) => setTimeout(r, 200));
 }
 
 function ending(log: RunLog, s: RunState): number {

@@ -54,7 +54,7 @@ function parseLog(data: Buffer, path: string): { events: RunEvent[]; bytes: numb
 }
 
 /** When a process started, so that a reused pid is not mistaken for the old holder. Linux only. */
-async function startedAt(pid: number): Promise<string | null> {
+export async function startedAt(pid: number): Promise<string | null> {
   try {
     const text = await readFile(`/proc/${pid}/stat`, "utf8");
     return text.slice(text.lastIndexOf(")") + 2).split(" ")[19] ?? null;
@@ -153,6 +153,12 @@ export class RunLog {
     this.#clean = true;
     this.#events.push(event);
     return event;
+  }
+
+  /** The process working on this run on this machine, if there is one. */
+  async worker(): Promise<number | null> {
+    const held = await readOr(join(this.dir, "lock"));
+    return held !== null && (await holderAlive(held)) ? (JSON.parse(held) as { pid: number }).pid : null;
   }
 
   /** One process per run. The file is linked into place whole, so it is never seen empty. */

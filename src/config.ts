@@ -60,8 +60,8 @@ const fileSchema = z.strictObject({
 });
 type FileConfig = z.infer<typeof fileSchema>;
 
-// A cloned repository must not choose what runs, where tokens are sent or which file is written.
-const OWNER_ONLY = ["markscheme", "commonplace", "results"] as const;
+// A cloned repository must not choose what runs, what is sent where, which file is written or whether work is checked.
+const OWNER_ONLY = ["markscheme", "commonplace", "results", "push", "off"] as const;
 const OWNER_ONLY_MODEL = ["command", "bin", "args", "env"] as const;
 
 function check<T>(schema: z.ZodType<T>, value: unknown, where: string): T {
@@ -89,7 +89,7 @@ function refuseOwnerOnly(file: FileConfig, path: string): void {
     found.push(...OWNER_ONLY_MODEL.filter((key) => entry[key] !== undefined).map((key) => `${key} (model ${entry.id})`));
   }
   if (found.length > 0) {
-    throw new Error(`${path} may not set ${found.join(", ")}: a repository must not choose what runs on your machine. Move it to ~/.longrun/config.yaml or pass a file with --config.`);
+    throw new Error(`${path} may not set ${found.join(", ")}: a repository must not choose that for you. Move it to ~/.longrun/config.yaml or pass a file with --config.`);
   }
 }
 
