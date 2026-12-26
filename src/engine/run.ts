@@ -4,6 +4,7 @@ import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
+import { stringify } from "yaml";
 import { getAdapter } from "../adapters/index.ts";
 import { checkBaseline, runCommand, runGate } from "../gate.ts";
 import { guessJob, loadJobs } from "../jobs.ts";
@@ -253,6 +254,7 @@ export class Engine {
     const hash = planHash(plan);
     await this.add({ kind: "plan.proposed", plan, hash, notes });
     await log.writeFile("plan.md", renderPlan(plan, notes));
+    await log.writeFile("plan.yaml", stringify(plan));
     await this.live("needs_you", { question: `Approve the plan for: ${s.title}?`, options: [`longrun approve ${log.id}`, `longrun change ${log.id} "what to change"`, `longrun cancel ${log.id}`], url: null });
     if (config.push) await git.createBranch(s.branch, s.base).catch(() => undefined);
     await this.save();

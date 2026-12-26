@@ -1,0 +1,9 @@
+{
+  "name": "kiln",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "bin": { "kiln": "bin/kiln.js" },
+  "scripts": { "test": "node --test" },
+  "engines": { "node": ">=22" }
+}

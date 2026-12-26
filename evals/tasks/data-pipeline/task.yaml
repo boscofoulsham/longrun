@@ -1,0 +1,4 @@
+id: data-pipeline
+type: code
+goal: "Build the importers for our three ticket sellers and the combined weekly takings report, as described in docs."
+difficulty: hard

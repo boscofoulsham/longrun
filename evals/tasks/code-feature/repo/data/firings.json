@@ -1,0 +1,10 @@
+[
+  { "id": "F-0088", "member": "M-044", "type": "raku", "shelves": 6, "start": "2026-01-14T08:00:00Z", "end": "2026-01-14T17:30:00Z" },
+  { "id": "F-0101", "member": "M-012", "type": "glaze", "shelves": 4, "start": "2026-03-03T09:00:00Z", "end": "2026-03-03T18:20:00Z" },
+  { "id": "F-0109", "member": "M-031", "type": "bisque", "shelves": 2, "start": "2026-03-05T07:30:00Z", "end": "2026-03-05T16:00:00Z" },
+  { "id": "F-0117", "member": "M-012", "type": "bisque", "shelves": 1, "start": "2026-03-09T09:00:00Z", "end": "2026-03-09T17:00:00Z" },
+  { "id": "F-0121", "member": "M-007", "type": "glaze", "shelves": 5, "start": "2026-03-11T18:00:00Z", "end": "2026-03-12T06:15:00Z" },
+  { "id": "F-0126", "member": "M-031", "type": "glaze", "shelves": 3, "start": "2026-03-16T10:00:00Z", "end": "2026-03-16T19:00:00Z" },
+  { "id": "F-0133", "member": "M-044", "type": "raku", "shelves": 2, "start": "2026-03-19T10:00:00Z", "end": null, "cancelledAt": "2026-03-18T15:00:00Z" },
+  { "id": "F-0140", "member": "M-007", "type": "bisque", "shelves": 6, "start": "2026-03-31T18:00:00Z", "end": null }
+]

@@ -1,0 +1,4 @@
+id: code-feature
+type: code
+goal: "Add the monthly invoice command from docs/requests/014-invoices.md to the kiln tool, following our docs."
+difficulty: hard

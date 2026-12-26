@@ -1,0 +1,20 @@
+month,category,received_kg,wasted_cold_store_fault_kg,wasted_other_kg
+2026-03,chilled,2450,60,170
+2026-04,chilled,2600,140,150
+2026-04,dry,6100,0,45
+2026-04,fresh produce,3900,20,410
+2026-05,chilled,2750,180,160
+2026-05,dry,5800,0,30
+2026-05,fresh produce,4100,35,455
+2026-06,chilled,2900,310,175
+2026-06,dry,5650,0,50
+2026-06,fresh produce,4350,60,520
+2026-07,chilled,3050,420,190
+2026-07,dry,5400,0,25
+2026-07,fresh produce,4500,80,610
+2026-08,chilled,2950,,
+2026-08,dry,5300,,
+2026-08,fresh produce,4400,,
+2026-09,chilled,2700,210,165
+2026-09,dry,6000,0,40
+2026-09,fresh produce,4050,40,480

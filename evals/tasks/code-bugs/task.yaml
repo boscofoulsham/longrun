@@ -1,0 +1,4 @@
+id: code-bugs
+type: code
+goal: "The stockroom package does not do what SPEC.md says in several places even though its tests pass; make it match the spec without breaking anyone who imports it."
+difficulty: hard

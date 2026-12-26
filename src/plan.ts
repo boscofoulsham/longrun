@@ -241,10 +241,12 @@ export function renderPlan(plan: Plan, notes: string[]): string {
     "",
     plan.summary,
     ...section("Steps", steps),
-    ...section("Done when", plan.done.flatMap((d) => [`  - ${d.claim}`, d.run ? `     $ ${indent(d.run)}` : "     (judged by a separate checker)"])),
+    ...section("Done when", plan.done.flatMap((d) => [`  - ${d.claim}`, d.run ? "     (a command decides)" : "     (a separate checker decides)"])),
     ...section("Assumed", plan.assumptions.map((a) => `  - ${a}`)),
     ...section("Set-up command", plan.setup ? [`     $ ${indent(plan.setup)}`] : []),
     ...section("Builders may not change", plan.protect.map((p) => `  - ${p}`)),
+    "",
+    "The exact commands are in plan.yaml in the run folder (longrun status shows the run).",
     ...section("Look at these before you approve", notes.map((n) => `  - ${n}`)),
   ];
   // Control and text-direction characters could hide a command from the person approving it.

@@ -1,0 +1,13 @@
+measure,value,unit,sources
+homes_in_pilot,84,homes,completion-certificate.md; programme-update.md
+electricity_per_home,3900,kWh,final-monitoring.md; correction-notice.md
+gas_before_per_home,12617,kWh,gas-network-letter.md; final-monitoring.md; evaluation-method.md
+gas_after_per_home,500,kWh,final-monitoring.md; evaluation-method.md
+carbon_saving_per_home,1410,kg,gas-network-letter.md; final-monitoring.md; correction-notice.md; emission-factors-2024.md; evaluation-method.md
+lifetime_saving,1776.8,tonnes,gas-network-letter.md; final-monitoring.md; correction-notice.md; emission-factors-2024.md; evaluation-method.md; programme-update.md; completion-certificate.md
+cost_counted,482000,GBP,finance-outturn.md; evaluation-method.md
+cost_per_tonne,271.28,GBP,finance-outturn.md; gas-network-letter.md; final-monitoring.md; correction-notice.md; emission-factors-2024.md; evaluation-method.md; programme-update.md; completion-certificate.md
+limit_per_tonne,250,GBP,committee-minutes.md
+bill_change_per_home,9.66,GBP,tariffs.md; gas-network-letter.md; final-monitoring.md; correction-notice.md; evaluation-method.md
+response_rate,72.6,%,residents-survey.md
+satisfied,80.3,%,residents-survey.md

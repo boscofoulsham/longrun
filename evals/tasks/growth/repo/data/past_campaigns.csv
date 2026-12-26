@@ -1,0 +1,14 @@
+campaign,channel,started,spend,currency,installs,activations,status,exported
+W-290,display,2025-11-03,900,GBP,1000,300,done,2026-01-10
+W-291,podcast,2026-02-16,800,GBP,300,160,done,2026-04-02
+W-301,search,2026-05-11,"3,200",GBP,2100,640,done,2026-07-01
+W-302,Social,2026-06-01,"4,000",GBP,5200,610,done,2026-07-20
+W-303,creators,2026-06-15,"2,600",GBP,1400,560,done,2026-08-03
+W-304,podcast,2026-07-06,450,GBP,240,110,done,2026-08-30
+W-305,search,2026-09-14,"2,500",EUR,1500,390,done,2026-11-02
+W-306,social,2026-10-05,"3,000",GBP,3900,0,void,2026-11-02
+W-307,display,2026-10-19,"2,400",GBP,6100,210,done,2026-12-01
+W-308,creators,2026-11-02,"2,000",EUR,900,320,paused,2026-12-18
+W-309,social,2027-01-11,"3,500",GBP,4100,480,done,2027-03-15
+W-309,social,2027-01-11,"2,100",GBP,2600,455,done,2027-02-01
+W-310,search,2027-03-22,900,GBP,700,95,running,2027-03-30

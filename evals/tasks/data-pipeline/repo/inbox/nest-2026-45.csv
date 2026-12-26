@@ -1,0 +1,12 @@
+﻿Kartennest Abrechnung KW 45;;;;;;
+Orchard Row Theatre;;;;;;
+Buchung;Zeit;Titel;Karten;Betrag;Status;Notiz
+TH-7001;02.11.2026 11:20;Hamlet;2;30,00;ok;
+TH-7002;02.11.2026 20:45;hamlet 2026;1;12,20;ok;"Rang; Reihe 3"
+TH-7003;04.11.2026 09:00;Puss in Boots: The Panto;80;1.000,00;ok;"Schulklasse
+Rechnung an ""Frau Lind"""
+TH-7004;05.11.2026 10:15;Testshow;1;1,00;test;
+TH-7001;06.11.2026 16:05;Hamlet;2;30,00;storno;krank
+TH-7005;31.11.2026 12:00;Hamlet;1;15,00;ok;
+TH-7006;08.11.2026 12:30;The  Wind Quartet;2;24,00;ok;
+Summe;;;88;1.082,20;;
