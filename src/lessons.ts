@@ -37,7 +37,7 @@ export function lessonsFrom(state: RunState, events: RunEvent[], repoName: strin
     const lastFailure = failures.at(-1);
     if (failures.length < 2 || !lastFailure) continue;
     if (last.claim.verdict !== "verified") {
-      const tried = [...new Set(of("governor").map((g) => g.decision).filter((d) => d !== "stop"))];
+      const tried = [...new Set(of("governor").map((g) => g.decision).filter((d) => d !== "stop" && d !== "ask"))];
       repeated.push(`the check ${name} failed in ${failures.length} rounds and never passed${tried.length > 0 ? ` (tried: ${tried.join(", ")})` : ""}.`);
       continue;
     }

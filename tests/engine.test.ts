@@ -148,7 +148,7 @@ describe("engine", () => {
     }, undefined, { off: [] });
     const s = await go(await make());
     expect([s.status, builds]).toEqual(["needs_you", 2]);
-    expect(s.result).toMatch(/twice could not tell: it matches the table \(there is no table\)/);
+    expect(s.result).toMatch(/twice could not confirm: it matches the table \(there is no table\)/);
   });
 
   it("stays with the model it switched to when that model fails once", async () => {

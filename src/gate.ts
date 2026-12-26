@@ -302,7 +302,7 @@ function parseFindings(text: string, known: string[]): Map<string, Finding> {
     // Only the bare word asked for counts as good news: "verified (partially)" is not "verified". Plain objections count
     // however they are put, and anything else is asked again.
     const words = str(m[2]).toLowerCase().replace(/\ufe0f/g, "").replace(/^[\s*_`"'.\u2705\u2713\u2714]+|[\s*_`"'.\u2705\u2713\u2714]+$/g, "");
-    const said = /^\W*(refuted|gap|incomplete|false|wrong|fail)/.test(words) ? "refuted" : /^\W*(unproven|partly|partial|not )/.test(words) ? "unproven" : words;
+    const said = /^\W*(refuted|gap|incomplete|not (complete|done|finished|true)|false|wrong|fail)/.test(words) ? "refuted" : /^\W*(unproven|partly|partial|not )/.test(words) ? "unproven" : words;
     if (id !== undefined && said === "verified" && !evidence) continue;
     if (!["refuted", "unproven", "skipped", id === undefined ? "complete" : "verified"].includes(said)) continue;
     if (id === undefined) {

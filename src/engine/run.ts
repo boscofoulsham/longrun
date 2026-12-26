@@ -45,6 +45,10 @@ class Pause extends Error {}
 /** longrun itself was told to stop. The log already holds everything, so nothing is written. */
 export class Interrupted extends Error {}
 
+/** Steps that failed for good and that nothing replaced, in words. */
+const lostSteps = (s: RunState): string =>
+  [...s.nodes.values()].filter((n) => n.status === "failed" && !replaced(s, n.node.id)).map((n) => `${n.node.title} (${n.lastFailure ?? "no reason"})`).join("; ");
+
 const OFFLINE = " NOT ON ORIGIN: ";
 const clash = (paths: string[]): string => `Your work is done, but another step changed the same lines. These files clash and may hold conflict markers: ${paths.join(", ")}. If one step deleted a file, decide whether it should be gone. Resolve them so both changes survive, and remove every marker.`;
 
@@ -417,9 +421,9 @@ export class Engine {
     const bad = failing(claims);
     if (bad.length === 0) {
       const unchecked = claims.filter((c) => c.verdict === "skipped");
-      const lost = [...s.nodes.values()].filter((n) => n.status === "failed" && !replaced(s, n.node.id));
-      if (lost.length > 0) {
-        await this.finish("needs_you", `Every check passed, but a planned step failed and nothing replaced it: ${lost.map((n) => `${n.node.title} (${n.lastFailure ?? "no reason"})`).join("; ")}. Please look at branch ${s.branch}.`);
+      const lost = lostSteps(s);
+      if (lost) {
+        await this.finish("needs_you", `Every check passed, but a planned step failed and nothing replaced it: ${lost}. Please look at branch ${s.branch}.`);
       } else if (unchecked.length === 0) {
         await this.finish("done", `${s.plan?.left_out?.length ? `Done, except what the plan left out: ${s.plan.left_out.join("; ")}.` : "Done."} All ${claims.length} checks passed. The work is on branch ${s.branch}.`);
       } else {
@@ -439,7 +443,8 @@ export class Engine {
       return true;
     }
     if (decision.action === "ask") {
-      await this.finish("needs_you", `The work is built and nothing was found wrong with it, but the checker twice could not tell: ${bad.map((c) => `${c.claim} (${c.evidence.slice(0, 300)})`).join("; ")}. Please look at branch ${s.branch}.`);
+      const lost = lostSteps(s);
+      await this.finish("needs_you", `The checker twice could not confirm: ${bad.map((c) => `${c.claim} (${c.evidence.slice(0, 300)})`).join("; ")}.${lost ? ` These planned steps failed: ${lost}.` : ""} Please look at branch ${s.branch}.`);
       return true;
     }
     if (decision.action === "replan") {

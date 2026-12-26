@@ -31,7 +31,7 @@ export function decide(state: RunState): GovernorDecision {
   const before = rounds.at(-2)?.claims ?? [];
   const open = last ? failing(last.claims) : [];
   const unsettled = (c: ClaimResult) => c.verdict === "unproven" && c.checker !== "command" && before.some((b) => b.id === c.id && b.verdict === "unproven");
-  if (open.length > 0 && open.every(unsettled)) return { action: "ask", reason: `the checker found nothing wrong, but twice could not tell: ${names}` };
+  if (open.length > 0 && open.every(unsettled)) return { action: "ask", reason: `the checker twice could not confirm: ${names}` };
   if (rounds.length >= MAX_ROUNDS) return { action: "stop", reason: `${MAX_ROUNDS} check rounds used and still failing: ${names}` };
   const stuck = roundsWithoutProgress(rounds.map((r) => unmet(r.claims)));
   if (stuck === 0) return { action: "repair", reason: rounds.length > 1 ? `fewer failures than before; still failing: ${names}` : `failing: ${names}` };

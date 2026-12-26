@@ -103,7 +103,7 @@ test("answers that are missing, unreadable or without evidence are never a pass"
 test("only a plain \"no gap\" lets the task through", async () => {
   replies(lines([], "gap | a.txt:1 has one line, the goal asked for ten"));
   expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "refuted" });
-  for (const task of ["gap |", "unproven | could not run the app", "not complete | x"]) {
+  for (const task of ["gap |", "partly | half of it", "unproven | could not run the app"]) {
     replies(lines([], task));
     expect(verdicts(await gate(plan(RUNS)))).toEqual({ runs: "verified", task: "unproven" });
   }
@@ -222,6 +222,8 @@ test("a verdict in odd words is asked again, never taken for an objection to the
   }
   inTurn("CLAIM tone | refuted, mostly | a.txt:1\nTASK | gaps | a.txt:1 is short", "CLAIM tone | verified | e\nTASK | complete | e");
   expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "refuted", task: "refuted" });
+  replies("CLAIM tone | verified | e\nTASK | not complete | the date is missing");
+  expect(verdicts(await gate(plan(TONE)))).toEqual({ tone: "verified", task: "refuted" });
 });
 
 test("markscheme is not asked to start a model that needs its own args", async () => {
