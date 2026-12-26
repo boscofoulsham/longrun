@@ -80,7 +80,7 @@ export class Router {
   /** What to tell a person whose chosen model cannot be used: their files may go to a lab they did not pick. */
   replaced(): string[] {
     const { model, checker, planner } = this.config;
-    return this.probes.filter((p) => !p.ok && [model, checker, planner].includes(p.ref.id)).map((p) => `You chose ${p.ref.id}, but it cannot be used: ${p.reason.replace(/\.$/, "")}. Another model takes its place.`);
+    return this.probes.filter((p) => !p.ok && [model, checker, planner].includes(p.ref.id)).map((p) => `You chose ${p.ref.id}, but it cannot be used: ${p.reason.replace(/\.$/, "")}.${this.probes.some((o) => o.ok) ? " Another model takes its place." : ""}`);
   }
 
   pick(input: PickInput): Choice | null {

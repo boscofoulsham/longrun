@@ -304,8 +304,8 @@ export class Engine {
           try {
             const plan = parsePlan(result.text);
             const wrong = validatePlan(plan);
-            // Without a checker there is nobody to hand such a claim to.
-            if (!this.on("checker")) wrong.push(...onlyPlainChecks(plan));
+            // Without a checker there is nobody to hand such a claim to, so the planner gets one chance to do better.
+            if (!this.on("checker") && i === 0) wrong.push(...onlyPlainChecks(plan));
             if (wrong.length === 0) return { ...plan, goal };
             problem = wrong.join("\n");
           } catch (err) {
@@ -354,6 +354,8 @@ export class Engine {
       const [told = "", late] = (start.result ?? "").split(OFFLINE);
       if (late === undefined || this.unsaved || !this.d.config.push) return start;
       await this.add({ kind: "run.finished", status: start.status, result: told });
+      const report = await readFile(join(this.d.log.dir, "report.md"), "utf8").catch(() => "");
+      await this.d.log.writeFile("report.md", report.replace(`${OFFLINE}${late}`, ""));
       await this.save();
       return this.state();
     }
@@ -500,7 +502,10 @@ export class Engine {
     const plan = s.plan!;
     const attempt = (s.nodes.get(node.id)?.attempts ?? 0) + 1;
     const last = s.governor.at(-1)?.decision === "switch" && node.id.startsWith("fix-");
-    const lastBuilder = this.d.log.events().filter((e) => e.kind === "session").filter((e) => e.role === "builder").at(-1)?.model;
+    // The model that was at work when the governor said "switch", whether or not its sessions finished.
+    const log = this.d.log.events();
+    const before = log.slice(0, log.findLastIndex((e) => e.kind === "governor" && e.decision === "switch") + 1);
+    const lastBuilder = before.filter((e) => e.kind === "session").filter((e) => e.role === "builder").at(-1)?.model;
     // Marked running before anything slow, so the scheduler does not start it twice.
     await this.add({ kind: "node.started", node: node.id, attempt, model: "choosing" });
     const dir = await this.checkout(`step-${node.id}`, await git.head(s.branch), plan.setup);

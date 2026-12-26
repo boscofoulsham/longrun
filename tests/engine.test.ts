@@ -134,6 +134,17 @@ describe("engine", () => {
     expect(said.join("\n")).toMatch(/builder fix-\d on beta/);
   });
 
+  it("stays with the model it switched to when that model fails once", async () => {
+    let tries = 0;
+    const { make } = await setup(
+      (_r, req) => (req.role === "planner" ? say(yaml(ONE)) : put(req, "a.txt", `wrong ${Math.random()}\n`)),
+      (_r, req) => (++tries === 1 ? fail({ kind: "error", message: "blip" }) : put(req, "a.txt", "hello\n")), { model: "alpha" },
+    );
+    const s = await go(await make());
+    expect(s.status).toBe("done");
+    expect(s.gates).toHaveLength(3);
+  });
+
   it("repairs, then switches model, then replans, then stops, when nothing helps", async () => {
     const builders: string[] = [];
     const { make } = await setup((ref, req) => {

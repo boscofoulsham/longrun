@@ -46,7 +46,7 @@ const LOOK = '__s=("$?" "${PIPESTATUS[@]}"); for __c in "${__s[@]}"; do case $__
  */
 const oneLine = (command: string): string => {
   // grep says 1 for "not there" and 2 for "could not look", and "!" makes both look like a pass.
-  const search = /^\s*!\s*(git\s+)?([ef]?grep|rg)\b/.test(command) ? 's=${PIPESTATUS[0]}; if [ "$s" -gt 1 ]; then exit 127; fi; [ "$s" -eq 1 ]\n' : "";
+  const search = /^\s*!\s*(git\s+)?([ef]?grep|rg)\b/.test(command) ? '__r=$? __p=("${PIPESTATUS[@]}"); if [ "${__p[0]}" -gt 1 ]; then exit 127; fi; [ "$__r" -eq 0 ]\n' : "";
   return `${command.trim()}\n${search}${LOOK}`;
 };
 
@@ -299,8 +299,9 @@ function parseFindings(text: string, known: string[]): Map<string, Finding> {
     if (!m) continue;
     const id = m[1]?.replace(/^[`"'*<]+|[`"'*>:]+$/g, "");
     const evidence = str(m[3]).replace(/\s*\|$/, "");
-    // Only the words asked for count. Anything else is asked again, unless it is plainly an objection.
-    const words = str(m[2]).toLowerCase().replace(/\(.*\)/g, " ").replace(/[^a-z ]/g, " ").trim().replace(/ +/g, " ");
+    // Only the bare word asked for counts as good news: "verified (partially)" is not "verified". Plain objections count
+    // however they are put, and anything else is asked again.
+    const words = str(m[2]).toLowerCase().replace(/^[^a-z]+|[^a-z]+$/g, (ends) => (/[()]/.test(ends) ? ends : ""));
     const said = /^(refuted|gap|incomplete|false|wrong|fail)/.test(words) ? "refuted" : /^(unproven|partly|partial|not )/.test(words) ? "unproven" : words;
     if (id !== undefined && said === "verified" && !evidence) continue;
     if (!["refuted", "unproven", "skipped", id === undefined ? "complete" : "verified"].includes(said)) continue;
