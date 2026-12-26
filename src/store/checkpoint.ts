@@ -1,8 +1,9 @@
 // Copies the run folder to its own branch, so any machine that can fetch the repository can resume.
 // These stay behind: logs and locks, and brief.md, which comes from the owner's private memory.
 const STAYS = new Set(["logs", "lock", "brief.md", "background.log"]);
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, rename } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { RunEvent } from "../types.ts";
 import type { Git } from "./git.ts";
 import { atomicWrite, RunLog, runsDir } from "./log.ts";
 
@@ -83,39 +84,75 @@ export async function runsOnOrigin(git: Git): Promise<string[]> {
   return (await git.text(["for-each-ref", "--format=%(refname:lstrip=4)", "refs/remotes/origin/longrun-state/"])).split("\n").filter(Boolean).sort().reverse();
 }
 
-/** Opens a run, first bringing it up to date with what `fetchRuns` found. */
-export async function openRun(git: Git, id: string, say: (line: string) => void = () => undefined): Promise<RunLog> {
+const parse = (log: Buffer): RunEvent[] => log.toString("utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as RunEvent);
+const startsWith = (long: Buffer, short: Buffer) => long.length >= short.length && long.subarray(0, short.length).equals(short);
+const steps = (log: Buffer) => parse(log).filter((e) => e.kind === "node.done").length;
+
+/** This machine's copy of a run and origin's, and which of them has got further. */
+async function compare(git: Git, id: string): Promise<{ local: RunLog | null; tip: string | null; theirs: Buffer; use: "local" | "origin"; split: boolean }> {
   const local = await RunLog.open(git.repo, id).catch((err: unknown) => {
     if (/^not a run id/.test((err as Error).message)) throw err;
     return null;
   });
-  if (local && (await local.worker())) return local; // it is being written right now, so it is the newest
+  const none = Buffer.alloc(0);
+  const ours = await readFile(join(runsDir(git.repo), id, "events.jsonl")).catch(() => none);
   const tip = await git.head(remoteRef(stateRef(id))).catch(() => git.head(stateRef(id)).catch(() => null));
-  if (!tip) {
-    if (local && local.events().length > 0) return local;
-    throw new Error(`there is no run ${id} here or on origin`);
-  }
-  const saved = await git.run(["cat-file", "blob", `${tip}:events.jsonl`]);
-  if (saved.code !== 0) throw new Error(`run ${id} is missing its log in git`);
-  const theirs = saved.stdout;
-  const ours = (await readFile(join(runsDir(git.repo), id, "events.jsonl")).catch(() => Buffer.alloc(0)));
-  if (ours.length >= theirs.length && ours.subarray(0, theirs.length).equals(theirs)) return local!;
-  if (!theirs.subarray(0, ours.length).equals(ours)) {
-    say(`warning: another machine also worked on ${id}, and its history differs from this one. Using the copy on this machine.`);
+  const saved = tip ? await git.run(["cat-file", "blob", `${tip}:events.jsonl`]) : null;
+  const theirs = saved?.code === 0 ? saved.stdout : none;
+  if (ours.length === 0 && theirs.length === 0) throw new Error(`there is no run ${id} here or on origin`);
+  const split = !startsWith(ours, theirs) && !startsWith(theirs, ours);
+  const ahead = split ? steps(theirs) > steps(ours) || parse(theirs).at(-1)?.kind === "run.finished" : theirs.length > ours.length;
+  // A run being worked on here is always the newest.
+  const use = ahead && !(await local?.worker()) ? "origin" : "local";
+  return { local, tip, theirs, use, split };
+}
+
+/** For looking only: the newest copy of a run, wherever it is. Changes nothing. */
+export async function lookAt(git: Git, id: string): Promise<{ events: RunEvent[]; working: boolean; report: string | null }> {
+  const { local, tip, theirs, use } = await compare(git, id);
+  if (use === "local") return { events: local!.events(), working: (await local!.worker()) !== null, report: await readFile(join(local!.dir, "report.md"), "utf8").catch(() => null) };
+  const report = await git.run(["cat-file", "blob", `${tip}:report.md`]);
+  return { events: parse(theirs), working: false, report: report.code === 0 ? report.stdout.toString("utf8") : null };
+}
+
+/** Points `branch` at origin's version. Work that only exists here is kept under another name, never dropped. */
+async function takeBranch(git: Git, branch: string, aside: string): Promise<void> {
+  const ref = `refs/heads/${branch}`;
+  const next = await git.head(remoteRef(ref)).catch(() => null);
+  const now = await git.head(ref).catch(() => "");
+  if (!next || next === now) return;
+  if (await git.isCheckedOut(branch)) throw new Error(`${branch} is checked out and origin has a newer one. Switch that checkout to another branch, then try again`);
+  if (now && (await git.run(["merge-base", "--is-ancestor", now, next])).code !== 0) await git.updateRef(`${ref}-${aside}`, now, "");
+  if (!(await git.updateRef(ref, next, now))) throw new Error(`${branch} could not be brought up to date`);
+}
+
+/**
+ * Opens a run to work on it. A run is worked on by one machine at a time, and this is how it changes hands: the copy
+ * that got further is used, and the other one is kept to one side.
+ */
+export async function takeOver(git: Git, id: string, say: (line: string) => void): Promise<RunLog> {
+  const { local, tip, theirs, use, split } = await compare(git, id);
+  if (use === "local") {
+    if (split) say("warning: another machine worked on this run too, but this copy got further, so it is used. Pushing it will be refused until you rename or delete the copy on origin.");
     return local!;
   }
-  // The log goes last: while it is missing or short, a restore that was killed is simply done again.
-  for (const name of (await git.files(tip, 10_000)).filter((n) => n !== "events.jsonl")) {
+  const dir = join(runsDir(git.repo), id);
+  const aside = `aside-${Date.now()}`;
+  await takeBranch(git, `longrun/${id}`, aside); // first, because it can refuse
+  if (split) {
+    const kept = join(git.repo, ".longrun", "aside", `${id}-${aside}`);
+    await mkdir(dirname(kept), { recursive: true });
+    await rename(dir, kept);
+    say(`another machine got further with this run, so its copy is used. The one from this machine is kept in ${kept}`);
+  }
+  // The log goes last: while it is missing or short, a take-over that was killed is simply done again.
+  for (const name of (await git.files(tip!, 10_000)).filter((n) => n !== "events.jsonl")) {
     if (name.split("/").includes("..")) continue;
-    await atomicWrite(join(runsDir(git.repo), id, name), (await git.run(["cat-file", "blob", `${tip}:${name}`])).stdout);
+    await atomicWrite(join(dir, name), (await git.run(["cat-file", "blob", `${tip}:${name}`])).stdout);
   }
-  const branch = (JSON.parse(theirs.toString("utf8").split("\n")[0]!) as { branch?: string }).branch;
-  for (const ref of [stateRef(id), ...(branch ? [`refs/heads/${branch}`] : [])]) {
-    const next = await git.head(remoteRef(ref)).catch(() => null);
-    const now = await git.head(ref).catch(() => "");
-    if (next && next !== now && !(await git.updateRef(ref, next, now))) throw new Error(`${ref} could not be brought up to date`);
-  }
-  await atomicWrite(join(runsDir(git.repo), id, "events.jsonl"), theirs);
+  const old = await git.head(stateRef(id)).catch(() => "");
+  if (old !== tip) await git.updateRef(stateRef(id), tip!, old);
+  await atomicWrite(join(dir, "events.jsonl"), theirs);
   await git.excludeLongrun();
   return RunLog.open(git.repo, id);
 }

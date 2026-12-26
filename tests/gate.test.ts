@@ -70,7 +70,7 @@ test("what a command leaves behind does not reach the next command or the checke
 });
 
 test("nothing is ever cleaned in a person's own checkout", async () => {
-  await checkBaseline(plan({ id: "a", claim: "x", run: "echo mine > notes.txt" }), repo, 5000);
+  await checkBaseline(plan({ id: "a", claim: "x", run: "echo mine > notes.txt" }), repo, 5000, logDir);
   expect(existsSync(join(repo, "notes.txt"))).toBe(true);
 });
 
@@ -146,8 +146,12 @@ test("markscheme skipping because of a usage limit is passed on as a limit, with
   expect(asked).toEqual([]);
 });
 
+test("every line of a command has to succeed, not only the last", async () => {
+  expect(verdicts(await gate(plan({ id: "both", claim: "x", run: "test -f missing.txt\ntest -f a.txt\n" })))).toEqual({ both: "refuted" });
+});
+
 test("the baseline names commands that already pass or cannot start, and nothing else", async () => {
-  const notes = await checkBaseline(plan(RUNS, { id: "gone", claim: "y", run: "no-such-tool-here" }, { id: "todo", claim: "z", run: "test -f later.txt" }, TONE), dir, 5000);
+  const notes = await checkBaseline(plan(RUNS, { id: "gone", claim: "y", run: "no-such-tool-here" }, { id: "todo", claim: "z", run: "test -f later.txt" }, TONE), dir, 5000, logDir);
   expect(notes).toHaveLength(2);
   expect(notes[0]).toContain("runs already passes");
   expect(notes[1]).toContain("gone cannot start (exit 127)");

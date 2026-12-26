@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSyn
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { checkpoint, fetchRuns, openRun, runsOnOrigin } from "../src/store/checkpoint.ts";
+import { checkpoint, fetchRuns, lookAt, runsOnOrigin, takeOver } from "../src/store/checkpoint.ts";
 import { Git } from "../src/store/git.ts";
 import { listRuns, newRunId, RunLog } from "../src/store/log.ts";
 
@@ -138,6 +138,18 @@ describe("worktrees and merges", () => {
   });
 });
 
+describe("protected paths", () => {
+  it.each(["tests", "tests/", "./tests/", "tests/**", "tests/*.txt", "**/t.txt"])("%s covers tests/t.txt", async (glob) => {
+    const { git } = await repo();
+    const wt = join(root, `wt${n++}`);
+    await git.addWorktree(wt, "HEAD");
+    put(wt, "tests/t.txt", "changed\n");
+    put(wt, "a.txt", "changed\n");
+    expect(await git.restore(wt, [glob])).toEqual(["tests/t.txt"]);
+    expect(await git.changed(wt)).toEqual(["a.txt"]);
+  });
+});
+
 describe("set-up files", () => {
   it("leaves out what set-up made, keeps what a builder made or changed, and never touches info/exclude", async () => {
     const { dir, git } = await repo();
@@ -173,15 +185,15 @@ describe("checkpoint", () => {
     put(dir, "staged.txt", "s\n");
     sh(dir, "add", "staged.txt");
     const before = sh(dir, "status", "--porcelain");
-    await git.createBranch("longrun/x", "HEAD");
+    await git.createBranch("longrun/20260101-0000-bbbb", "HEAD");
     const log = await RunLog.create(dir, "20260101-0000-bbbb");
     await log.append(created(await git.head()));
     await log.writeFile("plan.yaml", "version: 2\n");
     await log.writeFile("logs/raw.log", "noise");
     await log.writeFile("brief.md", "private memory");
-    expect(await checkpoint(git, log, true, "longrun/x")).toBeNull();
+    expect(await checkpoint(git, log, true, "longrun/20260101-0000-bbbb")).toBeNull();
     await log.append({ kind: "note", text: "second" });
-    expect(await checkpoint(git, log, true, "longrun/x")).toBeNull();
+    expect(await checkpoint(git, log, true, "longrun/20260101-0000-bbbb")).toBeNull();
     expect(sh(dir, "status", "--porcelain")).toBe(before);
 
     const clone = join(root, `clone${n++}`);
@@ -189,28 +201,78 @@ describe("checkpoint", () => {
     const there = new Git(clone);
     await fetchRuns(there);
     expect(await runsOnOrigin(there)).toEqual([log.id]);
-    const restored = await openRun(there, log.id);
+    const restored = await takeOver(there, log.id, () => undefined);
     expect(existsSync(join(restored.dir, "brief.md"))).toBe(false);
     expect(sh(origin, "ls-tree", "--name-only", `longrun-state/${log.id}`)).not.toContain("brief");
     expect(restored.events()).toHaveLength(2);
     expect(existsSync(join(restored.dir, "logs"))).toBe(false);
-    expect(await there.branchExists("longrun/x")).toBe(true);
+    expect(await there.branchExists("longrun/20260101-0000-bbbb")).toBe(true);
     await restored.append({ kind: "note", text: "from the clone" });
-    expect(await checkpoint(there, restored, true, "longrun/x")).toBeNull();
+    expect(await checkpoint(there, restored, true, "longrun/20260101-0000-bbbb")).toBeNull();
     expect(sh(origin, "show", `longrun-state/${log.id}:events.jsonl`)).toContain("from the clone");
-    // The first machine is now behind. Opening the run again brings it, and the branches, up to date.
+    // The first machine is now behind. Looking shows the newest and changes nothing here.
     await fetchRuns(git);
-    expect((await openRun(git, log.id)).events().map((e) => e.kind === "note" && e.text)).toContain("from the clone");
+    const tip = await git.head(`longrun-state/${log.id}`);
+    const texts = (events: { kind: string }[]) => events.map((e) => (e as { text?: string }).text);
+    expect(texts((await lookAt(git, log.id)).events)).toContain("from the clone");
+    expect((await RunLog.open(dir, log.id)).events()).toHaveLength(2);
+    expect(await git.head(`longrun-state/${log.id}`)).toBe(tip);
+    // Working on it takes the newer copy.
+    expect(texts((await takeOver(git, log.id, () => undefined)).events())).toContain("from the clone");
     expect(await git.head(`longrun-state/${log.id}`)).toBe(await there.head(`longrun-state/${log.id}`));
-    // Both went on by themselves: say so, never overwrite.
-    await restored.append({ kind: "note", text: "clone again" });
-    expect(await checkpoint(there, restored, true, "longrun/x")).toBeNull();
-    await log.append({ kind: "note", text: "stale" });
-    expect(await checkpoint(git, log, true, "longrun/x")).toMatch(/push failed/);
+
+    // Both went on by themselves: the copy that got further wins, and the other is kept.
+    const again = await RunLog.open(dir, log.id);
+    await again.append({ kind: "note", text: "only here" });
+    await restored.append({ kind: "node.done", node: "a", commit: "c", summary: "", outcome: null, files: [] });
+    expect(await checkpoint(there, restored, true, "longrun/20260101-0000-bbbb")).toBeNull();
     await fetchRuns(git);
-    const warned: string[] = [];
-    expect((await openRun(git, log.id, (l) => warned.push(l))).events().at(-1)).toMatchObject({ text: "stale" });
-    expect(warned.join()).toMatch(/history differs/);
+    const told: string[] = [];
+    expect((await takeOver(git, log.id, (l) => told.push(l))).events().at(-1)).toMatchObject({ kind: "node.done" });
+    const kept = /kept in (.*)$/.exec(told.join())![1]!;
+    expect(readFileSync(join(kept, "events.jsonl"), "utf8")).toContain("only here");
+  });
+
+  it("never moves a branch a person is on, or drops commits they made on it", async () => {
+    const { dir, git } = await repo();
+    const origin = join(root, `origin${n++}.git`);
+    sh(root, "init", "-q", "--bare", origin);
+    sh(dir, "remote", "add", "origin", origin);
+    const id = "20260101-0000-dddd";
+    const make = async (g: Git, from: string, name: string) => {
+      const wt = join(root, `wt${n++}`);
+      await g.addWorktree(wt, from);
+      put(wt, name, "x\n");
+      const c = (await g.commitAll(wt, name))!;
+      await g.removeWorktree(wt);
+      return c;
+    };
+    const base = await git.head();
+    await git.createBranch(`longrun/${id}`, base);
+    const log = await RunLog.create(dir, id);
+    await log.append(created(base));
+    await checkpoint(git, log, true, `longrun/${id}`);
+    // Another machine finishes a step; here the person commits something of their own on the same branch.
+    const theirs = await make(git, base, "theirs.txt");
+    const mine = await make(git, base, "mine.txt");
+    sh(dir, "push", "-q", "origin", `${theirs}:refs/heads/longrun/${id}`);
+    const clone = join(root, `clone${n++}`);
+    sh(root, "clone", "-q", origin, clone);
+    const there = new Git(clone);
+    await fetchRuns(there);
+    const far = await takeOver(there, id, () => undefined);
+    await far.append({ kind: "note", text: "more" });
+    expect(await checkpoint(there, far, true, `longrun/${id}`)).toBeNull();
+    sh(dir, "update-ref", `refs/heads/longrun/${id}`, mine);
+    sh(dir, "checkout", "-q", `longrun/${id}`);
+    await fetchRuns(git);
+    await lookAt(git, id);
+    await expect(takeOver(git, id, () => undefined)).rejects.toThrow(/checked out/);
+    expect(await git.head(`longrun/${id}`)).toBe(mine);
+    sh(dir, "checkout", "-q", "--detach");
+    await takeOver(git, id, () => undefined);
+    expect(await git.head(`longrun/${id}`)).toBe(theirs);
+    expect(sh(dir, "branch", "--contains", mine)).toMatch(/aside/);
   });
 
   it("refuses to save or push anything that looks like a key", async () => {

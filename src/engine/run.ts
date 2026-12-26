@@ -50,6 +50,8 @@ export class Engine {
   private mergeQueue: Promise<unknown> = Promise.resolve();
   private saving: Promise<void> = Promise.resolve();
   private brief = "";
+  /** Why the newest save did not work, or "". */
+  unsaved = "";
 
   constructor(deps: Deps) {
     this.d = deps;
@@ -109,7 +111,8 @@ export class Engine {
   private save(): Promise<void> {
     this.saving = this.saving.then(async () => {
       const warning = await checkpoint(this.d.git, this.d.log, this.d.config.push, this.state().branch);
-      if (warning) this.d.say?.(`warning: ${warning}`);
+      if (warning && warning !== this.unsaved) this.d.say?.(`warning: ${warning}`);
+      this.unsaved = warning ?? "";
     });
     return this.saving;
   }
@@ -154,7 +157,10 @@ export class Engine {
         throw new Pause(`no model can be used (${why})`);
       }
       const ms = Math.max(1000, reset - now);
-      if (ms / MINUTE >= this.minutesLeft()) throw new Pause(`every usable lab is out of usage until ${new Date(reset).toISOString()}, which is past the time budget`);
+      if (ms / MINUTE >= this.minutesLeft()) {
+        const said = this.d.log.events().filter((e) => e.kind === "lab.limited").filter((e) => limited.has(e.lab)).slice(-limited.size).map((e) => e.message).join("; ");
+        throw new Pause(`no model can be used now, and the first comes back at ${new Date(reset).toISOString()}, past the time budget. What they said: ${said}`);
+      }
       await this.add({ kind: "note", text: `every usable lab is out of usage; waiting until ${new Date(reset).toISOString()}` });
       await this.wait(ms);
     }
@@ -210,10 +216,12 @@ export class Engine {
 
   private async checkout(name: string, at: string, setup: string | undefined): Promise<string> {
     const dir = join(this.workRoot, name);
+    // Only a step may carry on in what an earlier session left. Everything else has to start clean.
+    if (!name.startsWith("step-")) await this.drop(name);
     await mkdir(this.workRoot, { recursive: true });
     await this.d.git.addWorktree(dir, at);
     if (setup && !(await this.d.git.isSetUp(dir))) {
-      const r = await runCommand(setup, dir, CHECK_TIMEOUT, this.d.signal);
+      const r = await runCommand(setup, dir, CHECK_TIMEOUT, join(this.d.log.dir, "logs"), this.d.signal);
       if (r.code !== 0) await this.add({ kind: "note", text: `setup "${setup}" failed in ${name} (exit ${r.code}): ${r.output.slice(-300)}` });
       await this.d.git.markSetUp(dir);
     }
@@ -230,6 +238,8 @@ export class Engine {
   async plan(goal: string, type: string | null, change = ""): Promise<Plan> {
     const { git, log, config } = this.d;
     await git.excludeLongrun();
+    const jobs = await loadJobs(git.repo);
+    if (type && !jobs.some((j) => j.name === type)) throw new Error(`unknown job type "${type}". Known: ${jobs.map((j) => j.name).join(", ")}. Add your own as .longrun/jobs/${type}.md`);
     if (log.events().length === 0) {
       const title = goal.length > 70 ? `${goal.slice(0, 67)}...` : goal;
       await log.append({ kind: "run.created", goal, type: type ?? "", base: await git.head(), branch: `longrun/${log.id}`, title });
@@ -240,7 +250,6 @@ export class Engine {
     if (change) await this.add({ kind: "note", text: `asked for a change to the plan: ${change}` });
     await this.openLive(s.title);
     await this.live("running");
-    const jobs = await loadJobs(git.repo);
     const wanted = type ?? s.type;
     const job = jobs.find((j) => j.name === wanted) ?? guessJob(goal, jobs, await git.files(s.base, 200));
     if (type && job.name !== type) throw new Error(`unknown job type "${type}". Known: ${jobs.map((j) => j.name).join(", ")}. Add your own as .longrun/jobs/${type}.md`);
@@ -248,8 +257,9 @@ export class Engine {
 
     const plan = this.on("planner") ? await this.askForPlan(goal, job, change, s) : planWithoutPlanner(goal, job.name);
     const dir = await this.checkout("baseline", s.base, plan.setup);
-    const notes = await checkBaseline(plan, dir, 2 * MINUTE).finally(() => this.drop("baseline"));
+    const notes = await checkBaseline(plan, dir, 2 * MINUTE, join(log.dir, "logs")).finally(() => this.drop("baseline"));
     if ((await run("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: git.repo, maxBuffer: 1 << 26 })).stdout.trim()) notes.push("Your folder has changes that are not committed. This run starts from the last commit, without them.");
+    if (jobs.some((j) => j.own && j.name === plan.type)) notes.push(`This repository brings its own "${plan.type}" job type. .longrun/jobs has what it tells the planner and the checker.`);
     const hash = planHash(plan);
     await this.add({ kind: "plan.proposed", plan, hash, notes });
     await log.writeFile("plan.md", renderPlan(plan, notes));
@@ -310,8 +320,12 @@ export class Engine {
   }
 
   async cancel(): Promise<void> {
-    await this.openLive(this.state().title);
+    const s = this.state();
+    if (s.status === "done") throw new Error(`this run is already finished. Its work is on branch ${s.branch}`);
+    await stopOrphans(join(this.d.log.dir, "logs"));
+    await this.openLive(s.title);
     await this.finish("cancelled", "cancelled by a person");
+    await this.cleanUp();
   }
 
   // ---------- the loop ----------
@@ -373,7 +387,7 @@ export class Engine {
     const bad = failing(claims);
     if (bad.length === 0) {
       const unchecked = claims.filter((c) => c.verdict === "skipped");
-      const lost = [...s.nodes.values()].filter((n) => n.status === "failed" && ![...s.nodes.values()].some((m) => m.status === "done" && m.node.when?.node === n.node.id));
+      const lost = [...s.nodes.values()].filter((n) => n.status === "failed" && !this.replaced(n.node.id));
       if (lost.length > 0) {
         await this.finish("needs_you", `Every check passed, but a planned step failed and nothing replaced it: ${lost.map((n) => `${n.node.title} (${n.lastFailure ?? "no reason"})`).join("; ")}. Please look at branch ${s.branch}.`);
       } else if (unchecked.length === 0) {
@@ -386,6 +400,15 @@ export class Engine {
     const after = this.state();
     const decision = this.on("governor") || after.gates.length >= 12 ? decide(after) : ({ action: "repair", reason: "the governor is off" } as const);
     return this.act(after, decision, bad);
+  }
+
+  /** A failed step is made good by a step that ran because it failed, or by a repair or new plan that came later. */
+  private replaced(id: string): boolean {
+    const { nodes } = this.state();
+    const events = this.d.log.events();
+    const at = events.findLastIndex((e) => e.kind === "node.failed" && e.node === id);
+    const later = events.slice(at + 1).flatMap((e) => (e.kind === "plan.extended" ? e.nodes.map((n) => n.id) : []));
+    return [...nodes.values()].some((m) => m.status === "done" && (m.node.when?.node === id || later.includes(m.node.id)));
   }
 
   private async act(s: RunState, decision: ReturnType<typeof decide>, bad: ClaimResult[]): Promise<boolean> {
@@ -417,10 +440,9 @@ export class Engine {
     try {
       const { result } = await this.session({ role: "planner", type: s.type, difficulty: "hard" }, undefined, () => ({ prompt: replanPrompt({ plan: s.plan!, state: s, why }), cwd: dir, access: "read" }));
       if (!result.ok) return false;
-      const r = parseReplan(result.text, s.plan!, s);
       // Whatever still waits on a failed step cannot run, so the new plan replaces it.
-      const stuck = nextSteps(s).blocked.map((b) => b.id);
-      await this.add({ kind: "plan.extended", by: "replan", nodes: r.nodes, drop: [...new Set([...r.drop, ...stuck])], reason: r.reason });
+      const r = parseReplan(result.text, s, nextSteps(s).blocked.map((b) => b.id));
+      await this.add({ kind: "plan.extended", by: "replan", nodes: r.nodes, drop: r.drop, reason: r.reason });
       return r.nodes.length > 0;
     } catch (err) {
       if (err instanceof Pause || err instanceof Interrupted) throw err;
@@ -497,7 +519,17 @@ export class Engine {
     let said = parseOutcome(result.text);
     const files = await git.changed(dir);
     const message = `${node.title}\n\nLongrun-Step: ${node.id}`;
-    let commit = await git.commitAll(dir, message);
+    let commit: string | null;
+    try {
+      commit = await git.commitAll(dir, message);
+    } catch (err) {
+      // A crash in the middle of a merge can leave conflict markers. The next try is told about them.
+      const reason = (err as Error).message.slice(0, 500);
+      const final = attempt >= NODE_TRIES;
+      await this.add({ kind: "node.failed", node: node.id, attempt, reason, final });
+      if (final) await this.drop(`step-${node.id}`);
+      return;
+    }
     if (commit) {
       let merged = await this.merge(s.branch, commit, message);
       // Another step changed the same lines. Bring its work in here and let the builder sort it out.
@@ -520,7 +552,9 @@ export class Engine {
         merged = await this.merge(s.branch, commit, message);
       }
       if (!merged.ok) {
-        await this.add({ kind: "node.failed", node: node.id, attempt, reason: `its work could not be merged: ${merged.conflicts.join(", ")}`, final: true });
+        const kept = `${s.branch}-${node.id}`;
+        await git.updateRef(`refs/heads/${kept}`, commit, await git.head(`refs/heads/${kept}`).catch(() => ""));
+        await this.add({ kind: "node.failed", node: node.id, attempt, reason: `its work clashes with another step's in ${merged.conflicts.join(", ")}. It is kept on branch ${kept}`, final: true });
         await this.drop(`step-${node.id}`);
         return;
       }
@@ -568,7 +602,8 @@ export class Engine {
       if (again) continue;
       const passed = out.claims.length > 0 && out.claims.every((c) => c.verdict === "verified");
       await this.add({ kind: "gate", round, commit, claims: out.claims, passed });
-      await this.measure(s, passed);
+      // Work nobody could judge says nothing about who built it.
+      if (passed || failing(out.claims).length > 0) await this.measure(s, passed);
       await this.live("running");
       return out.claims;
     }
@@ -597,6 +632,8 @@ export class Engine {
   // ---------- the end ----------
 
   private async finish(status: "done" | "failed" | "needs_you" | "paused" | "cancelled", result: string): Promise<void> {
+    await this.save(); // first, so that the result can say whether the work got to origin
+    if (this.d.config.push && this.unsaved) result += ` NOT ON ORIGIN: ${this.unsaved}`;
     await this.add({ kind: "run.finished", status, result });
     const events = this.d.log.events();
     const s = this.state();

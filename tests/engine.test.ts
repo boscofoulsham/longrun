@@ -306,4 +306,55 @@ describe("engine", () => {
     expect(foldEvents(events.slice(0, 4)).spent.activeMs).toBe(2 * 3_600_000);
     expect(foldEvents(events).limited.size).toBe(0);
   });
+
+  it("checks in a clean copy even when a crash left one behind", async () => {
+    const { make, log, git } = await setup((_r, req) => (req.role === "planner" ? say(yaml(ONE)) : put(req, "b.txt", "no\n")), undefined, { budget: { minutes: 10, tokens: 1e6, sessions: 3 } });
+    const left = join(tmpdir(), `longrun-${log.id}`, "check-1");
+    const e = await make();
+    await e.plan("Make a file that says hello", null);
+    await e.approve("test");
+    await git.addWorktree(left, "HEAD");
+    await writeFile(join(left, "a.txt"), "hello\n");
+    const s = await e.execute();
+    expect(s.gates[0]!.claims[0]).toMatchObject({ id: "has-a", verdict: "refuted" });
+  });
+
+  it("is done when a new plan made good a failed step", async () => {
+    const two = `  - id: bad\n    title: Bad\n    task: b\n  - id: z\n    title: Z\n    task: z\n    needs: [bad]\n`;
+    const { make } = await setup((_r, req) => {
+      if (req.role === "planner") return say(req.prompt.includes("needs a different approach") ? "```yaml\nreason: r\ndrop: [bad]\nnodes:\n  - {id: good, title: Good, task: g}\n```" : yaml(two));
+      return req.prompt.includes("Your step: Bad") ? fail({ kind: "error", message: "no" }) : put(req, "a.txt", "hello\n");
+    });
+    const s = await go(await make());
+    expect([s.status, s.nodes.get("bad")?.status, s.nodes.get("good")?.status]).toEqual(["done", "skipped", "done"]);
+  });
+
+  it("says so when the work did not reach origin", async () => {
+    const { make } = await setup((_r, req) => (req.role === "planner" ? say(yaml(ONE)) : put(req, "a.txt", "hello\n")), undefined, { push: true });
+    const e = await make();
+    const s = await go(e);
+    expect(s.result).toMatch(/NOT ON ORIGIN/);
+    expect(e.unsaved).toMatch(/no origin/);
+  });
+
+  it("tells the next try about conflict markers a crash left behind, and keeps work that will not merge", async () => {
+    const two = `  - id: one\n    title: One\n    task: d\n  - id: two\n    title: Two\n    task: e\n`;
+    const { git, make, log } = await setup(async (_r, req) => {
+      if (req.role === "planner") return say(yaml(two, `done:\n  - id: ok\n    claim: ok\n    run: test -f README.md\n`));
+      if (req.prompt.includes("another step changed the same lines")) return fail({ kind: "error", message: "gave up" });
+      const first = req.prompt.includes("Your step: One");
+      if (!first) await new Promise((r) => setTimeout(r, 600));
+      return put(req, "README.md", first ? "one\n" : "two\n");
+    });
+    const s = await go(await make());
+    expect(s.nodes.get("two")?.lastFailure).toContain(`longrun/${log.id}-two`);
+    expect((await git.run(["show", `longrun/${log.id}-two:README.md`])).stdout.toString()).toBe("two\n");
+  });
+
+  it("does not hold it against a model that nobody could check", async () => {
+    const judged = `done:\n  - id: nice\n    claim: it reads well\n`;
+    const { make, config } = await setup((_r, req) => (req.role === "planner" ? say(yaml(ONE, judged)) : put(req, "a.txt", "hello\n")));
+    expect((await go(await make())).status).toBe("needs_you");
+    await expect(readFile(config.results, "utf8")).rejects.toThrow();
+  });
 });

@@ -75,7 +75,7 @@ done:
   - id: short-name
     claim: one thing that is true when the job is done
     run: |
-      a command that exits 0 only when it is true
+      a command that exits 0 only when it is true; every line must succeed (bash -e)
 \`\`\``,
   );
 }

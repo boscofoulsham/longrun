@@ -7,6 +7,9 @@ export const MAX_REPLANS = 2;
 
 export const failing = (claims: ClaimResult[]): ClaimResult[] => claims.filter((c) => c.verdict === "refuted" || c.verdict === "unproven");
 
+/** A claim nobody got to because a command failed first is still not met, so it counts here. */
+const unmet = (claims: ClaimResult[]) => claims.filter((c) => c.verdict !== "verified").length;
+
 /** Check rounds in a row, ending now, that did not get below the fewest failures seen before them. */
 export function roundsWithoutProgress(counts: number[]): number {
   let best = Infinity;
@@ -25,7 +28,7 @@ export function decide(state: RunState): GovernorDecision {
   const last = rounds.at(-1);
   const names = last ? failing(last.claims).map((c) => c.id).join(", ") : "";
   if (rounds.length >= MAX_ROUNDS) return { action: "stop", reason: `${MAX_ROUNDS} check rounds used and still failing: ${names}` };
-  const stuck = roundsWithoutProgress(rounds.map((r) => failing(r.claims).length));
+  const stuck = roundsWithoutProgress(rounds.map((r) => unmet(r.claims)));
   if (stuck === 0) return { action: "repair", reason: rounds.length > 1 ? `fewer failures than before; still failing: ${names}` : `failing: ${names}` };
   if (stuck === 1) return { action: "switch", reason: `the last fix did not help; try another model on: ${names}` };
   if (stuck === 2 && state.replans < MAX_REPLANS) return { action: "replan", reason: `two fixes did not help, so the approach is wrong for: ${names}` };

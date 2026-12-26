@@ -68,6 +68,11 @@ describe("the governor", () => {
     expect(after(3, 3, 3)).toBe("replan");
     expect(after(3, 3, 3, 3)).toBe("stop");
   });
+  it("sees progress when commands start to pass and judged claims are looked at for the first time", () => {
+    const round = (n: number, verdicts: string) => ({ kind: "gate", round: n, commit: "c", passed: false, claims: [...verdicts].map((v, i): ClaimResult => ({ id: `c${i}`, claim: "", evidence: "", checker: "", verdict: v === "v" ? "verified" : v === "s" ? "skipped" : "refuted" })) }) as const;
+    const s = foldEvents(log([...start([node("a")]), round(1, "rsss"), round(2, "vrrr"), round(3, "vvrr"), round(4, "vvvr")]));
+    expect(decide(s).action).toBe("repair");
+  });
   it("stops at the round limit even with slow progress", () => {
     expect(after(9, 8, 7, 6, 5, 4)).toBe("stop");
   });

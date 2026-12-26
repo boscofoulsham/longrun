@@ -12,6 +12,8 @@ export interface JobType {
   plan: string;
   done: string;
   check: string;
+  /** True for a type that came with the repository. The person approving is told. */
+  own?: boolean;
 }
 
 const Front = z.object({
@@ -55,6 +57,8 @@ async function readJobs(dir: string): Promise<JobType[]> {
 export async function loadJobs(repo: string): Promise<JobType[]> {
   const own = await readJobs(join(repo, ".longrun", "jobs"));
   const builtIn = await readJobs(join(import.meta.dirname, "jobs"));
+  // What the checker is told to look at can be added to, not taken away.
+  for (const o of own) Object.assign(o, { own: true, check: [builtIn.find((b) => b.name === o.name)?.check, o.check].filter(Boolean).join("\n") });
   return [...own, ...builtIn.filter((b) => !own.some((o) => o.name === b.name))];
 }
 

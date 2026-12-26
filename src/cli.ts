@@ -1,22 +1,22 @@
 #!/usr/bin/env node
 // Commands. Each one is thin: open the run, build the engine, call it, print plainly.
 import { spawn } from "node:child_process";
-import { openSync } from "node:fs";
+import { existsSync, lstatSync, openSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { loadConfig } from "./config.ts";
+import { type ConfigFlags, loadConfig } from "./config.ts";
 import { Engine, Interrupted } from "./engine/run.ts";
 import { foldEvents } from "./engine/state.ts";
 import { connectCommonplace } from "./links/commonplace.ts";
 import { renderPlan } from "./plan.ts";
 import { renderStatus } from "./report.ts";
 import { Router } from "./router.ts";
-import { fetchRuns, openRun, runsOnOrigin } from "./store/checkpoint.ts";
+import { fetchRuns, lookAt, runsOnOrigin, takeOver } from "./store/checkpoint.ts";
 import { Git } from "./store/git.ts";
-import { listRuns, newRunId, RunLog } from "./store/log.ts";
+import { isMine, listRuns, makeMine, newRunId, RunLog, runsDir } from "./store/log.ts";
 import type { Part, RunState } from "./types.ts";
 
 const HELP = `longrun: give it one sentence, approve the plan once, come back to checked work.
@@ -84,13 +84,14 @@ async function main(argv: string[]): Promise<number> {
   const found = await Git.find(asked);
   const dir = found?.repo ?? asked;
   const minutes = number("minutes", o.minutes), tokens = number("tokens", o.tokens), sessions = number("sessions", o.sessions), parallel = number("parallel", o.parallel);
-  const config = loadConfig(dir, {
+  const flags: ConfigFlags = {
     ...(o.model ? { model: o.model } : {}), ...(o.checker ? { checker: o.checker } : {}), ...(o.planner ? { planner: o.planner } : {}),
     ...(minutes ? { minutes } : {}), ...(tokens ? { tokens } : {}), ...(sessions ? { sessions } : {}), ...(parallel ? { parallel } : {}),
     ...(o.push ? { push: true } : {}), ...(off.length ? { off: off as Part[] } : {}), ...(o.config ? { configFile: resolve(o.config) } : {}),
-  });
+  };
 
   if (command === "models") {
+    const config = loadConfig(dir, flags);
     const router = await Router.create(config);
     for (const a of router.availability()) console.log(`${a.ok ? "ready    " : "not ready"}  ${a.ref.id} (${a.ref.lab}, ${a.ref.adapter})${a.ok ? "" : `: ${a.reason}`}`);
     return router.availability().some((a) => a.ok) ? 0 : 1;
@@ -100,31 +101,42 @@ async function main(argv: string[]): Promise<number> {
   if (command !== "new" && !found) throw new Usage(`${dir} is not a git repository, so it has no runs`);
   const git = found && command !== "new" ? found : await Git.ensureRepo(dir);
   // Runs are never committed to the project itself, so these came with the repository and not from its owner.
-  if ((await git.run(["ls-files", "--", ".longrun/runs"])).stdout.length > 0) throw new Usage(`${dir} has run folders committed under .longrun/runs. longrun does not trust those. Remove them from git first`);
+  const link = [join(dir, ".longrun"), runsDir(dir)].some((p) => lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink());
+  if (link || (await git.run(["ls-files", "--", ".longrun/runs"])).stdout.length > 0) throw new Usage(`${dir} has run folders that came with the repository (.longrun/runs is committed or a link). longrun does not trust those. Remove them first`);
   if (command !== "new") await fetchRuns(git);
-  const find = async (id: string | undefined): Promise<RunLog> => {
-    const wanted = id ?? (await listRuns(git.repo))[0];
-    if (wanted) return openRun(git, wanted, (line) => console.error(line));
-    const there = await runsOnOrigin(git);
-    throw new Usage(there.length > 0 ? `no run has been opened here yet. Name one from origin: ${there.slice(0, 5).join(", ")}` : `there are no runs in ${git.repo} yet`);
+  const known = [...new Set([...(await listRuns(git.repo)), ...(await runsOnOrigin(git))])].sort().reverse();
+  /** The run the person means. Without an id, only one they started or named before on this machine will do. */
+  const pick = async (id: string | undefined): Promise<string> => {
+    if (id) return id;
+    for (const k of known) if (await isMine(k)) return k;
+    throw new Usage(known.length > 0 ? `no run was started on this machine. Name the one you mean: ${known.slice(0, 5).join(", ")}` : `there are no runs in ${git.repo} yet`);
   };
 
   if (command === "status" || command === "report") {
-    const ids = rest[0] || command === "report" ? [rest[0]] : [...new Set([...(await listRuns(git.repo)), ...(await runsOnOrigin(git))])].sort().reverse().slice(0, 10);
+    const ids = rest[0] || command === "report" ? [await pick(rest[0])] : known.slice(0, 10);
     if (ids.length === 0) console.log("no runs yet");
     for (const id of ids) {
-      const log = await find(id);
-      const s = foldEvents(log.events());
-      const working = (await log.worker()) !== null;
-      if (command === "report") console.log(await readFile(join(log.dir, "report.md"), "utf8").catch(() => renderStatus(log.id, s, working)));
-      else if (o.json) console.log(JSON.stringify({ id: log.id, status: s.status, working, title: s.title, branch: s.branch, result: s.result, spent: s.spent, steps: [...s.nodes.values()].map((n) => ({ id: n.node.id, status: n.status, model: n.model })), checks: s.gates.at(-1)?.claims ?? [] }));
-      else console.log(renderStatus(log.id, s, working));
+      const { events, working, report } = await lookAt(git, id);
+      const s = foldEvents(events);
+      if (command === "report") console.log(report ?? renderStatus(id, s, working));
+      else if (o.json) console.log(JSON.stringify({ id, status: s.status, working, title: s.title, branch: s.branch, result: s.result, spent: s.spent, steps: [...s.nodes.values()].map((n) => ({ id: n.node.id, status: n.status, model: n.model })), checks: s.gates.at(-1)?.claims ?? [] }));
+      else console.log(renderStatus(id, s, working));
     }
     return 0;
   }
 
   if ((command === "change" && rest.length < 2) || (command === "cancel" && rest.length < 1)) throw new Usage(`see longrun --help for how to use ${command}`);
-  let log = command === "new" ? await RunLog.create(git.repo, newRunId()) : await find(rest[0]);
+  const config = loadConfig(dir, flags); // before anything is created, so that a typo leaves nothing behind
+  let log = command === "new" ? await RunLog.create(git.repo, newRunId()) : await takeOver(git, await pick(rest[0]), (line) => console.error(line));
+  // What was asked for with the goal still holds when it is approved or resumed. New flags win.
+  const saved = join(log.dir, "flags.json");
+  if (command === "new") await log.writeFile("flags.json", JSON.stringify(flags));
+  else if (existsSync(saved)) {
+    const { configFile, ...before } = JSON.parse(await readFile(saved, "utf8")) as ConfigFlags;
+    // A settings file can choose what runs, so only this machine's own note of one counts.
+    Object.assign(config, loadConfig(dir, { ...before, ...(configFile && existsSync(configFile) && (await isMine(log.id)) ? { configFile } : {}), ...flags }));
+  }
+  await makeMine(log.id);
   if (command === "cancel") {
     await stopWorker(log);
     log = await RunLog.open(git.repo, log.id); // it wrote more before it stopped
@@ -175,7 +187,8 @@ async function main(argv: string[]): Promise<number> {
       console.log(`Stopped. Carry on with: longrun resume ${log.id}`);
       return 130;
     }
-    return ending(log, s);
+    const code = ending(log, s);
+    return config.push && engine.unsaved ? 1 : code;
   } catch (err) {
     if (err instanceof Interrupted) {
       console.log(`Stopped. Carry on with: longrun resume ${log.id}`);

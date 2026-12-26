@@ -98,6 +98,7 @@ describe("validatePlan", () => {
   it("finds loops, including through when, and unknown or repeated steps", () => {
     expect(validatePlan(plan([node("a"), node("b", { needs: ["a"] })]))).toEqual([]);
     const loop = plan([node("a", { when: { node: "b", is: "failed" } }), node("b", { needs: ["a"] }), node("c")]);
+    expect(validatePlan(plan([node("a"), node("b", { when: { node: "a", outcome: "needs work" } })])).join()).toMatch(/one word/);
     expect(validatePlan(loop)).toEqual(["these steps wait for each other: a, b"]);
     const bad = validatePlan(plan([node("a", { needs: ["zz"] }), node("a")], { done: [] })).join("\n");
     expect(bad).toMatch(/"done" is empty[\s\S]*"a" is used twice[\s\S]*"zz", which is not a step/);
@@ -128,19 +129,20 @@ describe("parseReplan", () => {
   const state = stateOf({ a: "done", b: "failed", c: "pending" }, p.nodes);
 
   it("accepts new steps and dropped unfinished ones, and ignores a changed done list", () => {
-    const r = parseReplan("```yaml\nreason: the API: was wrong\ndrop: [b, c]\nnodes:\n  - id: b2\n    title: again\n    task: t\n    needs: a\ndone: []\n```", p, state);
+    const r = parseReplan("```yaml\nreason: the API: was wrong\ndrop: [b, c]\nnodes:\n  - id: b2\n    title: again\n    task: t\n    needs: a\ndone: []\n```", state);
     expect(r).toEqual({ reason: "the API: was wrong", drop: ["b", "c"], nodes: [node("b2", { title: "again", task: "t", needs: ["a"] })] });
   });
 
   it("refuses to drop finished work, reuse an id, strand a step or wait for a failed one", () => {
-    const why = problemsOf(() => parseReplan("reason: r\ndrop: [a, b, zz]\nnodes:\n  - {id: c, title: c, task: t, needs: [b]}\n", p, state)).join("\n");
+    const why = problemsOf(() => parseReplan("reason: r\ndrop: [a, b, zz]\nnodes:\n  - {id: c, title: c, task: t, needs: [b]}\n", state)).join("\n");
     expect(why).toMatch(/"zz", which is not a step/);
     expect(why).toMatch(/"a" is finished/);
     expect(why).toMatch(/"c" is already used/);
     expect(why).toMatch(/"c" needs "b", which failed/);
-    expect(problemsOf(() => parseReplan("reason: r\ndrop: [b]\n", p, state)).join()).toContain('"c" needs "b"');
-    expect(problemsOf(() => parseReplan("reason: r\n", p, state))).toEqual(["the replan changes nothing"]);
-    expect(problemsOf(() => parseReplan("drop: [c]\n", p, state)).join()).toContain("reason: is missing");
+    expect(problemsOf(() => parseReplan("reason: r\ndrop: [b]\n", state)).join()).toContain('"c" needs "b"');
+    expect(parseReplan("reason: r\ndrop: [b]\n", state, ["c"]).drop).toEqual(["b", "c"]);
+    expect(problemsOf(() => parseReplan("reason: r\n", state))).toEqual(["the replan changes nothing"]);
+    expect(problemsOf(() => parseReplan("drop: [c]\n", state)).join()).toContain("reason: is missing");
   });
 });
 

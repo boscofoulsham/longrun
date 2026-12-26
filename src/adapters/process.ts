@@ -13,6 +13,8 @@ export interface SpawnSpec {
   timeoutMs: number;
   signal?: AbortSignal;
   logFile?: string;
+  /** Where to note the process while it runs, so that a later resume can stop it. Default: beside the log. */
+  pidFile?: string;
   onLine?: (line: string) => void;
 }
 export interface SpawnResult {
@@ -44,12 +46,12 @@ function killAll(): void {
 }
 
 /** Notes a session's process on disk, so a resume can stop it if longrun is killed and the session is not. */
-async function notePid(logFile: string | undefined, pid: number): Promise<string | null> {
-  if (!logFile) return null;
-  const file = `${logFile}.pid`;
+async function notePid(file: string | undefined, pid: number): Promise<string | null> {
+  if (!file) return null;
   const start = await startedAt(pid);
   if (start === null || !live.has(pid)) return null;
   try {
+    mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify({ pid, start }));
     return file;
   } catch {
@@ -188,7 +190,7 @@ export function runProcess(spec: SpawnSpec): Promise<SpawnResult> {
       hookExit();
       live.add(pid);
     }
-    const noted = pid === undefined ? Promise.resolve(null) : notePid(spec.logFile, pid);
+    const noted = pid === undefined ? Promise.resolve(null) : notePid(spec.pidFile ?? (spec.logFile && `${spec.logFile}.pid`), pid);
 
     const log = openLog(spec.logFile);
     const secrets = secretValues(spec.env);

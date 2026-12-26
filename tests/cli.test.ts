@@ -101,7 +101,19 @@ it("never approves by itself, and never touches a folder just to look at it", as
   expect(existsSync(join(top, "typo"))).toBe(false);
 
   execFileSync("git", ["add", "-f", ".longrun/runs"], { cwd: repo });
-  expect(longrun("approve").stderr).toMatch(/does not trust those/);
+  expect(longrun("approve", id).stderr).toMatch(/does not trust those/);
+  execFileSync("git", ["rm", "-rq", "--cached", ".longrun/runs"], { cwd: repo });
+  rmSync(join(top, ".longrun/mine")); // as on a machine that never started this run
+  expect(longrun("approve").stderr).toMatch(/no run was started on this machine. Name the one/);
+});
+
+it("keeps the flags given with the goal", () => {
+  expect(longrun("Write two small files", "--sessions", "1").status).toBe(0);
+  writeFileSync(join(top, "go"), "");
+  const done = longrun("approve");
+  expect(done.status).toBe(3);
+  expect(done.stdout).toMatch(/session budget is used up \(1\)/);
+  expect(longrun("resume", "--sessions", "9").stdout).toMatch(/Done\. All 2/);
 });
 
 it("cancels a run another process is working on", async () => {

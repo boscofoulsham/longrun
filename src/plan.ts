@@ -150,10 +150,11 @@ export function parsePlan(reply: string): Plan {
   return plan;
 }
 
-/** A replan may add steps and drop unfinished ones. Anything it says about "done" is ignored: that was approved. */
-export function parseReplan(reply: string, _plan: Plan, state: RunState): { nodes: PlanNode[]; drop: string[]; reason: string } {
+/** `stuck` steps can never run any more, so they are dropped too. A replan may add steps and drop unfinished ones. Anything it says about "done" is ignored: that was approved. */
+export function parseReplan(reply: string, state: RunState, stuck: string[] = []): { nodes: PlanNode[]; drop: string[]; reason: string } {
   const raw = readYaml(reply, ["reason", "nodes", "steps", "drop"]);
   const change = check(ReplanSchema, { ...raw, nodes: raw.nodes ?? raw.steps });
+  change.drop = [...new Set([...change.drop, ...stuck])];
   const problems = repeated(change.nodes.map((n) => n.id)).map((n) => `step id "${n}" is used twice`);
   if (change.nodes.length === 0 && change.drop.length === 0) problems.push("the replan changes nothing");
   if (change.nodes.length > MAX_NODES) problems.push(`the replan adds ${change.nodes.length} steps; the most is ${MAX_NODES}`);
@@ -186,6 +187,7 @@ function graphProblems(nodes: PlanNode[], alsoKnown: string[] = []): string[] {
   for (const n of nodes) {
     for (const need of n.needs) if (!known.has(need)) problems.push(`step "${n.id}" needs "${need}", which is not a step`);
     if (n.when && !known.has(n.when.node)) problems.push(`step "${n.id}" depends on how "${n.when.node}" ends, which is not a step`);
+    if (n.when?.outcome && !/^[a-z0-9][\w-]*$/i.test(n.when.outcome)) problems.push(`step "${n.id}" waits for the outcome "${n.when.outcome}", but an outcome is one word`);
   }
   // Take away steps that wait for nothing left; whatever remains waits for itself.
   let left = nodes;

@@ -54,10 +54,10 @@ const within = (root: string, path: string): boolean => {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 
-/** `*` and `?` stay in one segment, `**` spans any. Dotfiles are not special: a hidden test is still a test. */
+/** `*` and `?` stay in one segment, `**` spans any, and a folder covers all that is in it. Dotfiles are not special. */
 function globRegExp(glob: string): RegExp {
-  const body = glob.replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (t) => (t === "**/" ? "(?:.*/)?" : t === "**" ? ".*" : t === "*" ? "[^/]*" : t === "?" ? "[^/]" : `\\${t}`));
-  return new RegExp(`^${body}$`, "s");
+  const body = glob.trim().replace(/^(\.?\/)+/, "").replace(/\/+$/, "").replace(/\*\*\/|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (t) => (t === "**/" ? "(?:.*/)?" : t === "**" ? ".*" : t === "*" ? "[^/]*" : t === "?" ? "[^/]" : `\\${t}`));
+  return new RegExp(`^${body}(?:/.*)?$`, "s");
 }
 
 // git cannot run two `worktree` commands at once in one repository, and parallel builders would.

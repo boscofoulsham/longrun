@@ -1,6 +1,7 @@
 // Decides whether the work is done (contract B). Commands first, because they are cheap and cannot be talked
 // round. Only when they all pass is a fresh checker session spent on the claims that need judgement.
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
@@ -20,7 +21,6 @@ export interface GateInput {
   builderModel: string;
   checker: Choice | null;
   markscheme: string[] | null;
-  /** Judged claims to look at again. The others are left out of the answer. Commands always all run. */
   signal?: AbortSignal;
   /** For each command, and for the checker session. */
   timeoutMs: number;
@@ -38,8 +38,9 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 
 // ---------- commands ----------
 
-export async function runCommand(command: string, dir: string, timeoutMs: number, signal?: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
-  const r = await runProcess({ argv: ["bash", "-c", command], cwd: dir, env: baseEnv(), timeoutMs, ...(signal ? { signal } : {}) });
+/** Every line has to succeed: without -e only the last one would count. */
+export async function runCommand(command: string, dir: string, timeoutMs: number, logDir: string, signal?: AbortSignal): Promise<{ code: number | null; output: string; timedOut: boolean }> {
+  const r = await runProcess({ argv: ["bash", "-e", "-c", command], cwd: dir, env: baseEnv(), timeoutMs, pidFile: join(logDir, `command-${randomBytes(4).toString("hex")}.pid`), ...(signal ? { signal } : {}) });
   const output = [r.stdout, r.stderr, r.spawnError ?? ""].map((s) => s.trim()).filter(Boolean).join("\n");
   return { code: r.code, output: tail(scrubSecrets(output), 64_000), timedOut: r.timedOut };
 }
@@ -93,12 +94,12 @@ async function tidier(dir: string): Promise<() => Promise<void>> {
   }
 }
 
-export async function checkBaseline(plan: Plan, dir: string, timeoutMs: number): Promise<string[]> {
+export async function checkBaseline(plan: Plan, dir: string, timeoutMs: number, logDir: string): Promise<string[]> {
   const notes: string[] = [];
   const tidy = await tidier(dir);
   for (const item of plan.done) {
     if (!item.run) continue;
-    const r = await runCommand(item.run, dir, timeoutMs);
+    const r = await runCommand(item.run, dir, timeoutMs, logDir);
     await tidy().catch(() => {});
     if (r.timedOut) notes.push(`${item.id} timed out after ${Math.round(timeoutMs / 1000)} s: ${item.run}`);
     else if (r.code === 0) notes.push(`${item.id} already passes before any work, so it proves little: ${item.run}`);
@@ -135,7 +136,7 @@ export async function runGate(input: GateInput): Promise<GateOutput> {
       set(item, stopped, "none");
       continue;
     }
-    const f = judgeCommand(await runCommand(item.run, input.dir, input.timeoutMs, input.signal), item.run, input.timeoutMs);
+    const f = judgeCommand(await runCommand(item.run, input.dir, input.timeoutMs, input.logDir, input.signal), item.run, input.timeoutMs);
     if (input.signal?.aborted) set(item, stopped, "none");
     else set(item, f, "command");
     try {

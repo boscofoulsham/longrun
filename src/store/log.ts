@@ -1,7 +1,7 @@
 // The event log is the only truth about a run, so every write here has to survive kill -9.
 import { randomBytes } from "node:crypto";
-import { link, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
-import { hostname } from "node:os";
+import { appendFile, link, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { homedir, hostname } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import type { EventBody, RunEvent } from "../types.ts";
 
@@ -202,6 +202,20 @@ export class RunLog {
     if (!path.startsWith(this.dir + sep)) throw new Error(`${name} is outside the run folder`);
     await atomicWrite(path, text);
   }
+}
+
+// Ids of runs started or named by the person on this machine. It lives outside the repository on purpose:
+// a repository can carry run folders and branches of its own, and those must never be picked by default.
+const mineFile = () => join(homedir(), ".longrun", "mine");
+
+export async function isMine(id: string): Promise<boolean> {
+  return ((await readOr(mineFile())) ?? "").split("\n").includes(id);
+}
+
+export async function makeMine(id: string): Promise<void> {
+  if (await isMine(id)) return;
+  await mkdir(dirname(mineFile()), { recursive: true });
+  await appendFile(mineFile(), `${id}\n`);
 }
 
 export async function listRuns(repo: string): Promise<string[]> {
