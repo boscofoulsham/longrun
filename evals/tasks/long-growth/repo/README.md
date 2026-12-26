@@ -11,6 +11,8 @@ photographing part, and launches in the United Kingdom, Ireland and Canada on Mo
 | `regions/` | Prices, hours and legal wording for each country | Petra (legal) |
 | `brand/` | How we write | Jonah |
 | `claims/` | What we are allowed to say, and the evidence | Petra (legal) |
+| `partners/` | Offers from newsletters, papers, stations and markets, and how we choose | Jonah |
+| `agency/` | Drafts from the agency we no longer use, and how we review drafts | Jonah |
 | `data/` | Last season's results, the lists, exchange rates | Sunil |
 | `ops/` | Calendar, budget, tracking and test rules | Mireille |
 | `decisions/` | Notes of what was decided since the pages above were written | whoever took notes |

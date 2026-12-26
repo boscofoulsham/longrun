@@ -1,0 +1,81 @@
+INSPECTION SHEETS  /  C. Whitlock
+Typed up: 29 May 2018
+Trust scale, 1 best 5 worst.
+
+--- Coldgill Head [FB-029]
+visit      15.5.18
+score      3
+remarks    Frogs in the side pool. I would bring the load limit down to 200 kg if it were mine to say.
+
+--- Coldgill Foot [FB-030]
+visit      15.5.18
+score      3  (last time 1)
+span       16.90 m
+remarks    A heron stood its ground until I was almost on top of it.
+
+--- Hollin Bridge [FB-031]
+visit      24.5.18
+score      3
+span       17.60 m
+remarks    Quick look, all much as before.
+
+--- Hollins Bridge [FB-032]
+visit      18.5.18
+score      3
+span       5.80 m
+deck       steel deck
+remarks    none
+
+--- Hannah Lister Bridge [FB-033]
+visit      18.5.18
+score      4  (last time 3)
+deck       stone flags underfoot, beams steel
+remarks    Somebody oils the gate, and I should like to thank them.
+
+--- Raven Scar [FB-034]
+visit      18.5.18
+score      5  (last time 4)
+span       14.60 m
+remarks    A party of schoolchildren came over while I was underneath, which was instructive.
+
+--- Ravens Car Bridge [FB-035]
+visit      20.5.18
+score      1  (last time 4)
+deck       wooden treads
+remarks    Clean and dry underneath.
+
+--- Smithy Bridge [FB-036]
+visit      20.5.18
+score      4
+remarks    Loose stone in the channel bed, moved downstream since last time.
+
+--- Swine Gill [FB-037]
+visit      20.5.18
+score      1  (last time 5)
+remarks    Fence staples in the handrail, which is a poor habit.
+
+--- Swan Gill [FB-038]
+visit      22.5.18
+score      2  (last time 3)
+deck       concrete deck
+remarks    none
+
+--- Tarn Outlet [FB-039]
+visit      22.5.18
+score      3
+deck       stone flags underfoot
+remarks    The bolts are a mixture of three sizes.
+
+--- Tarn Inlet [FB-040]
+visit      22.5.18
+score      2
+span       4.20 m
+deck       deck boards are timber
+remarks    none
+
+--- Toft Bridge [FB-041]
+visit      24.5.18
+score      1  (last time 2)
+span       12.40 m
+deck       wooden treads
+remarks    The bank on the village side is mown.

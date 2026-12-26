@@ -1,0 +1,20 @@
+HANDOVER SCHEDULE 3: COLDGILL VALLEY (FINAL)
+
+ref;parish;name;limit in tonnes;span in metres;deck
+FB-029;Coldgill;Coldgill Head;0.25;18.2;stone
+FB-030;Coldgill;Coldgill Foot;0.25;17.1;concrete
+FB-031;Marrow Dale;Hollin Bridge;0.5;16.7;concrete
+FB-032;Marrow Dale;Hollins Bridge;0.25;5.1;steel
+FB-033;Easby Fell;Jubilee Bridge;1;5.9;stone
+FB-034;Easby Fell;Raven Scar;0.5;15.2;steel
+FB-035;Coldgill;Ravens Car Bridge;0.25;14.3;timber
+FB-036;Marrow Dale;Smithy Bridge;0.25;10.3;timber
+FB-037;Easby Fell;Swine Gill;0.5;18.2;timber
+FB-038;Easby Fell;Swan Gill;0.4;10.4;concrete
+FB-039;Coldgill;Tarn Outlet;0.25;13.3;stone
+FB-040;Coldgill;Tarn Inlet;0.25;4.6;timber
+FB-041;Marrow Dale;Toft Bridge;0.4;11.5;timber
+FB-042;Easby Fell;Lime Pits;0.3;13.4;concrete
+
+Final version, signed 2 April 2012. It replaces the draft of 6 March. All fourteen bridges open
+at handover.

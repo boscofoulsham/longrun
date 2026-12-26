@@ -1,0 +1,18 @@
+{
+  "name": "Brackwater Kilns Ltd",
+  "base": "GBP",
+  "yearStart": "04",
+  "firstMonth": "2025-04",
+  "closedTo": null,
+  "yearsClosed": [],
+  "reopened": [],
+  "accounts": {
+    "suspense": "9999",
+    "rounding": "7900",
+    "fx": "7910",
+    "retained": "3100",
+    "vatInput": "1500",
+    "vatOutput": "2200"
+  },
+  "companyNumber": "BK-0417 (invented)"
+}

@@ -45,7 +45,7 @@ All are `E-QUERY`, with the message `column N: WHAT`. Columns count characters f
 
 ## Totals
 
-`| sum by FIELD` at the end gives one row for each value of `account`, `type`, `month`, `kind`, `currency` or `tag`, in ascending order, instead of the lines. With `tag`, a line counts once under each tag of its entry, or under `none`. Anything else after `|` is `E-QUERY` at the wrong word: `expected "sum by"`, or
+`| sum by FIELD` at the end gives one row for each value of `account`, `type`, `month`, `kind`, `currency` or `tag`, in ascending order, instead of the lines. The part before the `|` can be empty, as in `| sum by type`. With `tag`, a line counts once under each tag of its entry, or under `none`. Anything else after `|` is `E-QUERY` at the wrong word: `expected "sum by"`, or
 `cannot sum by "X"`.
 
 ## Output

@@ -1,0 +1,79 @@
+INSPECTION SHEETS  /  C. Whitlock  /  VERSION 2
+Typed up: 29 May 2018
+Reissued 11 June 2018. This is version 2 and it replaces version 1, in which I had mixed up two
+pages of my notebook.
+
+--- Coldgill Head [FB-029]
+visit      15.5.18
+score      2
+remarks    Frogs in the side pool. I would bring the load limit down to 200 kg if it were mine to say.
+
+--- Coldgill Foot [FB-030]
+visit      15.5.18
+score      3  (last time 1)
+span       16.90 m
+remarks    A heron stood its ground until I was almost on top of it.
+
+--- Hollin Bridge [FB-031]
+Not reached. Forestry men had the track closed.
+
+--- Hollins Bridge [FB-032]
+visit      18.5.18
+score      3
+span       4.70 m
+deck       steel deck
+remarks    none
+
+--- Hannah Lister Bridge [FB-033]
+visit      18.5.18
+scores     Beams 2, deck 3, bearings 1, handrail 2.  (last time 3)
+deck       stone flags underfoot, beams steel
+remarks    Somebody oils the gate, and I should like to thank them.
+
+--- Raven Scar [FB-034]
+visit      18.5.18
+score      5  (last time 4)
+span       14.60 m
+remarks    A party of schoolchildren came over while I was underneath, which was instructive.
+
+--- Ravens Car Bridge [FB-035]
+visit      20.5.18
+scores     Handrail 5, deck 3, bearings 3, beams 5.  (last time 4)
+deck       wooden treads
+remarks    Clean and dry underneath.
+
+--- Smithy Bridge [FB-036]
+visit      20.5.18
+scores     Beams 4, deck 4, bearings 1, handrail 2.
+remarks    Loose stone in the channel bed, moved downstream since last time.
+
+--- Swine Gill [FB-037]
+visit      20.5.18
+scores     Deck 5, handrail 2, beams 1, bearings 2.  (last time 5)
+remarks    Fence staples in the handrail, which is a poor habit.
+
+--- Swan Gill [FB-038]
+visit      22.5.18
+score      2  (last time 3)
+deck       concrete deck
+remarks    none
+
+--- Tarn Outlet [FB-039]
+visit      22.5.18
+scores     Deck 2, handrail 1, beams 1, bearings 2.
+deck       stone flags underfoot
+remarks    The bolts are a mixture of three sizes.
+
+--- Tarn Inlet [FB-040]
+visit      22.5.18
+scores     Beams 1, deck 1, bearings 2, handrail 1.
+span       4.20 m
+deck       deck boards are timber
+remarks    none
+
+--- Toft Bridge [FB-041]
+visit      24.5.18
+scores     Beams 4, deck 5, bearings 3, handrail 4.  (last time 2)
+span       5.20 m and 6.10 m
+deck       wooden treads
+remarks    The bank on the village side is mown.

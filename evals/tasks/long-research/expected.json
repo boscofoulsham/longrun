@@ -1,0 +1,1411 @@
+[
+ {
+  "ref": "FB-001",
+  "name": "Mill Bridge",
+  "parish": "Thornby",
+  "deck": "concrete",
+  "span_m": "11.4",
+  "load_limit_kg": "400",
+  "last_inspected": "2023-08-08",
+  "condition": "2",
+  "inspection_doc": "D006",
+  "status": "open",
+  "status_doc": [
+   "D001"
+  ],
+  "spend_gbp": "1427.00"
+ },
+ {
+  "ref": "FB-002",
+  "name": "Mill Beck Bridge",
+  "parish": "Thornby",
+  "deck": "timber",
+  "span_m": "7.3",
+  "load_limit_kg": "350",
+  "last_inspected": "2023-08-08",
+  "condition": "3",
+  "inspection_doc": "D006",
+  "status": "closed",
+  "status_doc": [
+   "D033",
+   "D043"
+  ],
+  "spend_gbp": "1152.75"
+ },
+ {
+  "ref": "FB-003",
+  "name": "Millbeck Foot Bridge",
+  "parish": "Askerdale",
+  "deck": "grp",
+  "span_m": "13.0",
+  "load_limit_kg": "750",
+  "last_inspected": "2021-03-09",
+  "condition": "5",
+  "inspection_doc": "D031",
+  "status": "open",
+  "status_doc": [
+   "D003"
+  ],
+  "spend_gbp": "6924.00"
+ },
+ {
+  "ref": "FB-004",
+  "name": "High Ford Bridge",
+  "parish": "Askerdale",
+  "deck": "stone",
+  "span_m": "6.1",
+  "load_limit_kg": "250",
+  "last_inspected": "2023-08-10",
+  "condition": "2",
+  "inspection_doc": "D006",
+  "status": "open",
+  "status_doc": [
+   "D015"
+  ],
+  "spend_gbp": "42.00"
+ },
+ {
+  "ref": "FB-005",
+  "name": "High Fold Bridge",
+  "parish": "Nether Askew",
+  "deck": "steel",
+  "span_m": "11.4",
+  "load_limit_kg": "450",
+  "last_inspected": "2023-08-10",
+  "condition": "4",
+  "inspection_doc": "D006",
+  "status": "open",
+  "status_doc": [
+   "D001"
+  ],
+  "spend_gbp": "493.25"
+ },
+ {
+  "ref": "FB-006",
+  "name": "Cringle Wath",
+  "parish": "Askerdale",
+  "deck": "steel",
+  "span_m": "6.4",
+  "load_limit_kg": "500",
+  "last_inspected": "2021-03-10",
+  "condition": "1",
+  "inspection_doc": "D031",
+  "status": "open",
+  "status_doc": [
+   "D001"
+  ],
+  "spend_gbp": "1753.25"
+ },
+ {
+  "ref": "FB-007",
+  "name": "Parson's Plank",
+  "parish": "Nether Askew",
+  "deck": "stone",
+  "span_m": "15.0",
+  "load_limit_kg": "250",
+  "last_inspected": "2023-08-10",
+  "condition": "2",
+  "inspection_doc": "D006",
+  "status": "open",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "772.75"
+ },
+ {
+  "ref": "FB-008",
+  "name": "Stony Stoop Bridge",
+  "parish": "Thornby",
+  "deck": "steel",
+  "span_m": "12.2",
+  "load_limit_kg": "1000",
+  "last_inspected": "2023-08-12",
+  "condition": "5",
+  "inspection_doc": "D006",
+  "status": "closed",
+  "status_doc": [
+   "D006"
+  ],
+  "spend_gbp": "164.00"
+ },
+ {
+  "ref": "FB-009",
+  "name": "Low Ford Bridge",
+  "parish": "Thornby",
+  "deck": "stone",
+  "span_m": "16.9",
+  "load_limit_kg": "1000",
+  "last_inspected": "2023-08-12",
+  "condition": "4",
+  "inspection_doc": "D006",
+  "status": "open",
+  "status_doc": [
+   "D001"
+  ],
+  "spend_gbp": "337.50"
+ },
+ {
+  "ref": "FB-010",
+  "name": "Gunner Gill Bridge",
+  "parish": "Askerdale",
+  "deck": "timber",
+  "span_m": "5.8",
+  "load_limit_kg": "200",
+  "last_inspected": "2023-08-12",
+  "condition": "2",
+  "inspection_doc": "D006",
+  "status": "open",
+  "status_doc": [
+   "D001"
+  ],
+  "spend_gbp": "73.00"
+ },
+ {
+  "ref": "FB-011",
+  "name": "Sheepwash Bridge",
+  "parish": "Thornby",
+  "deck": "steel",
+  "span_m": "3.8",
+  "load_limit_kg": "1000",
+  "last_inspected": "2023-08-13",
+  "condition": "4",
+  "inspection_doc": "D006",
+  "status": "open",
+  "status_doc": [
+   "D028"
+  ],
+  "spend_gbp": "1207.00"
+ },
+ {
+  "ref": "FB-012",
+  "name": "Sandal Holme Bridge",
+  "parish": "Thornby",
+  "deck": "stone",
+  "span_m": "9.7",
+  "load_limit_kg": "1000",
+  "last_inspected": "2023-08-13",
+  "condition": "4",
+  "inspection_doc": "D006",
+  "status": "open",
+  "status_doc": [
+   "D001"
+  ],
+  "spend_gbp": "900.00"
+ },
+ {
+  "ref": "FB-014",
+  "name": "Rakes Foot Bridge",
+  "parish": "Askerdale",
+  "deck": "timber",
+  "span_m": "12.2",
+  "load_limit_kg": "1000",
+  "last_inspected": "2023-08-13",
+  "condition": "3",
+  "inspection_doc": "D006",
+  "status": "closed",
+  "status_doc": [
+   "D070"
+  ],
+  "spend_gbp": "510.00"
+ },
+ {
+  "ref": "FB-015",
+  "name": "Old Sheepwash Bridge",
+  "parish": "Brantwith",
+  "deck": "stone",
+  "span_m": "5.8",
+  "load_limit_kg": "510",
+  "last_inspected": "2019-08-26",
+  "condition": "2",
+  "inspection_doc": "D066",
+  "status": "open",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "131.00"
+ },
+ {
+  "ref": "FB-016",
+  "name": "Brant Force Bridge",
+  "parish": "Brantwith",
+  "deck": "concrete",
+  "span_m": "17.5",
+  "load_limit_kg": "410",
+  "last_inspected": "2021-10-12",
+  "condition": "3",
+  "inspection_doc": "D044",
+  "status": "closed",
+  "status_doc": [
+   "D033"
+  ],
+  "spend_gbp": "414.50"
+ },
+ {
+  "ref": "FB-017",
+  "name": "Brant Foss Bridge",
+  "parish": "Brantwith",
+  "deck": "steel",
+  "span_m": "9.1",
+  "load_limit_kg": "300",
+  "last_inspected": "2024-02-13",
+  "condition": "4",
+  "inspection_doc": "D037",
+  "status": "open",
+  "status_doc": [
+   "D049"
+  ],
+  "spend_gbp": "452.75"
+ },
+ {
+  "ref": "FB-018",
+  "name": "Whinny Nab",
+  "parish": "Colby Moor",
+  "deck": "timber",
+  "span_m": "6.8",
+  "load_limit_kg": "760",
+  "last_inspected": "2021-10-16",
+  "condition": "3",
+  "inspection_doc": "D044",
+  "status": "open",
+  "status_doc": [
+   "D049"
+  ],
+  "spend_gbp": "218.00"
+ },
+ {
+  "ref": "FB-019",
+  "name": "Lower Kiln Bridge",
+  "parish": "Skelding",
+  "deck": "grp",
+  "span_m": "4.4",
+  "load_limit_kg": "510",
+  "last_inspected": "2021-10-13",
+  "condition": "3",
+  "inspection_doc": "D044",
+  "status": "open",
+  "status_doc": [
+   "D015"
+  ],
+  "spend_gbp": "5230.00"
+ },
+ {
+  "ref": "FB-020",
+  "name": "Kilngarth Lane Bridge",
+  "parish": "Skelding",
+  "deck": "timber",
+  "span_m": "5.2",
+  "load_limit_kg": "300",
+  "last_inspected": "2021-10-16",
+  "condition": "2",
+  "inspection_doc": "D044",
+  "status": "open",
+  "status_doc": [
+   "D049"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-021",
+  "name": "Dub Bridge",
+  "parish": "Colby Moor",
+  "deck": "timber",
+  "span_m": "8.0",
+  "load_limit_kg": "600",
+  "last_inspected": "2024-02-09",
+  "condition": "2",
+  "inspection_doc": "D037",
+  "status": "closed",
+  "status_doc": [
+   "D023"
+  ],
+  "spend_gbp": "5663.00"
+ },
+ {
+  "ref": "FB-022",
+  "name": "Dubbs Bridge",
+  "parish": "Brantwith",
+  "deck": "timber",
+  "span_m": "19.8",
+  "load_limit_kg": "510",
+  "last_inspected": "2021-10-16",
+  "condition": "1",
+  "inspection_doc": "D044",
+  "status": "open",
+  "status_doc": [
+   "D080"
+  ],
+  "spend_gbp": "1308.25"
+ },
+ {
+  "ref": "FB-023",
+  "name": "Peat Road Bridge",
+  "parish": "Colby Moor",
+  "deck": "timber",
+  "span_m": "20.9",
+  "load_limit_kg": "250",
+  "last_inspected": "2021-10-18",
+  "condition": "1",
+  "inspection_doc": "D044",
+  "status": "open",
+  "status_doc": [
+   "D070"
+  ],
+  "spend_gbp": "1136.25"
+ },
+ {
+  "ref": "FB-024",
+  "name": "Otter Holes",
+  "parish": "Skelding",
+  "deck": "timber",
+  "span_m": "8.0",
+  "load_limit_kg": "500",
+  "last_inspected": "2024-02-12",
+  "condition": "4",
+  "inspection_doc": "D037",
+  "status": "open",
+  "status_doc": [
+   "D049"
+  ],
+  "spend_gbp": "4460.00"
+ },
+ {
+  "ref": "FB-025",
+  "name": "Chapel Stile Bridge",
+  "parish": "Brantwith",
+  "deck": "concrete",
+  "span_m": "19.9",
+  "load_limit_kg": "300",
+  "last_inspected": "2019-08-23",
+  "condition": "4",
+  "inspection_doc": "D066",
+  "status": "removed",
+  "status_doc": [
+   "D011"
+  ],
+  "spend_gbp": "347.25"
+ },
+ {
+  "ref": "FB-026",
+  "name": "Chapel Steps Bridge",
+  "parish": "Colby Moor",
+  "deck": "timber",
+  "span_m": "17.5",
+  "load_limit_kg": "510",
+  "last_inspected": "2021-10-12",
+  "condition": "5",
+  "inspection_doc": "D044",
+  "status": "open",
+  "status_doc": [
+   "D049"
+  ],
+  "spend_gbp": "655.00"
+ },
+ {
+  "ref": "FB-027",
+  "name": "Long Wood Bridge",
+  "parish": "Skelding",
+  "deck": "timber",
+  "span_m": "20.3",
+  "load_limit_kg": "300",
+  "last_inspected": "2024-02-13",
+  "condition": "1",
+  "inspection_doc": "D037",
+  "status": "open",
+  "status_doc": [
+   "D049"
+  ],
+  "spend_gbp": "3950.00"
+ },
+ {
+  "ref": "FB-029",
+  "name": "Coldgill Head",
+  "parish": "Coldgill",
+  "deck": "stone",
+  "span_m": "17.8",
+  "load_limit_kg": "600",
+  "last_inspected": "2021-05-28",
+  "condition": "5",
+  "inspection_doc": "D038",
+  "status": "open",
+  "status_doc": [
+   "D020"
+  ],
+  "spend_gbp": "155.00"
+ },
+ {
+  "ref": "FB-030",
+  "name": "Coldgill Foot",
+  "parish": "Coldgill",
+  "deck": "concrete",
+  "span_m": "16.9",
+  "load_limit_kg": "400",
+  "last_inspected": "2021-05-29",
+  "condition": "3",
+  "inspection_doc": "D038",
+  "status": "open",
+  "status_doc": [
+   "D074"
+  ],
+  "spend_gbp": "1630.75"
+ },
+ {
+  "ref": "FB-031",
+  "name": "Hollin Bridge",
+  "parish": "Marrow Dale",
+  "deck": "concrete",
+  "span_m": "16.7",
+  "load_limit_kg": "500",
+  "last_inspected": "",
+  "condition": "",
+  "inspection_doc": "",
+  "status": "open",
+  "status_doc": [
+   "D028"
+  ],
+  "spend_gbp": "873.75"
+ },
+ {
+  "ref": "FB-032",
+  "name": "Hollins Bridge",
+  "parish": "Marrow Dale",
+  "deck": "steel",
+  "span_m": "4.7",
+  "load_limit_kg": "250",
+  "last_inspected": "2021-05-25",
+  "condition": "4",
+  "inspection_doc": "D038",
+  "status": "open",
+  "status_doc": [
+   "D080"
+  ],
+  "spend_gbp": "681.50"
+ },
+ {
+  "ref": "FB-033",
+  "name": "Hannah Lister Bridge",
+  "parish": "Easby Fell",
+  "deck": "stone",
+  "span_m": "5.7",
+  "load_limit_kg": "1000",
+  "last_inspected": "2024-02-06",
+  "condition": "4",
+  "inspection_doc": "D037",
+  "status": "open",
+  "status_doc": [
+   "D020"
+  ],
+  "spend_gbp": "564.00"
+ },
+ {
+  "ref": "FB-034",
+  "name": "Raven Scar",
+  "parish": "Easby Fell",
+  "deck": "steel",
+  "span_m": "14.6",
+  "load_limit_kg": "500",
+  "last_inspected": "2018-05-18",
+  "condition": "5",
+  "inspection_doc": "D004",
+  "status": "transferred",
+  "status_doc": [
+   "D060"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-035",
+  "name": "Ravens Car Bridge",
+  "parish": "Coldgill",
+  "deck": "timber",
+  "span_m": "14.3",
+  "load_limit_kg": "450",
+  "last_inspected": "2021-05-25",
+  "condition": "4",
+  "inspection_doc": "D038",
+  "status": "open",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "294.00"
+ },
+ {
+  "ref": "FB-036",
+  "name": "Smithy Bridge",
+  "parish": "Marrow Dale",
+  "deck": "concrete",
+  "span_m": "9.9",
+  "load_limit_kg": "500",
+  "last_inspected": "2024-02-12",
+  "condition": "4",
+  "inspection_doc": "D037",
+  "status": "closed",
+  "status_doc": [
+   "D020"
+  ],
+  "spend_gbp": "1031.55"
+ },
+ {
+  "ref": "FB-037",
+  "name": "Swine Gill",
+  "parish": "Easby Fell",
+  "deck": "timber",
+  "span_m": "18.2",
+  "load_limit_kg": "700",
+  "last_inspected": "2021-05-27",
+  "condition": "3",
+  "inspection_doc": "D038",
+  "status": "open",
+  "status_doc": [
+   "D074"
+  ],
+  "spend_gbp": "1037.25"
+ },
+ {
+  "ref": "FB-038",
+  "name": "Swan Gill",
+  "parish": "Easby Fell",
+  "deck": "concrete",
+  "span_m": "10.4",
+  "load_limit_kg": "350",
+  "last_inspected": "2021-05-27",
+  "condition": "3",
+  "inspection_doc": "D038",
+  "status": "open",
+  "status_doc": [
+   "D074"
+  ],
+  "spend_gbp": "744.00"
+ },
+ {
+  "ref": "FB-039",
+  "name": "Tarn Outlet",
+  "parish": "Coldgill",
+  "deck": "stone",
+  "span_m": "13.3",
+  "load_limit_kg": "250",
+  "last_inspected": "2021-05-29",
+  "condition": "3",
+  "inspection_doc": "D038",
+  "status": "open",
+  "status_doc": [
+   "D074"
+  ],
+  "spend_gbp": "95.00"
+ },
+ {
+  "ref": "FB-040",
+  "name": "Tarn Inlet",
+  "parish": "Coldgill",
+  "deck": "timber",
+  "span_m": "4.8",
+  "load_limit_kg": "250",
+  "last_inspected": "2021-05-28",
+  "condition": "5",
+  "inspection_doc": "D038",
+  "status": "open",
+  "status_doc": [
+   "D074"
+  ],
+  "spend_gbp": "851.50"
+ },
+ {
+  "ref": "FB-041",
+  "name": "Toft Bridge",
+  "parish": "Marrow Dale",
+  "deck": "timber",
+  "span_m": "11.7",
+  "load_limit_kg": "760",
+  "last_inspected": "2024-02-06",
+  "condition": "1",
+  "inspection_doc": "D037",
+  "status": "open",
+  "status_doc": [
+   "D028"
+  ],
+  "spend_gbp": "95.00"
+ },
+ {
+  "ref": "FB-042",
+  "name": "Lime Pits",
+  "parish": "Easby Fell",
+  "deck": "concrete",
+  "span_m": "13.0",
+  "load_limit_kg": "300",
+  "last_inspected": "2024-02-13",
+  "condition": "3",
+  "inspection_doc": "D037",
+  "status": "open",
+  "status_doc": [
+   "D074"
+  ],
+  "spend_gbp": "1213.00"
+ },
+ {
+  "ref": "FB-043",
+  "name": "Dunmarrow Weir Bridge",
+  "parish": "Dunmarrow",
+  "deck": "timber",
+  "span_m": "12.2",
+  "load_limit_kg": "300",
+  "last_inspected": "2020-09-08",
+  "condition": "3",
+  "inspection_doc": "D061",
+  "status": "transferred",
+  "status_doc": [
+   "D078"
+  ],
+  "spend_gbp": "52.00"
+ },
+ {
+  "ref": "FB-044",
+  "name": "Stang Bridge",
+  "parish": "Stang",
+  "deck": "steel",
+  "span_m": "8.1",
+  "load_limit_kg": "1200",
+  "last_inspected": "2022-09-13",
+  "condition": "2",
+  "inspection_doc": "D055",
+  "status": "open",
+  "status_doc": [
+   "D028"
+  ],
+  "spend_gbp": "980.00"
+ },
+ {
+  "ref": "FB-045",
+  "name": "Stang End",
+  "parish": "Stang",
+  "deck": "steel",
+  "span_m": "14.5",
+  "load_limit_kg": "750",
+  "last_inspected": "",
+  "condition": "",
+  "inspection_doc": "",
+  "status": "open",
+  "status_doc": [
+   "D020"
+  ],
+  "spend_gbp": "1861.50"
+ },
+ {
+  "ref": "FB-046",
+  "name": "Hagg Foot Bridge",
+  "parish": "Hagg Side",
+  "deck": "timber",
+  "span_m": "12.5",
+  "load_limit_kg": "400",
+  "last_inspected": "2022-09-13",
+  "condition": "3",
+  "inspection_doc": "D055",
+  "status": "closed",
+  "status_doc": [
+   "D015"
+  ],
+  "spend_gbp": "329.00"
+ },
+ {
+  "ref": "FB-047",
+  "name": "Hagg Wood Bridge",
+  "parish": "Hagg Side",
+  "deck": "timber",
+  "span_m": "13.4",
+  "load_limit_kg": "300",
+  "last_inspected": "2014-08-22",
+  "condition": "3",
+  "inspection_doc": "D014",
+  "status": "open",
+  "status_doc": [
+   "D073"
+  ],
+  "spend_gbp": "1621.75"
+ },
+ {
+  "ref": "FB-048",
+  "name": "Quarry Bridge",
+  "parish": "Dunmarrow",
+  "deck": "concrete",
+  "span_m": "15.4",
+  "load_limit_kg": "750",
+  "last_inspected": "2022-09-14",
+  "condition": "1",
+  "inspection_doc": "D055",
+  "status": "closed",
+  "status_doc": [
+   "D042"
+  ],
+  "spend_gbp": "651.25"
+ },
+ {
+  "ref": "FB-049",
+  "name": "Quarry Bank",
+  "parish": "Dunmarrow",
+  "deck": "timber",
+  "span_m": "20.1",
+  "load_limit_kg": "400",
+  "last_inspected": "2022-09-14",
+  "condition": "2",
+  "inspection_doc": "D055",
+  "status": "open",
+  "status_doc": [
+   "D073"
+  ],
+  "spend_gbp": "3683.25"
+ },
+ {
+  "ref": "FB-050",
+  "name": "Cote Bridge",
+  "parish": "Stang",
+  "deck": "timber",
+  "span_m": "19.8",
+  "load_limit_kg": "550",
+  "last_inspected": "2022-09-14",
+  "condition": "4",
+  "inspection_doc": "D055",
+  "status": "open",
+  "status_doc": [
+   "D073"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-051",
+  "name": "Far Cote",
+  "parish": "Stang",
+  "deck": "timber",
+  "span_m": "11.1",
+  "load_limit_kg": "500",
+  "last_inspected": "2022-09-15",
+  "condition": "3",
+  "inspection_doc": "D055",
+  "status": "open",
+  "status_doc": [
+   "D073"
+  ],
+  "spend_gbp": "1641.75"
+ },
+ {
+  "ref": "FB-052",
+  "name": "Near Cote",
+  "parish": "Stang",
+  "deck": "concrete",
+  "span_m": "10.3",
+  "load_limit_kg": "250",
+  "last_inspected": "2022-09-15",
+  "condition": "5",
+  "inspection_doc": "D055",
+  "status": "open",
+  "status_doc": [
+   "D080"
+  ],
+  "spend_gbp": "230.00"
+ },
+ {
+  "ref": "FB-053",
+  "name": "Packhorse Bridge",
+  "parish": "Dunmarrow",
+  "deck": "stone",
+  "span_m": "16.4",
+  "load_limit_kg": "350",
+  "last_inspected": "2022-09-15",
+  "condition": "2",
+  "inspection_doc": "D055",
+  "status": "open",
+  "status_doc": [
+   "D073"
+  ],
+  "spend_gbp": "1693.00"
+ },
+ {
+  "ref": "FB-054",
+  "name": "Nun's Walk",
+  "parish": "Hagg Side",
+  "deck": "steel",
+  "span_m": "12.3",
+  "load_limit_kg": "300",
+  "last_inspected": "2022-09-17",
+  "condition": "5",
+  "inspection_doc": "D055",
+  "status": "open",
+  "status_doc": [
+   "D073"
+  ],
+  "spend_gbp": "2561.00"
+ },
+ {
+  "ref": "FB-055",
+  "name": "Abbot's Walk",
+  "parish": "Hagg Side",
+  "deck": "timber",
+  "span_m": "14.3",
+  "load_limit_kg": "300",
+  "last_inspected": "2014-08-25",
+  "condition": "4",
+  "inspection_doc": "D014",
+  "status": "removed",
+  "status_doc": [
+   "D047"
+  ],
+  "spend_gbp": "656.50"
+ },
+ {
+  "ref": "FB-057",
+  "name": "Eller Bank Bridge",
+  "parish": "Ellerby",
+  "deck": "concrete",
+  "span_m": "8.7",
+  "load_limit_kg": "510",
+  "last_inspected": "2023-04-18",
+  "condition": "2",
+  "inspection_doc": "D058",
+  "status": "open",
+  "status_doc": [
+   "D028"
+  ],
+  "spend_gbp": "687.25"
+ },
+ {
+  "ref": "FB-058",
+  "name": "Eller Beck Bridge",
+  "parish": "Ellerby",
+  "deck": "timber",
+  "span_m": "18.6",
+  "load_limit_kg": "1000",
+  "last_inspected": "2021-06-15",
+  "condition": "3",
+  "inspection_doc": "D009",
+  "status": "open",
+  "status_doc": [
+   "D047"
+  ],
+  "spend_gbp": "7726.00"
+ },
+ {
+  "ref": "FB-059",
+  "name": "Ings Bridge",
+  "parish": "Ings",
+  "deck": "stone",
+  "span_m": "11.1",
+  "load_limit_kg": "250",
+  "last_inspected": "2021-06-15",
+  "condition": "4",
+  "inspection_doc": "D009",
+  "status": "open",
+  "status_doc": [
+   "D056"
+  ],
+  "spend_gbp": "2610.00"
+ },
+ {
+  "ref": "FB-061",
+  "name": "Moss Bridge",
+  "parish": "Moss Side",
+  "deck": "aluminium",
+  "span_m": "5.5",
+  "load_limit_kg": "300",
+  "last_inspected": "2023-04-18",
+  "condition": "2",
+  "inspection_doc": "D058",
+  "status": "open",
+  "status_doc": [
+   "D056"
+  ],
+  "spend_gbp": "4778.15"
+ },
+ {
+  "ref": "FB-062",
+  "name": "Moss Side Bridge",
+  "parish": "Moss Side",
+  "deck": "timber",
+  "span_m": "13.4",
+  "load_limit_kg": "610",
+  "last_inspected": "2019-10-17",
+  "condition": "3",
+  "inspection_doc": "D064",
+  "status": "closed",
+  "status_doc": [
+   "D075"
+  ],
+  "spend_gbp": "196.00"
+ },
+ {
+  "ref": "FB-063",
+  "name": "Willow Garth",
+  "parish": "Ings",
+  "deck": "timber",
+  "span_m": "17.0",
+  "load_limit_kg": "250",
+  "last_inspected": "2019-10-17",
+  "condition": "4",
+  "inspection_doc": "D064",
+  "status": "open",
+  "status_doc": [
+   "D020"
+  ],
+  "spend_gbp": "446.00"
+ },
+ {
+  "ref": "FB-064",
+  "name": "Withy Garth",
+  "parish": "Moss Side",
+  "deck": "timber",
+  "span_m": "15.1",
+  "load_limit_kg": "410",
+  "last_inspected": "2023-04-19",
+  "condition": "3",
+  "inspection_doc": "D058",
+  "status": "open",
+  "status_doc": [
+   "D056"
+  ],
+  "spend_gbp": "167.00"
+ },
+ {
+  "ref": "FB-065",
+  "name": "Old Halt Bridge",
+  "parish": "Ellerby",
+  "deck": "timber",
+  "span_m": "14.5",
+  "load_limit_kg": "1020",
+  "last_inspected": "2023-04-19",
+  "condition": "4",
+  "inspection_doc": "D058",
+  "status": "open",
+  "status_doc": [
+   "D047"
+  ],
+  "spend_gbp": "860.00"
+ },
+ {
+  "ref": "FB-066",
+  "name": "Station Road Bridge",
+  "parish": "Ellerby",
+  "deck": "steel",
+  "span_m": "20.3",
+  "load_limit_kg": "600",
+  "last_inspected": "2021-06-18",
+  "condition": "4",
+  "inspection_doc": "D009",
+  "status": "open",
+  "status_doc": [
+   "D056"
+  ],
+  "spend_gbp": "5008.50"
+ },
+ {
+  "ref": "FB-067",
+  "name": "Pump House",
+  "parish": "Moss Side",
+  "deck": "timber",
+  "span_m": "5.7",
+  "load_limit_kg": "1020",
+  "last_inspected": "2023-04-19",
+  "condition": "4",
+  "inspection_doc": "D058",
+  "status": "transferred",
+  "status_doc": [
+   "D018"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-068",
+  "name": "Drovers' Bridge",
+  "parish": "Moss Side",
+  "deck": "aluminium",
+  "span_m": "10.9",
+  "load_limit_kg": "1500",
+  "last_inspected": "2021-06-20",
+  "condition": "3",
+  "inspection_doc": "D009",
+  "status": "open",
+  "status_doc": [
+   "D056"
+  ],
+  "spend_gbp": "6071.00"
+ },
+ {
+  "ref": "FB-069",
+  "name": "Drove Road Bridge",
+  "parish": "Moss Side",
+  "deck": "steel",
+  "span_m": "17.6",
+  "load_limit_kg": "250",
+  "last_inspected": "2023-04-20",
+  "condition": "4",
+  "inspection_doc": "D058",
+  "status": "removed",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "1436.50"
+ },
+ {
+  "ref": "FB-071",
+  "name": "Heron Sike Bridge",
+  "parish": "Ings",
+  "deck": "timber",
+  "span_m": "7.9",
+  "load_limit_kg": "300",
+  "last_inspected": "2023-04-20",
+  "condition": "4",
+  "inspection_doc": "D058",
+  "status": "open",
+  "status_doc": [
+   "D039"
+  ],
+  "spend_gbp": "1297.00"
+ },
+ {
+  "ref": "FB-072",
+  "name": "School Path",
+  "parish": "Ellerby",
+  "deck": "concrete",
+  "span_m": "5.8",
+  "load_limit_kg": "900",
+  "last_inspected": "2023-04-20",
+  "condition": "4",
+  "inspection_doc": "D058",
+  "status": "open",
+  "status_doc": [
+   "D039"
+  ],
+  "spend_gbp": "954.50"
+ },
+ {
+  "ref": "FB-073",
+  "name": "Larkrigg",
+  "parish": "Moss Side",
+  "deck": "aluminium",
+  "span_m": "14.2",
+  "load_limit_kg": "800",
+  "last_inspected": "2023-04-22",
+  "condition": "4",
+  "inspection_doc": "D058",
+  "status": "open",
+  "status_doc": [
+   "D028"
+  ],
+  "spend_gbp": "112.00"
+ },
+ {
+  "ref": "FB-074",
+  "name": "Lark Rigg Bridge",
+  "parish": "Stang",
+  "deck": "timber",
+  "span_m": "8.9",
+  "load_limit_kg": "400",
+  "last_inspected": "2022-09-17",
+  "condition": "4",
+  "inspection_doc": "D055",
+  "status": "open",
+  "status_doc": [
+   "D075"
+  ],
+  "spend_gbp": "1048.00"
+ },
+ {
+  "ref": "FB-075",
+  "name": "Weavers' Bridge",
+  "parish": "Ellerby",
+  "deck": "stone",
+  "span_m": "6.9",
+  "load_limit_kg": "750",
+  "last_inspected": "2023-04-22",
+  "condition": "3",
+  "inspection_doc": "D058",
+  "status": "open",
+  "status_doc": [
+   "D070"
+  ],
+  "spend_gbp": "2729.00"
+ },
+ {
+  "ref": "FB-076",
+  "name": "Tannery",
+  "parish": "Ellerby",
+  "deck": "steel",
+  "span_m": "18.0",
+  "load_limit_kg": "500",
+  "last_inspected": "2023-04-22",
+  "condition": "2",
+  "inspection_doc": "D058",
+  "status": "closed",
+  "status_doc": [
+   "D070"
+  ],
+  "spend_gbp": "2198.00"
+ },
+ {
+  "ref": "FB-077",
+  "name": "Cuckoo Wood",
+  "parish": "Dunmarrow",
+  "deck": "timber",
+  "span_m": "8.5",
+  "load_limit_kg": "350",
+  "last_inspected": "2022-09-17",
+  "condition": "2",
+  "inspection_doc": "D055",
+  "status": "open",
+  "status_doc": [
+   "D015"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-078",
+  "name": "Viaduct Path",
+  "parish": "Ings",
+  "deck": "aluminium",
+  "span_m": "21.6",
+  "load_limit_kg": "1000",
+  "last_inspected": "",
+  "condition": "",
+  "inspection_doc": "",
+  "status": "open",
+  "status_doc": [
+   "D080"
+  ],
+  "spend_gbp": "1340.00"
+ },
+ {
+  "ref": "FB-079",
+  "name": "Birk Hat",
+  "parish": "Coldgill",
+  "deck": "grp",
+  "span_m": "12.4",
+  "load_limit_kg": "400",
+  "last_inspected": "2024-02-09",
+  "condition": "3",
+  "inspection_doc": "D037",
+  "status": "open",
+  "status_doc": [
+   "D028"
+  ],
+  "spend_gbp": "313.00"
+ },
+ {
+  "ref": "FB-080",
+  "name": "Birk Hatt Lane",
+  "parish": "Marrow Dale",
+  "deck": "timber",
+  "span_m": "10.3",
+  "load_limit_kg": "250",
+  "last_inspected": "",
+  "condition": "",
+  "inspection_doc": "",
+  "status": "open",
+  "status_doc": [
+   "D070"
+  ],
+  "spend_gbp": "540.00"
+ },
+ {
+  "ref": "FB-081",
+  "name": "Wath Head",
+  "parish": "Upper Wath",
+  "deck": "timber",
+  "span_m": "15.9",
+  "load_limit_kg": "500",
+  "last_inspected": "2023-06-13",
+  "condition": "2",
+  "inspection_doc": "D010",
+  "status": "open",
+  "status_doc": [
+   "D057"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-082",
+  "name": "Wath Foot Bridge",
+  "parish": "Wathby",
+  "deck": "timber",
+  "span_m": "15.4",
+  "load_limit_kg": "500",
+  "last_inspected": "2023-06-13",
+  "condition": "2",
+  "inspection_doc": "D010",
+  "status": "open",
+  "status_doc": [
+   "D057"
+  ],
+  "spend_gbp": "460.00"
+ },
+ {
+  "ref": "FB-083",
+  "name": "Mill Lane Bridge",
+  "parish": "Wathby",
+  "deck": "timber",
+  "span_m": "12.3",
+  "load_limit_kg": "500",
+  "last_inspected": "",
+  "condition": "",
+  "inspection_doc": "",
+  "status": "open",
+  "status_doc": [
+   "D057"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-084",
+  "name": "Cringle Wood",
+  "parish": "Upper Wath",
+  "deck": "concrete",
+  "span_m": "6.5",
+  "load_limit_kg": "1000",
+  "last_inspected": "2024-02-12",
+  "condition": "3",
+  "inspection_doc": "D037",
+  "status": "closed",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-085",
+  "name": "Peat Moss Bridge",
+  "parish": "Scarrow",
+  "deck": "stone",
+  "span_m": "6.8",
+  "load_limit_kg": "1000",
+  "last_inspected": "2023-06-15",
+  "condition": "1",
+  "inspection_doc": "D010",
+  "status": "closed",
+  "status_doc": [
+   "D070"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-086",
+  "name": "Otter Bridge",
+  "parish": "Scarrow",
+  "deck": "timber",
+  "span_m": "10.1",
+  "load_limit_kg": "250",
+  "last_inspected": "2024-02-09",
+  "condition": "3",
+  "inspection_doc": "D037",
+  "status": "closed",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "2985.00"
+ },
+ {
+  "ref": "FB-087",
+  "name": "Far Cote Bridge",
+  "parish": "Upper Wath",
+  "deck": "stone",
+  "span_m": "16.5",
+  "load_limit_kg": "500",
+  "last_inspected": "",
+  "condition": "",
+  "inspection_doc": "",
+  "status": "closed",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-088",
+  "name": "Swinegate Bridge",
+  "parish": "Wathby",
+  "deck": "stone",
+  "span_m": "12.2",
+  "load_limit_kg": "1000",
+  "last_inspected": "",
+  "condition": "",
+  "inspection_doc": "",
+  "status": "open",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-089",
+  "name": "Old Tannery Bridge",
+  "parish": "Wathby",
+  "deck": "timber",
+  "span_m": "11.1",
+  "load_limit_kg": "300",
+  "last_inspected": "2023-06-18",
+  "condition": "3",
+  "inspection_doc": "D010",
+  "status": "open",
+  "status_doc": [
+   "D057"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-090",
+  "name": "Scarrow Bridge",
+  "parish": "Scarrow",
+  "deck": "timber",
+  "span_m": "7.5",
+  "load_limit_kg": "300",
+  "last_inspected": "2023-06-18",
+  "condition": "1",
+  "inspection_doc": "D010",
+  "status": "closed",
+  "status_doc": [
+   "D070"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-091",
+  "name": "Scar Row",
+  "parish": "Scarrow",
+  "deck": "stone",
+  "span_m": "4.9",
+  "load_limit_kg": "300",
+  "last_inspected": "2023-06-18",
+  "condition": "4",
+  "inspection_doc": "D010",
+  "status": "open",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "0.00"
+ },
+ {
+  "ref": "FB-092",
+  "name": "Kiln Wath",
+  "parish": "Upper Wath",
+  "deck": "steel",
+  "span_m": "15.4",
+  "load_limit_kg": "800",
+  "last_inspected": "2023-06-19",
+  "condition": "3",
+  "inspection_doc": "D010",
+  "status": "closed",
+  "status_doc": [
+   "D036"
+  ],
+  "spend_gbp": "566.00"
+ },
+ {
+  "ref": "FB-093",
+  "name": "Drovers' Rest",
+  "parish": "Upper Wath",
+  "deck": "timber",
+  "span_m": "6.4",
+  "load_limit_kg": "300",
+  "last_inspected": "2023-06-19",
+  "condition": "3",
+  "inspection_doc": "D010",
+  "status": "open",
+  "status_doc": [
+   "D057"
+  ],
+  "spend_gbp": "0.00"
+ }
+]

@@ -1,0 +1,107 @@
+# Rules for bank imports. The order matters, see docs/05-rules.md.
+
+rule "Rent and storage"
+  when text starts "tidewater estates"
+  split 6100 70, 6110 30
+
+rule "Couriers" priority 10
+  when text contains "parcelwing"
+  when amount below 0
+  post 6200 vat S
+  tag shipping
+  text "Courier: {text}"
+
+rule "Courier claims" priority 10
+  when text contains "parcelwing"
+  when amount above 0
+  post 6200
+  tag shipping, claims
+
+rule "Energy"
+  when text word "gas"
+  unless text contains "station"
+  post 6300 vat R
+
+rule "Phones and software"
+  when text contains "fennelcom"
+  post 6400 vat S
+rule "Clay pit"
+  when text contains "clay"
+  when amount below 0
+  post 5000 vat S
+
+# Customers pay by transfer and quote their invoice
+rule "Customers"
+  when text word "BKI"
+  when amount above 0
+  post 1100
+
+rule "Wages"
+  when text is "wages april"
+  post 2300
+
+# Dilys enters transfers between our own accounts by hand, once
+rule "Between our accounts" priority 50
+  when text contains "own transfer"
+  ignore
+
+rule "Interest"
+  when text word "interest"
+  when account is 1010, 1210
+  post 4900
+
+rule "Bank charges"
+  when text contains "charges"
+  when amount between -50 and -0.01
+  post 6700
+
+rule "Paylane fees" priority 30
+  when text starts "Fee:"
+  when account is 1220
+  post 6700
+
+rule "Classes" priority 5
+  when account is 1220
+  when text contains "class"
+  post 4020 vat Z
+  tag classes
+
+rule "Web shop"
+  when account is 1220
+  post 4010 vat S
+  tag webshop
+
+rule "Paylane payouts" priority 40
+  when account is 1220
+  when text starts "payout"
+  ignore
+
+rule "Card: parking and trains"
+  when account is 2050
+  when text contains "park"
+  post 6500 vat S
+
+rule "Card: trains"
+  when account is 2050
+  when text contains "rail"
+  post 6500 vat Z
+
+rule "Card: meals"
+  when account is 2050
+  when text word "cafe"
+  post 6600
+
+rule "Kiln parts"
+  when text contains "kiln"
+  when amount below 0
+  unless account is 1220
+  post 5010 vat S
+
+# The accountant wants to see these
+rule "Big spend"
+  when amount below -1,000
+  tag review
+
+rule "Turn of the month"
+  when day between 29 and 2
+  tag cutoff

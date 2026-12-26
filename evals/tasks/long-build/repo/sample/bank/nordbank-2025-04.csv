@@ -1,0 +1,19 @@
+Buchungstag;Valuta;Verwendungszweck;Betrag;Währung;Status
+02.04.2025;04.04.2025;Tonwerk Emsland GmbH Rechnung 834;312,35-;EUR;gebucht
+03.04.2025;03.04.2025;Tonwerk Emsland GmbH Rechnung 744;-558,34;EUR;gebucht
+05.04.2025;06.04.2025;Tonwerk Emsland GmbH Rechnung 352;-906,49;EUR;gebucht
+08.04.2025;10.04.2025;Töpferei Brügge Gutschrift 862;222,36-;EUR;gebucht
+10.04.2025;10.04.2025;Messe München Standgebühr 485;-630,51;EUR;gebucht
+11.04.2025;11.04.2025;Atelier Noor clay order 553;299,61;EUR;vorgemerkt
+12.04.2025;14.04.2025;Sönke Jürgens Workshop 121;892,19-;EUR;gebucht
+15.04.2025;16.04.2025;Glasuren Vogt, Köln 536;-314,87;EUR;gebucht
+18.04.2025;19.04.2025;Sönke Jürgens Workshop 626;-171,65;EUR;gebucht
+19.04.2025;19.04.2025;Tonwerk Emsland GmbH Rechnung 473;206,88-;EUR;gebucht
+20.04.2025;20.04.2025;Töpferei Brügge Gutschrift 881;-447,68;EUR;gebucht
+23.04.2025;23.04.2025;Glasuren Vogt, Köln 251;907,95;EUR;gebucht
+24.04.2025;24.04.2025;PARCELWING Zürich 661;328,76;EUR;gebucht
+26.04.2025;27.04.2025;Glasuren Vogt, Köln 363;116,11;EUR;gebucht
+28.04.2025;30.04.2025;Tonwerk Emsland GmbH Rechnung 485;-459,55;EUR;gebucht
+30.04.2025;30.04.2025;Atelier Noor clay order 948;468,74;EUR;vorgemerkt
+30.04.2025;30.04.2025;Interest / Zinsen 04;2,14;EUR;gebucht
+Saldo;;;2.482,09;EUR;

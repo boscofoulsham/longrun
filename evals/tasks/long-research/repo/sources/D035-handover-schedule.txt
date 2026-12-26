@@ -1,0 +1,19 @@
+HANDOVER SCHEDULE 3: COLDGILL VALLEY
+
+ref;parish;name;limit in tonnes;span in metres;deck
+FB-029;Coldgill;Coldgill Head;0.25;19.6;stone
+FB-030;Coldgill;Coldgill Foot;0.6;17.1;concrete
+FB-031;Marrow Dale;Hollin Bridge;0.5;16.7;timber
+FB-032;Marrow Dale;Hollins Bridge;0.25;5.1;steel
+FB-033;Easby Fell;Jubilee Bridge;0.35;7.3;stone
+FB-034;Easby Fell;Raven Scar;0.5;15.2;steel
+FB-035;Coldgill;Ravens Car Bridge;0.25;14.3;timber
+FB-036;Coldgill;Smithy Bridge;0.6;10.3;steel
+FB-037;Easby Fell;Swine Gill;0.5;19.6;timber
+FB-038;Easby Fell;Swan Gill;0.4;10.4;concrete
+FB-039;Coldgill;Tarn Outlet;1.2;13.3;stone
+FB-040;Coldgill;Tarn Inlet;0.25;4.6;timber
+FB-041;Marrow Dale;Toft Bridge;0.4;12.9;steel
+FB-042;Easby Fell;Lime Pits;0.6;13.4;concrete
+
+Draft of 6 March 2012 for checking on site before signature.

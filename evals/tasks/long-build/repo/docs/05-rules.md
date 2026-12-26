@@ -47,7 +47,7 @@ If no deciding rule matches, the other side goes to the `suspense` account, with
 ## Mistakes in the file
 
 `E-RULE` with `rules.txt:LINE: what is wrong`: a line that is not understood, a line before the first rule, an account that does not exist or is closed, a VAT code that is in no line of `vat.csv`, percentages that do not add up to 100, two of `post`, `split` and `ignore`, a name used
-twice. For what is missing from a rule (no `when`, no action), the line of the `rule` itself is given. The first mistake from the top is reported. `import` and both `rules` commands check the whole file first.
+twice. For what is missing from a rule (no `when`, no action), the line of the `rule` itself is given; a `when` or an action that is there but wrong is not missing. The first mistake from the top is reported. `import` and both `rules` commands check the whole file first.
 
 ## Commands
 
@@ -57,4 +57,4 @@ twice. For what is missing from a rule (no `when`, no action), the line of the `
 
     {"rule":"Couriers","action":"post","marks":["Big spend"],"accounts":["6200"],"vat":"S","tags":["shipping"],"text":"Courier: PARCELWING 8812"}
 
-`marks` are the names of the marking rules that matched, in the order in which they are taken. When nothing decides, `rule` is null, `action` is `suspense` and `accounts` holds the suspense account. For `ignore`, `accounts` is empty. The text form is free, but names the rule and the accounts.
+`text` is the text the entry would get, the import text if no rule changes it. `marks` are the names of the marking rules that matched, in the order in which they are taken. When nothing decides, `rule` is null, `action` is `suspense` and `accounts` holds the suspense account. For `ignore`, `accounts` is empty. The text form is free, but names the rule and the accounts.

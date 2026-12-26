@@ -1,0 +1,70 @@
+INSPECTION SHEETS  /  C. Whitlock  /  VERSION 2
+Typed up: 22 September 2022
+Reissued 3 October 2022. Version 2, in place of version 1, which had scores from the wrong sheet
+against some bridges.
+
+--- Stang Bridge [FB-044]
+visit      13.9.22
+scores     Deck 2, handrail 4, beams 2, bearings 1.
+span       8.10 m
+remarks    none
+
+--- Hagg Foot Bridge [FB-046]
+visit      13.9.22
+scores     Deck 2, handrail 1, beams 3, bearings 2.  (last time 3)
+deck       deck boards are timber, beams steel
+remarks    Somebody keeps leaving a padlock on the rail with initials on it.
+
+--- Hagg Wood Bridge [FB-047]
+Not inspected this time. The lane was shut for a burst main.
+
+--- Quarry Bridge [FB-048]
+visit      14.9.22
+scores     Beams 1, deck 1, bearings 1, handrail 4.
+deck       concrete planks underfoot, beams steel
+remarks    The step down at the south end is higher than it should be for older walkers.
+
+--- Quarry Bank [FB-049]
+visit      14.9.22
+scores     Beams 2, deck 2, bearings 2, handrail 2.  (last time 4)
+span       8.10 m and 12.00 m
+remarks    none
+
+--- Cote Bridge [FB-050]
+visit      14.9.22
+score      4
+remarks    Old bridge footings lie ten yards downstream, for anyone who confuses the two.
+
+--- Far Cote [FB-051]
+visit      15.9.22
+scores     Beams 2, deck 1, bearings 3, handrail 4.  (last time 5)
+remarks    none
+
+--- Near Cote [FB-052]
+visit      15.9.22
+score      5  (last time 1)
+remarks    The camera on the tree belongs to the otter group.
+
+--- Packhorse Bridge [FB-053]
+visit      15.9.22
+scores     Beams 2, deck 1, bearings 1, handrail 3.
+deck       deck is stone
+remarks    none
+
+--- Nun's Walk [FB-054]
+visit      17.9.22
+scores     Deck 2, handrail 1, beams 2, bearings 5.
+deck       steel chequer plate underfoot
+remarks    Silt has built up against one abutment.
+
+--- Lark Rigg Bridge [FB-074]
+visit      17.9.22
+score      4
+span       8.90 m
+remarks    The bed is bare rock here and will not scour. I would bring the load limit down to 200 kg if it were mine to say.
+
+--- Cuckoo Wood [FB-077]
+visit      17.9.22
+score      2
+span       about 8 m by eye
+remarks    A man with a drone was asked to stop.

@@ -1,0 +1,61 @@
+draft_id,verdict,problems
+AD-01,reject,cell
+AD-02,reject,marks voice
+AD-03,keep,
+AD-04,reject,never
+AD-05,reject,voice
+AD-06,reject,cell
+AD-07,reject,missing voice
+AD-08,reject,health
+AD-09,reject,never
+AD-10,reject,invented
+AD-11,reject,footnote
+AD-12,reject,claim
+AD-13,reject,price
+AD-14,reject,claim local
+AD-15,reject,length never
+AD-16,keep,
+AD-17,reject,claim
+AD-18,reject,length
+AD-19,keep,
+AD-20,keep,
+AD-21,reject,claim
+AD-22,keep,
+AD-23,keep,
+AD-24,reject,rival
+AD-25,reject,cell local price
+AD-26,reject,rival
+AD-27,reject,marks never
+AD-28,keep,
+AD-29,reject,invented
+AD-30,reject,cell
+AD-31,reject,invented
+AD-32,reject,never price
+AD-33,keep,
+AD-34,keep,
+AD-35,reject,local voice
+AD-36,reject,never
+AD-37,reject,claim
+AD-38,keep,
+AD-39,reject,search
+AD-40,reject,search
+AD-41,reject,local
+AD-42,reject,invented
+AD-43,keep,
+AD-44,keep,
+AD-45,keep,
+AD-46,reject,health
+AD-47,reject,price
+AD-48,reject,local
+AD-49,reject,search
+AD-50,reject,claim length
+AD-51,keep,
+AD-52,reject,missing
+AD-53,reject,local
+AD-54,reject,footnote
+AD-55,keep,
+AD-56,keep,
+AD-57,reject,never
+AD-58,reject,claim
+AD-59,reject,footnote length
+AD-60,reject,invented

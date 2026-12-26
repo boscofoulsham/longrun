@@ -1,0 +1,20 @@
+HANDOVER SCHEDULE 1: ASKERDALE VALLEY
+County footbridges passing to Fellwater Paths Trust on 2 April 2012. All open on that date.
+
+Ref      Name                     Parish          Deck       Span (m)   Limit (kg)
+FB-001   Mill Bridge              Thornby         concrete     11.2        500
+FB-002   Mill Beck Bridge         Thornby         timber        6.8        250
+FB-003   Millbeck Foot Bridge     Askerdale       timber       13.4        750
+FB-004   High Ford Bridge         Askerdale       stone         5.8        250
+FB-005   High Fold Bridge         Nether Askew    steel        10.9        500
+FB-006   Cringle Wath             Askerdale       steel         6.2        500
+FB-007   Parson's Plank           Nether Askew    stone        15.6        250
+FB-008   Stony Stoop Bridge       Thornby         steel        12.5       1000
+FB-009   Low Ford Bridge          Nether Askew    stone        16.7       1000
+FB-010   Gunner Gill Bridge       Askerdale       timber        5.8       1000
+FB-011   Sheepwash Bridge         Thornby         steel         4.4       1000
+FB-012   Sandal Holme Bridge      Nether Askew    stone         9.7       1000
+FB-013   Tenter Bridge            Askerdale       timber       16.1        750
+FB-014   Rakes Foot Bridge        Askerdale       timber       12.5       1000
+
+Signed for the County and for the Trust.

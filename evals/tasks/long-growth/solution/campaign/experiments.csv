@@ -1,0 +1,15 @@
+segment,channel,baseline_rate,target_rate,n_per_arm,audience_per_arm,verdict
+students,email,0.0091210,0.0109451,46798,17988,directional
+students,push,0.0059254,0.0082955,19702,12039,directional
+students,sms,0.0121766,0.0170473,9513,5195,directional
+parents,email,0.0143227,0.0171873,29628,43483,readable
+parents,push,0.0046604,0.0065245,25089,20806,directional
+parents,sms,0.0164188,0.0229863,7018,7692,readable
+solo,email,0.0164388,0.0197265,25753,32854,readable
+solo,push,0.0080678,0.0112949,14432,16749,readable
+solo,sms,0.0137469,0.0192456,8410,5983,directional
+batch,email,0.0246031,0.0295238,17048,15756,directional
+batch,push,0.0110338,0.0154473,10514,8882,directional
+batch,sms,0.0240445,0.0336624,4746,5204,readable
+lapsed,email,0.0048989,0.0066136,30520,50373,readable
+lapsed,sms,0.0061764,0.0083382,24170,9580,directional

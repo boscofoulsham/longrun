@@ -57,7 +57,19 @@ One row for each piece of copy, following `ops/calendar.md`, the blackout list, 
 
 One row for each a/b test in `ops/experiments.md`. Rates as fractions such as 0.0123, with at least five decimals.
 
-## 8. plan.md
+## 8. partners.csv
+
+`partner_id,decision,reason,region,segment,run_date,reach,cost_gbp`
+
+One row for each of the 30 threads in `partners/inbox/`, judged by `partners/rules.md`. `decision` is `accept` or `refuse`. For a refusal give the one-word reason and leave the last five columns empty. For an offer we accept, `reason` is empty and the rest is filled in. This money comes out of the reserve later, so it changes nothing in budget.csv or the calendar.
+
+## 9. agency_review.csv
+
+`draft_id,verdict,problems`
+
+One row for each of the 60 drafts in `agency/drafts.csv`, judged by `agency/review.md`. `verdict` is `keep` or `reject`. `problems` has every code that applies, separated by spaces, in any order, and is empty for a draft we keep. I will send this to the agency, so all of the problems, not the first one you see. The drafts we keep go in a drawer for November: they are not part of copy.csv.
+
+## 10. plan.md
 
 One page for me: 450 words at most, with these headings, in this order: `What I am asking for`, `Where the money goes`, `What people will see`, `When`, `What we will learn`, `Risks`, `Decisions for Ines`.
 
@@ -69,5 +81,6 @@ Somewhere in it I need these figures, and they must match the files:
 - how many of the claims we can use in each country
 - how many of the tests will give a readable answer, out of how many, and the name of every segment and channel pair that will not
 - the date of the first and of the last email
+- how many partner offers we accept and what they cost together, and how many of the agency drafts we keep
 
 Write it for somebody who has not read the other files.

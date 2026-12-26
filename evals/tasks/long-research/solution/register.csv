@@ -1,0 +1,89 @@
+ref,name,parish,deck,span_m,load_limit_kg,last_inspected,condition,inspection_doc,status,status_doc,spend_gbp
+FB-001,Mill Bridge,Thornby,concrete,11.4,400,2023-08-08,2,D006,open,D001,1427.00
+FB-002,Mill Beck Bridge,Thornby,timber,7.3,350,2023-08-08,3,D006,closed,D033,1152.75
+FB-003,Millbeck Foot Bridge,Askerdale,grp,13.0,750,2021-03-09,5,D031,open,D003,6924.00
+FB-004,High Ford Bridge,Askerdale,stone,6.1,250,2023-08-10,2,D006,open,D015,42.00
+FB-005,High Fold Bridge,Nether Askew,steel,11.4,450,2023-08-10,4,D006,open,D001,493.25
+FB-006,Cringle Wath,Askerdale,steel,6.4,500,2021-03-10,1,D031,open,D001,1753.25
+FB-007,Parson's Plank,Nether Askew,stone,15.0,250,2023-08-10,2,D006,open,D036,772.75
+FB-008,Stony Stoop Bridge,Thornby,steel,12.2,1000,2023-08-12,5,D006,closed,D006,164.00
+FB-009,Low Ford Bridge,Thornby,stone,16.9,1000,2023-08-12,4,D006,open,D001,337.50
+FB-010,Gunner Gill Bridge,Askerdale,timber,5.8,200,2023-08-12,2,D006,open,D001,73.00
+FB-011,Sheepwash Bridge,Thornby,steel,3.8,1000,2023-08-13,4,D006,open,D028,1207.00
+FB-012,Sandal Holme Bridge,Thornby,stone,9.7,1000,2023-08-13,4,D006,open,D001,900.00
+FB-014,Rakes Foot Bridge,Askerdale,timber,12.2,1000,2023-08-13,3,D006,closed,D070,510.00
+FB-015,Old Sheepwash Bridge,Brantwith,stone,5.8,510,2019-08-26,2,D066,open,D036,131.00
+FB-016,Brant Force Bridge,Brantwith,concrete,17.5,410,2021-10-12,3,D044,closed,D033,414.50
+FB-017,Brant Foss Bridge,Brantwith,steel,9.1,300,2024-02-13,4,D037,open,D049,452.75
+FB-018,Whinny Nab,Colby Moor,timber,6.8,760,2021-10-16,3,D044,open,D049,218.00
+FB-019,Lower Kiln Bridge,Skelding,grp,4.4,510,2021-10-13,3,D044,open,D015,5230.00
+FB-020,Kilngarth Lane Bridge,Skelding,timber,5.2,300,2021-10-16,2,D044,open,D049,0.00
+FB-021,Dub Bridge,Colby Moor,timber,8.0,600,2024-02-09,2,D037,closed,D023,5663.00
+FB-022,Dubbs Bridge,Brantwith,timber,19.8,510,2021-10-16,1,D044,open,D080,1308.25
+FB-023,Peat Road Bridge,Colby Moor,timber,20.9,250,2021-10-18,1,D044,open,D070,1136.25
+FB-024,Otter Holes,Skelding,timber,8.0,500,2024-02-12,4,D037,open,D049,4460.00
+FB-025,Chapel Stile Bridge,Brantwith,concrete,19.9,300,2019-08-23,4,D066,removed,D011,347.25
+FB-026,Chapel Steps Bridge,Colby Moor,timber,17.5,510,2021-10-12,5,D044,open,D049,655.00
+FB-027,Long Wood Bridge,Skelding,timber,20.3,300,2024-02-13,1,D037,open,D049,3950.00
+FB-029,Coldgill Head,Coldgill,stone,17.8,600,2021-05-28,5,D038,open,D020,155.00
+FB-030,Coldgill Foot,Coldgill,concrete,16.9,400,2021-05-29,3,D038,open,D074,1630.75
+FB-031,Hollin Bridge,Marrow Dale,concrete,16.7,500,,,,open,D028,873.75
+FB-032,Hollins Bridge,Marrow Dale,steel,4.7,250,2021-05-25,4,D038,open,D080,681.50
+FB-033,Hannah Lister Bridge,Easby Fell,stone,5.7,1000,2024-02-06,4,D037,open,D020,564.00
+FB-034,Raven Scar,Easby Fell,steel,14.6,500,2018-05-18,5,D004,transferred,D060,0.00
+FB-035,Ravens Car Bridge,Coldgill,timber,14.3,450,2021-05-25,4,D038,open,D036,294.00
+FB-036,Smithy Bridge,Marrow Dale,concrete,9.9,500,2024-02-12,4,D037,closed,D020,1031.55
+FB-037,Swine Gill,Easby Fell,timber,18.2,700,2021-05-27,3,D038,open,D074,1037.25
+FB-038,Swan Gill,Easby Fell,concrete,10.4,350,2021-05-27,3,D038,open,D074,744.00
+FB-039,Tarn Outlet,Coldgill,stone,13.3,250,2021-05-29,3,D038,open,D074,95.00
+FB-040,Tarn Inlet,Coldgill,timber,4.8,250,2021-05-28,5,D038,open,D074,851.50
+FB-041,Toft Bridge,Marrow Dale,timber,11.7,760,2024-02-06,1,D037,open,D028,95.00
+FB-042,Lime Pits,Easby Fell,concrete,13.0,300,2024-02-13,3,D037,open,D074,1213.00
+FB-043,Dunmarrow Weir Bridge,Dunmarrow,timber,12.2,300,2020-09-08,3,D061,transferred,D078,52.00
+FB-044,Stang Bridge,Stang,steel,8.1,1200,2022-09-13,2,D055,open,D028,980.00
+FB-045,Stang End,Stang,steel,14.5,750,,,,open,D020,1861.50
+FB-046,Hagg Foot Bridge,Hagg Side,timber,12.5,400,2022-09-13,3,D055,closed,D015,329.00
+FB-047,Hagg Wood Bridge,Hagg Side,timber,13.4,300,2014-08-22,3,D014,open,D073,1621.75
+FB-048,Quarry Bridge,Dunmarrow,concrete,15.4,750,2022-09-14,1,D055,closed,D042,651.25
+FB-049,Quarry Bank,Dunmarrow,timber,20.1,400,2022-09-14,2,D055,open,D073,3683.25
+FB-050,Cote Bridge,Stang,timber,19.8,550,2022-09-14,4,D055,open,D073,0.00
+FB-051,Far Cote,Stang,timber,11.1,500,2022-09-15,3,D055,open,D073,1641.75
+FB-052,Near Cote,Stang,concrete,10.3,250,2022-09-15,5,D055,open,D080,230.00
+FB-053,Packhorse Bridge,Dunmarrow,stone,16.4,350,2022-09-15,2,D055,open,D073,1693.00
+FB-054,Nun's Walk,Hagg Side,steel,12.3,300,2022-09-17,5,D055,open,D073,2561.00
+FB-055,Abbot's Walk,Hagg Side,timber,14.3,300,2014-08-25,4,D014,removed,D047,656.50
+FB-057,Eller Bank Bridge,Ellerby,concrete,8.7,510,2023-04-18,2,D058,open,D028,687.25
+FB-058,Eller Beck Bridge,Ellerby,timber,18.6,1000,2021-06-15,3,D009,open,D047,7726.00
+FB-059,Ings Bridge,Ings,stone,11.1,250,2021-06-15,4,D009,open,D056,2610.00
+FB-061,Moss Bridge,Moss Side,aluminium,5.5,300,2023-04-18,2,D058,open,D056,4778.15
+FB-062,Moss Side Bridge,Moss Side,timber,13.4,610,2019-10-17,3,D064,closed,D075,196.00
+FB-063,Willow Garth,Ings,timber,17.0,250,2019-10-17,4,D064,open,D020,446.00
+FB-064,Withy Garth,Moss Side,timber,15.1,410,2023-04-19,3,D058,open,D056,167.00
+FB-065,Old Halt Bridge,Ellerby,timber,14.5,1020,2023-04-19,4,D058,open,D047,860.00
+FB-066,Station Road Bridge,Ellerby,steel,20.3,600,2021-06-18,4,D009,open,D056,5008.50
+FB-067,Pump House,Moss Side,timber,5.7,1020,2023-04-19,4,D058,transferred,D018,0.00
+FB-068,Drovers' Bridge,Moss Side,aluminium,10.9,1500,2021-06-20,3,D009,open,D056,6071.00
+FB-069,Drove Road Bridge,Moss Side,steel,17.6,250,2023-04-20,4,D058,removed,D036,1436.50
+FB-071,Heron Sike Bridge,Ings,timber,7.9,300,2023-04-20,4,D058,open,D039,1297.00
+FB-072,School Path,Ellerby,concrete,5.8,900,2023-04-20,4,D058,open,D039,954.50
+FB-073,Larkrigg,Moss Side,aluminium,14.2,800,2023-04-22,4,D058,open,D028,112.00
+FB-074,Lark Rigg Bridge,Stang,timber,8.9,400,2022-09-17,4,D055,open,D075,1048.00
+FB-075,Weavers' Bridge,Ellerby,stone,6.9,750,2023-04-22,3,D058,open,D070,2729.00
+FB-076,Tannery,Ellerby,steel,18.0,500,2023-04-22,2,D058,closed,D070,2198.00
+FB-077,Cuckoo Wood,Dunmarrow,timber,8.5,350,2022-09-17,2,D055,open,D015,0.00
+FB-078,Viaduct Path,Ings,aluminium,21.6,1000,,,,open,D080,1340.00
+FB-079,Birk Hat,Coldgill,grp,12.4,400,2024-02-09,3,D037,open,D028,313.00
+FB-080,Birk Hatt Lane,Marrow Dale,timber,10.3,250,,,,open,D070,540.00
+FB-081,Wath Head,Upper Wath,timber,15.9,500,2023-06-13,2,D010,open,D057,0.00
+FB-082,Wath Foot Bridge,Wathby,timber,15.4,500,2023-06-13,2,D010,open,D057,460.00
+FB-083,Mill Lane Bridge,Wathby,timber,12.3,500,,,,open,D057,0.00
+FB-084,Cringle Wood,Upper Wath,concrete,6.5,1000,2024-02-12,3,D037,closed,D036,0.00
+FB-085,Peat Moss Bridge,Scarrow,stone,6.8,1000,2023-06-15,1,D010,closed,D070,0.00
+FB-086,Otter Bridge,Scarrow,timber,10.1,250,2024-02-09,3,D037,closed,D036,2985.00
+FB-087,Far Cote Bridge,Upper Wath,stone,16.5,500,,,,closed,D036,0.00
+FB-088,Swinegate Bridge,Wathby,stone,12.2,1000,,,,open,D036,0.00
+FB-089,Old Tannery Bridge,Wathby,timber,11.1,300,2023-06-18,3,D010,open,D057,0.00
+FB-090,Scarrow Bridge,Scarrow,timber,7.5,300,2023-06-18,1,D010,closed,D070,0.00
+FB-091,Scar Row,Scarrow,stone,4.9,300,2023-06-18,4,D010,open,D036,0.00
+FB-092,Kiln Wath,Upper Wath,steel,15.4,800,2023-06-19,3,D010,closed,D036,566.00
+FB-093,Drovers' Rest,Upper Wath,timber,6.4,300,2023-06-19,3,D010,open,D057,0.00

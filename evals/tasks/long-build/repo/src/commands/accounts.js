@@ -1,3 +1,4 @@
+import console from "node:console";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseCsv } from "../csv.js";

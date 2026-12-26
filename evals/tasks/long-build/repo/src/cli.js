@@ -1,3 +1,4 @@
+import console from "node:console";
 import accounts from "./commands/accounts.js";
 
 const commands = { accounts };
