@@ -34,7 +34,7 @@ export function plannerPrompt(i: { goal: string; type: string; job: JobType; bri
     `# Goal\n${i.goal.trim()}`,
     `# How to plan
 1. Read first. Open every file the goal names or depends on (brief, spec, data, the code to change, its tests, project instructions). What you miss, everyone misses.
-2. Write "done" next. Go through the goal and those files one requirement at a time, and group them into 3 to 7 lines, including limits, named edge cases and what must stay the same. If two sources conflict, say which you follow in assumptions.
+2. Write "done" next. Go through the goal and those files one requirement at a time, and group them into 3 to 7 lines, including limits, named edge cases and what must stay the same. If two sources conflict, say which you follow in assumptions. Never shrink the goal quietly: if part of it cannot be met, or you would drop it, put that part in \`left_out\` with the reason. A person decides about it.
 3. Then the steps.
 
 Rules for "done":
@@ -65,6 +65,7 @@ goal: the goal, word for word
 type: ${i.type}
 summary: two or three plain sentences for the person approving
 assumptions: []
+left_out: []              # parts of the goal this plan will not deliver, and why
 setup: ""                 # a command such as npm ci, only if a fresh checkout needs it and it would work there
 protect: []
 ${NODE_YAML}
@@ -117,6 +118,7 @@ export function builderPrompt(i: { plan: Plan; node: PlanNode; earlier: { id: st
     `You are building ${plan.nodes.length > 1 || i.earlier.length > 0 ? "one step of a job" : "a job"} in this checkout. Nobody can answer questions: make the sensible choice and say what you assumed.`,
     `# Goal\n${plan.goal}`,
     plan.assumptions.length > 0 && `Agreed assumptions:\n${plan.assumptions.map((a) => `- ${a}`).join("\n")}`,
+    !!plan.left_out?.length && `The owner agreed to leave this out:\n${plan.left_out.map((l) => `- ${l}`).join("\n")}`,
     `# Your step: ${node.title}\n${node.task.trim()}${node.writes.length > 0 ? `\nExpected to write: ${node.writes.join(", ")}` : ""}`,
     i.takeover !== null && `# You are taking over\nAnother model started this step and was stopped. Look at the state of the files first (git status, git diff), keep what is good and carry on from there.\n${fence("state it left", i.takeover)}`,
     i.feedback.trim() !== "" && `# What was wrong last time\nFind the cause before you change anything, and fix that.\n${fence("check results", i.feedback)}`,

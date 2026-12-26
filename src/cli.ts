@@ -34,7 +34,7 @@ Options
   --model <id>       the model that builds: auto, claude, codex, gemini, your own id, or id:model
   --checker <id>     the model that checks (default: another lab's, where possible)
   --type <name>      code, research, growth, document, or your own (default: worked out from the goal)
-  --yes              approve the plan without asking
+  --yes              approve the plan without asking, unless it leaves out part of the goal
   --background       keep running after this command returns
   --push             save the work and the run state to origin after every step
   --minutes, --tokens, --sessions <n>   budgets
@@ -162,7 +162,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     const before = engine.state();
-    if (command === "resume" && !before.approved && before.plan && !o.yes) {
+    if (command === "resume" && !before.approved && before.plan && (!o.yes || before.plan.left_out?.length)) {
       console.log(`${renderPlan(before.plan, [])}\nThis plan is not approved yet. Next: longrun approve ${log.id}`);
       return EXIT["needs_you"]!;
     }
@@ -171,9 +171,10 @@ async function main(argv: string[]): Promise<number> {
       const s = engine.state();
       const proposed = log.events().findLast((e) => e.kind === "plan.proposed");
       console.log(renderPlan(s.plan!, proposed?.kind === "plan.proposed" ? proposed.notes : []));
-      if (!o.yes && !(await askYes())) {
-        console.log(`\nNothing has been built. Next: longrun approve ${log.id}`);
-        return 0;
+      const less = Boolean(s.plan!.left_out?.length);
+      if ((!o.yes || less) && !(await askYes())) {
+        console.log(`\nNothing has been built.${o.yes ? " The plan leaves out part of the goal, and --yes does not agree to that for you." : ""} Next: longrun approve ${log.id}`);
+        return o.yes ? EXIT["needs_you"]! : 0;
       }
     }
     if (o.background) {

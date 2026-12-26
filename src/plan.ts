@@ -38,7 +38,7 @@ function quoteText(yaml: string): string {
         block = /^\s*-[ \t]+[|>]/.test(line) ? indentOf(line) : keyIndent;
         return line;
       }
-      const match = TEXT_LINE.exec(line) ?? (section === "assumptions" ? /^(\s*-)( )(\S.*)$/.exec(line) : null);
+      const match = TEXT_LINE.exec(line) ?? (section === "assumptions" || section === "left_out" ? /^(\s*-)( )(\S.*)$/.exec(line) : null);
       const next = lines[i + 1] ?? "";
       if (!match || (next.trim() !== "" && indentOf(next) > keyIndent)) return line; // a value that carries on below is left alone
       const [, lead = "", name = "", raw = ""] = match;
@@ -125,6 +125,7 @@ const PlanSchema = z.object({
   type: id,
   summary: text,
   assumptions: sentences,
+  left_out: sentences,
   setup: command,
   protect: strings,
   nodes: z.array(NodeSchema, "needs a list of steps"),
@@ -242,6 +243,7 @@ export function renderPlan(plan: Plan, notes: string[]): string {
     `Type: ${plan.type}`,
     "",
     plan.summary,
+    ...section("NOT INCLUDED, although the goal asks for it", (plan.left_out ?? []).map((l) => `  - ${l}`)),
     ...section("Steps", steps),
     ...section("Done when", plan.done.flatMap((d) => [`  - ${d.claim}`, d.run ? `     $ ${indent(d.run)}` : "     (a separate checker decides)"])),
     ...section("Assumed", plan.assumptions.map((a) => `  - ${a}`)),

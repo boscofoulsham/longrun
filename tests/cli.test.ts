@@ -107,6 +107,18 @@ it("never approves by itself, and never touches a folder just to look at it", as
   expect(longrun("approve").stderr).toMatch(/no run was started on this machine. Name the one/);
 });
 
+it("does not let --yes agree to a plan that leaves out part of the goal", () => {
+  writeFileSync(join(top, "model.cjs"), MODEL.replace('"nodes:"', '"left_out:", "  - the third file: nobody says what goes in it", "nodes:"').replace("while (!existsSync", "while (false && !existsSync"));
+  const r = longrun("Write three small files", "--yes");
+  expect(r.status, r.stderr).toBe(3);
+  expect(r.stdout).toMatch(/NOT INCLUDED[\s\S]*the third file: nobody says[\s\S]*--yes does not agree to that/);
+  const id = readdirSync(join(repo, ".longrun/runs"))[0]!;
+  expect(longrun("resume", id, "--yes").status).toBe(3);
+  expect(existsSync(join(top, "builds"))).toBe(false);
+  const done = longrun("approve", id);
+  expect(done.stdout, done.stderr).toMatch(/Done, except what the plan left out: the third file/);
+});
+
 it("keeps the flags given with the goal", () => {
   expect(longrun("Write two small files", "--sessions", "1").status).toBe(0);
   writeFileSync(join(top, "go"), "");

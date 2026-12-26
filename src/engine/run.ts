@@ -264,7 +264,7 @@ export class Engine {
     await this.add({ kind: "plan.proposed", plan, hash, notes });
     await log.writeFile("plan.md", renderPlan(plan, notes));
     await log.writeFile("plan.yaml", stringify(plan));
-    await this.live("needs_you", { question: `Approve the plan for: ${s.title}?`, options: [`longrun approve ${log.id}`, `longrun change ${log.id} "what to change"`, `longrun cancel ${log.id}`], url: null });
+    await this.live("needs_you", { question: `Approve the plan for: ${s.title}?${plan.left_out?.length ? ` It leaves out: ${plan.left_out.join("; ")}` : ""}`, options: [`longrun approve ${log.id}`, `longrun change ${log.id} "what to change"`, `longrun cancel ${log.id}`], url: null });
     if (config.push) await git.createBranch(s.branch, s.base).catch(() => undefined);
     await this.save();
     return plan;
@@ -391,7 +391,7 @@ export class Engine {
       if (lost.length > 0) {
         await this.finish("needs_you", `Every check passed, but a planned step failed and nothing replaced it: ${lost.map((n) => `${n.node.title} (${n.lastFailure ?? "no reason"})`).join("; ")}. Please look at branch ${s.branch}.`);
       } else if (unchecked.length === 0) {
-        await this.finish("done", `Done. All ${claims.length} checks passed. The work is on branch ${s.branch}.`);
+        await this.finish("done", `${s.plan?.left_out?.length ? `Done, except what the plan left out: ${s.plan.left_out.join("; ")}.` : "Done."} All ${claims.length} checks passed. The work is on branch ${s.branch}.`);
       } else {
         await this.finish("needs_you", `The work is built, but nothing independent checked: ${unchecked.map((c) => c.claim).join("; ")}. Please look at branch ${s.branch}.`);
       }

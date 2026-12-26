@@ -95,6 +95,7 @@ export interface Plan {
   type: string; // job type: code, research, growth, document, or the user's own
   summary: string; // plain English, for the person approving
   assumptions: string[];
+  left_out?: string[] | undefined; // what the goal asks for and this plan will not deliver; only a person can agree to it
   setup?: string | undefined; // shell command run once in each fresh checkout, for example "npm ci"
   protect: string[]; // globs builders may not change (for example existing tests); changes are undone
   nodes: PlanNode[];
