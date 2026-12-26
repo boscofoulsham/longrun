@@ -67,5 +67,6 @@ export function renderStatus(id: string, s: RunState, working?: boolean): string
   if (s.result) lines.push(`  ${s.result}`);
   if (s.status === "awaiting_approval") lines.push(`  next: longrun approve ${id}`);
   if (stopped) lines.push(`  nothing on this machine is working on it. Unless another machine is: longrun resume ${id}`);
-  return lines.join("\n");
+  // A run can come from somebody else's clone, so nothing in it may steer the terminal.
+  return lines.join("\n").replace(/[^\P{Cc}\n]/gu, "");
 }

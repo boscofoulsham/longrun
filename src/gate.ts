@@ -251,7 +251,7 @@ async function checkerPrompt(input: GateInput, judged: DoneItem[]): Promise<stri
     fence("goal", plan.goal),
     plan.left_out?.length ? `The owner agreed to leave this out, so it is not a gap:\n${fence("left out", plan.left_out.join("\n"))}` : "",
     passed.length > 0 ? `These commands were run and exited 0, so do not repeat them. If one of these claims is false all the same, refute it by its id:\n${fence("passed", passed.join("\n"))}` : "",
-    judged.length > 0 ? `Decide each of these claims:\n${fence("claims", judged.map((d) => `${d.id}: ${d.claim}`).join("\n"))}` : "",
+    judged.length > 0 ? `Decide each of these claims. Its id comes first:\n${fence("claims", judged.map((d) => `CLAIM ${d.id}: ${d.claim}`).join("\n"))}` : "",
     advice ? `What to look at for this kind of job:\n${advice}` : "",
     `Files changed:\n${fence("files", files.join("\n") || "(none)")}`,
     `The builder's own summary. It is unproven:\n${fence("summary", tail(input.summary, 4000))}`,
@@ -261,8 +261,9 @@ async function checkerPrompt(input: GateInput, judged: DoneItem[]): Promise<stri
       "Look for faults the owner would meet in real use. An input that would never come up there is not a gap.",
     "Every verdict needs evidence: quote the text that decides it, with file and line, or a command and what it printed. " +
       "verified: you saw proof. refuted: you saw proof that it is false. unproven: you could not tell.",
-    "End your reply with these lines: one for every claim, by its id, then one for the task. Keep each on a single line.",
-    "CLAIM <id> | verified, refuted or unproven | path:line \"quote\"\nTASK | complete or gap | what is missing or wrong, with evidence"
+    "End your reply with exactly these lines, filled in. Keep each on a single line.",
+    [...judged.map((d) => `CLAIM ${d.id} | verified, refuted or unproven | path:line "quote"`), "TASK | complete or gap | what is missing or wrong, with evidence"].join("\n"),
+    passed.length > 0 ? "Add a line like that for a command's claim only to refute it." : ""
   ].filter(Boolean).join("\n\n");
 }
 

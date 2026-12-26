@@ -344,6 +344,19 @@ describe("engine", () => {
     expect(foldEvents(events).limited.size).toBe(0);
   });
 
+  it("tells the next builder when a protected path was undone", async () => {
+    const told: string[] = [];
+    const { make } = await setup(async (_r, req) => {
+      if (req.role === "planner") return say(yaml(ONE, undefined, "protect: [\"tests/**\"]\n"));
+      told.push(req.prompt);
+      if (told.length > 1) return put(req, "a.txt", "hello\n");
+      await mkdir(join(req.cwd, "tests"));
+      return put(req, "tests/new.txt", "x\n");
+    });
+    expect((await go(await make())).status).toBe("done");
+    expect(told[1]).toMatch(/undid changes to tests\/new\.txt/);
+  });
+
   it("says so when git ignores what was made", async () => {
     await writeFile(join(dir, ".gitignore"), "out/\n");
     let told = "";

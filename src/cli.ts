@@ -174,7 +174,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     const before = engine.state();
-    if (command === "resume" && !before.approved && before.plan && (!o.yes || before.plan.left_out?.length)) {
+    if (command === "resume" && !before.approved && before.status !== "cancelled" && before.plan && (!o.yes || before.plan.left_out?.length)) {
       console.log(`${renderPlan(before.plan, [])}\nThis plan is not approved yet. Next: longrun approve ${log.id}`);
       return EXIT["needs_you"]!;
     }

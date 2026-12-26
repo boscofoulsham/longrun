@@ -543,6 +543,7 @@ export class Engine {
       result = { ...result, text: `Stopped early (${reason}). The files hold what was finished.` };
     }
     let said = parseOutcome(result.text);
+    if (undone.length > 0) said = { ...said, summary: `${said.summary}\nlongrun: undid changes to ${undone.slice(0, 5).join(", ")}, because the plan protects them. Put new files somewhere else.` };
     const files = await git.changed(dir);
     const lost = (await git.ignored(dir)).filter((p) => !ignored.has(p)).slice(0, 5);
     if (lost.length > 0) {

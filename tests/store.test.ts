@@ -297,6 +297,11 @@ describe("checkpoint", () => {
     sh(root, "init", "-q", "--bare", origin);
     sh(dir, "remote", "add", "origin", origin);
     const fake = "AKIA" + "ABCDEFGHIJKLMNOP";
+    // Settings that change or hide a diff must not hide the key.
+    sh(dir, "config", "color.ui", "always");
+    put(dir, ".gitattributes", "* -diff\n");
+    sh(dir, "add", ".gitattributes");
+    sh(dir, "commit", "-qm", "attributes");
     const base = await git.head();
     await git.createBranch("longrun/x", base);
     const wt = join(dir, ".longrun", "wt");
@@ -318,4 +323,20 @@ describe("checkpoint", () => {
     expect(await checkpoint(git, log, false, "longrun/x")).toMatch(/secret/);
     expect(await git.head(`longrun-state/${log.id}`)).toBe(saved);
   });
+});
+
+it("scans the person's own unpushed commits before sending them", async () => {
+  const { dir, git } = await repo();
+  const origin = join(root, `origin${n++}.git`);
+  sh(root, "init", "-q", "--bare", origin);
+  sh(dir, "remote", "add", "origin", origin);
+  put(dir, "wip", "AKIA" + "ABCDEFGHIJKLMNOP");
+  sh(dir, "add", "wip");
+  sh(dir, "commit", "-qm", "wip");
+  const base = await git.head();
+  await git.createBranch("longrun/y", base);
+  const log = await RunLog.create(dir, "20260101-0000-dddd");
+  await log.append(created(base));
+  expect(await checkpoint(git, log, true, "longrun/y")).toMatch(/nothing was pushed/);
+  expect(sh(origin, "branch", "--list")).toBe("");
 });

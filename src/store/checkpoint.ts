@@ -17,7 +17,8 @@ async function commitState(git: Git, log: RunLog): Promise<string | null> {
   const files: { path: string; data: Buffer }[] = [];
   for (const path of TRAVELS) {
     const data = await readFile(join(log.dir, path)).catch(() => null);
-    if (!data) continue;
+    // The id of a run kept in local files means nothing on another machine.
+    if (!data || (path === "live.json" && data.includes('"local-'))) continue;
     if (SECRET.test(data.toString("utf8"))) return `the run state was not saved to git: ${path} looks as if it holds a secret`;
     files.push({ path, data });
   }
@@ -40,11 +41,10 @@ async function pushBoth(git: Git, log: RunLog, branch: string): Promise<string |
   const refs = [stateRef(log.id)];
   const kept = (await git.text(["for-each-ref", "--format=%(refname:lstrip=2)", `refs/heads/${branch}-*`])).split("\n").filter(Boolean);
   let warning: string | null = null;
-  const base = log.events().find((e) => e.kind === "run.created")?.base;
   for (const name of [branch, ...kept]) {
     if (!(await git.branchExists(name))) continue;
-    const range = base ? `${base}..refs/heads/${name}` : `refs/heads/${name}`;
-    const added = (await git.text(["log", "-p", "-m", "--no-ext-diff", "--no-textconv", "--format=", range])).split("\n").filter((l) => l.startsWith("+"));
+    // Everything the push would send, which can include the person's own commits from before the run.
+    const added = (await git.text(["log", "-p", "-m", "--text", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", `refs/heads/${name}`, "--not", "--remotes=origin"])).split("\n").filter((l) => l.startsWith("+"));
     const secret = SECRET.test(added.join("\n"));
     // Without the work, the state would tell another machine that steps are done whose files it does not have.
     if (secret && name === branch) return `nothing was pushed: a commit on ${name} looks as if it holds a secret`;
