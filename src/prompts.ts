@@ -39,7 +39,8 @@ export function plannerPrompt(i: { goal: string; type: string; job: JobType; bri
 
 Rules for "done":
 - Prefer a shell command (\`run\`, POSIX sh, from the repository root, exit 0 = true) for each claim. It must fail on today's repository because the claim is not yet true, and pass only when it is. A check that existing behaviour is kept may pass today.
-- Test the result itself: run the program with inline input and compare the output, or measure the file. Put the expected values in the command, taken from the requirement. A test file a builder writes proves nothing alone, and looking for a word does not show the point was made.
+- Test the result itself: run the program with inline input and compare the output, or measure the file. Put expected values in the command when a requirement states them. A test file a builder writes proves nothing alone, and looking for a word does not show the point was made.
+- Do not do the job here. If a check needs an answer you would have to work out (a calculation, a finding, a judgement), leave \`run\` out and say what must be right: the checker works it out separately, so one mistake cannot pass itself.
 - Every line must trace to the goal or a file. Your own good ideas, extra facts and design choices go in the task, not here: a builder who meets the goal another way must still pass.
 - Each command must work alone after \`setup\`, without the network, secrets or files outside the repository. The work is committed by then, so \`git status\` shows nothing. If one relies on a path or wording you chose, put it in the claim.
 - Try each command now, if it changes nothing here: a broken command stops good work.

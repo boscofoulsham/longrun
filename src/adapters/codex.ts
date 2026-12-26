@@ -41,7 +41,7 @@ export const codex: Adapter = {
     const bin = ref.bin ?? "codex";
     if (!findBinary(bin)) return { ok: false, reason: `${bin} is not installed.` };
     // A local model server needs no sign-in.
-    if (ref.args?.some((a) => a === "--oss" || a.startsWith("--local-provider"))) return { ok: true, reason: `${bin} uses a local provider.` };
+    if (ref.args?.some((a) => a === "--oss" || a.startsWith("--local-provider") || /^model_providers?[.=]/.test(a))) return { ok: true, reason: `${bin} uses the provider set in args.` };
     if (apiKeysAllowed() && (process.env["CODEX_API_KEY"] || process.env["OPENAI_API_KEY"])) return { ok: true, reason: `${bin} has an API key.` };
     const proc = await probe([bin, "login", "status"], env(ref));
     return proc.code === 0 ? { ok: true, reason: `${bin} is signed in.` } : { ok: false, reason: `${bin} is not signed in (try "codex login --device-auth").` };

@@ -1,0 +1,325 @@
+snapshot,country,area,segment,channel,opted_in,suppressed
+2027-08-20,ca,Quebec,batch,push,619,31
+2027-08-20,ie,Leinster,parents,push,3611,64
+2027-08-20,uk,Scotland,students,sms,807,15
+2027-08-20,ca,Ontario,solo,email,9259,362
+2027-06-30,uk,Wales,lapsed,sms,873,42
+2027-06-30,uk,Wales,parents,sms,703,30
+2027-06-30,uk,England,batch,sms,5256,248
+2027-08-20,ca,British Columbia,batch,push,967,46
+2027-08-20,ie,Ulster,students,email,335,7
+2027-06-30,uk,Wales,parents,push,1521,40
+2027-08-20,ca,British Columbia,batch,email,1807,77
+2027-06-30,uk,Northern Ireland,students,email,649,16
+2027-08-20,uk,England,batch,sms,5730,107
+2027-08-20,ie,Munster,parents,sms,849,18
+2027-08-20,ie,Connacht,solo,sms,290,6
+2027-08-20,ie,Munster,solo,email,2571,142
+2027-08-20,ca,Alberta,students,push,1090,38
+2027-06-30,uk,Wales,batch,email,1214,53
+2027-08-20,ie,Connacht,batch,email,584,11
+2027-06-30,ie,Connacht,students,push,379,16
+2027-06-30,ie,Connacht,parents,email,1299,64
+2027-06-30,ie,Munster,solo,sms,571,8
+2027-08-20,ie,Leinster,parents,email,7186,109
+2027-06-30,uk,Wales,solo,email,2296,95
+2027-06-30,uk,England,solo,push,17079,254
+2027-06-30,uk,Scotland,batch,push,940,16
+2027-06-30,ie,Munster,lapsed,email,3614,90
+2027-08-20,ie,Munster,students,email,1422,57
+2027-06-30,ca,Ontario,parents,push,5625,82
+2027-06-30,ie,Connacht,solo,push,557,23
+2027-06-30,ie,Munster,batch,push,651,10
+2027-08-20,ie,Leinster,batch,sms,872,27
+2027-06-30,ca,Alberta,solo,email,2491,68
+2027-08-20,ie,Ulster,students,push,210,9
+2027-08-20,ie,Munster,lapsed,email,4028,183
+2027-08-20,uk,Wales,students,push,960,40
+2027-08-20,ca,Quebec,parents,email,2699,54
+2027-08-20,uk,Scotland,parents,sms,1179,65
+2027-08-20,ca,British Columbia,parents,email,5110,87
+2027-08-20,uk,Northern Ireland,solo,sms,330,15
+2027-08-20,ie,Ulster,batch,sms,89,4
+2027-08-20,ca,Atlantic provinces,solo,push,830,37
+2027-08-20,ie,Munster,students,push,940,26
+2027-06-30,ca,Quebec,batch,email,1010,54
+2027-06-30,ca,Quebec,parents,push,1359,37
+2027-08-20,ie,Leinster,lapsed,email,8489,124
+2027-08-20,ca,Quebec,batch,email,1019,44
+2027-08-20,uk,Northern Ireland,lapsed,email,2187,94
+2027-06-30,ca,Alberta,lapsed,email,4036,119
+2027-08-20,ca,British Columbia,lapsed,email,5768,177
+2027-08-20,uk,Wales,solo,sms,660,21
+2027-06-30,uk,Wales,students,sms,487,12
+2027-08-20,ca,Quebec,batch,sms,344,15
+2027-06-30,uk,Scotland,lapsed,email,5553,158
+2027-06-30,uk,Scotland,parents,push,2391,84
+2027-08-20,ca,Ontario,batch,sms,1509,75
+2027-06-30,ie,Ulster,batch,email,254,5
+2027-08-20,ca,Atlantic provinces,batch,email,733,30
+2027-06-30,uk,Scotland,students,email,2048,45
+2027-08-20,ca,Alberta,batch,push,781,32
+2027-08-20,ie,Leinster,lapsed,sms,1999,111
+2027-08-20,ca,Atlantic provinces,batch,sms,242,12
+2027-06-30,ca,British Columbia,solo,push,1655,88
+2027-06-30,uk,England,lapsed,email,48740,994
+2027-08-20,uk,Northern Ireland,students,sms,261,5
+2027-06-30,ie,Ulster,parents,email,686,10
+2027-06-30,ca,Atlantic provinces,batch,email,721,14
+2027-08-20,ca,Alberta,students,email,1529,57
+2027-06-30,ie,Munster,students,sms,481,16
+2027-08-20,uk,England,parents,sms,11433,561
+2027-06-30,uk,Wales,students,email,1328,32
+2027-08-20,ca,Ontario,students,push,3359,95
+2027-06-30,ie,Ulster,students,email,278,6
+2027-08-20,ie,Connacht,parents,email,1586,48
+2027-08-20,ie,Connacht,students,push,420,21
+2027-06-30,uk,Scotland,parents,email,4713,177
+2027-08-20,ca,Alberta,batch,email,1303,70
+2027-06-30,ca,Alberta,parents,email,3046,93
+2027-06-30,ie,Leinster,students,email,2492,39
+2027-08-20,ca,Atlantic provinces,batch,push,427,18
+2027-06-30,uk,England,students,email,17332,529
+2027-06-30,ie,Connacht,solo,email,1073,36
+2027-06-30,ie,Connacht,lapsed,sms,402,14
+2027-08-20,ie,Leinster,students,sms,1110,51
+2027-06-30,uk,Scotland,parents,sms,1069,47
+2027-08-20,uk,Northern Ireland,solo,email,1354,60
+2027-06-30,ca,Alberta,batch,sms,413,15
+2027-06-30,ie,Munster,parents,push,1534,54
+2027-08-20,ie,Munster,batch,sms,421,13
+2027-06-30,ca,Quebec,solo,email,1941,49
+2027-08-20,ca,British Columbia,students,email,2096,102
+2027-06-30,ie,Connacht,students,sms,207,11
+2027-08-20,ie,Leinster,solo,push,2846,95
+2027-06-30,uk,Wales,solo,sms,535,27
+2027-08-20,ie,Ulster,batch,email,272,5
+2027-08-20,ie,Ulster,parents,email,782,38
+2027-06-30,ie,Connacht,students,email,571,28
+2027-06-30,ca,British Columbia,batch,email,1653,27
+2027-08-20,ie,Connacht,batch,push,295,7
+2027-06-30,uk,Northern Ireland,parents,sms,360,8
+2027-06-30,ie,Connacht,lapsed,email,1573,53
+2027-08-20,ca,Alberta,lapsed,email,4514,227
+2027-08-20,ca,Ontario,lapsed,email,14845,524
+2027-08-20,uk,Scotland,batch,push,1044,26
+2027-06-30,uk,England,lapsed,sms,12433,223
+2027-08-20,ie,Ulster,lapsed,sms,236,7
+2027-06-30,uk,Wales,students,push,891,33
+2027-08-20,uk,Northern Ireland,parents,sms,417,19
+2027-08-20,ie,Munster,lapsed,sms,1059,34
+2027-06-30,uk,Wales,batch,push,646,33
+2027-06-30,ca,Ontario,solo,email,8062,450
+2027-06-30,ca,Ontario,students,email,4406,143
+2027-08-20,ie,Connacht,parents,sms,367,20
+2027-08-20,ca,Atlantic provinces,students,push,571,11
+2027-08-20,ca,Alberta,parents,push,1723,90
+2027-06-30,uk,Wales,lapsed,email,3777,179
+2027-08-20,ie,Connacht,lapsed,sms,440,10
+2027-08-20,uk,England,students,sms,7699,237
+2027-08-20,ca,Quebec,solo,email,2064,50
+2027-06-30,ca,Ontario,batch,email,4317,91
+2027-08-20,ca,Quebec,students,email,1195,62
+2027-08-20,ie,Leinster,students,push,1986,35
+2027-06-30,ie,Munster,solo,email,2421,104
+2027-06-30,ie,Leinster,solo,email,4573,215
+2027-06-30,uk,Scotland,solo,sms,842,39
+2027-08-20,uk,England,solo,email,37311,1086
+2027-06-30,ca,Quebec,students,email,1056,55
+2027-08-20,uk,Wales,students,sms,522,22
+2027-08-20,ca,Atlantic provinces,lapsed,email,2570,75
+2027-08-20,uk,Scotland,parents,push,2738,133
+2027-08-20,ca,Ontario,students,email,4989,95
+2027-06-30,ie,Leinster,parents,push,3130,124
+2027-06-30,ca,Atlantic provinces,parents,push,986,14
+2027-06-30,uk,England,batch,email,15191,746
+2027-08-20,uk,Northern Ireland,lapsed,sms,486,10
+2027-06-30,ie,Munster,parents,email,3157,90
+2027-06-30,ie,Leinster,students,push,1812,99
+2027-08-20,uk,Scotland,lapsed,sms,1468,38
+2027-08-20,ca,Quebec,parents,push,1363,28
+2027-06-30,ie,Ulster,batch,sms,81,3
+2027-08-20,ca,Ontario,parents,email,11838,333
+2027-08-20,uk,Wales,batch,sms,412,16
+2027-06-30,ie,Munster,parents,sms,694,16
+2027-06-30,ie,Leinster,batch,email,2355,114
+2027-08-20,ca,British Columbia,solo,email,3536,114
+2027-06-30,ca,British Columbia,batch,sms,515,25
+2027-06-30,ca,British Columbia,batch,push,916,43
+2027-08-20,uk,Wales,parents,sms,837,30
+2027-06-30,ca,Ontario,batch,sms,1324,35
+2027-06-30,ie,Ulster,solo,email,480,15
+2027-06-30,uk,Northern Ireland,parents,email,1572,76
+2027-06-30,ca,Atlantic provinces,batch,push,369,15
+2027-08-20,ca,British Columbia,batch,sms,604,29
+2027-06-30,uk,England,students,push,11576,181
+2027-06-30,ie,Connacht,batch,email,540,13
+2027-08-20,ca,Atlantic provinces,solo,email,1569,77
+2027-08-20,uk,England,students,email,20048,600
+2027-06-30,ie,Leinster,lapsed,email,7358,217
+2027-06-30,uk,Northern Ireland,solo,sms,291,10
+2027-06-30,ca,Alberta,batch,push,696,39
+2027-06-30,ca,Alberta,solo,push,1268,40
+2027-08-20,uk,Wales,parents,push,1783,67
+2027-06-30,uk,Wales,batch,sms,377,19
+2027-06-30,ie,Ulster,solo,sms,119,5
+2027-08-20,ie,Munster,parents,push,1704,48
+2027-08-20,uk,Northern Ireland,batch,push,339,15
+2027-06-30,uk,Northern Ireland,solo,push,588,10
+2027-06-30,uk,Northern Ireland,lapsed,sms,478,17
+2027-08-20,uk,England,solo,push,18195,783
+2027-08-20,uk,Northern Ireland,batch,email,643,23
+2027-08-20,uk,Wales,students,email,1360,40
+2027-06-30,ca,Quebec,parents,email,2594,59
+2027-06-30,uk,Scotland,solo,push,1859,27
+2027-06-30,ca,Alberta,parents,push,1705,70
+2027-06-30,ie,Leinster,batch,push,1323,67
+2027-06-30,ca,Atlantic provinces,students,push,527,12
+2027-06-30,ca,Ontario,solo,push,4309,144
+2027-08-20,uk,England,solo,sms,8709,165
+2027-06-30,ca,Quebec,batch,push,545,29
+2027-06-30,uk,England,parents,sms,10290,177
+2027-08-20,ca,Atlantic provinces,parents,push,1026,55
+2027-06-30,uk,England,parents,push,20154,1128
+2027-06-30,ie,Leinster,batch,sms,778,42
+2027-06-30,ie,Connacht,parents,push,677,34
+2027-06-30,ca,Ontario,lapsed,email,14077,472
+2027-08-20,uk,England,students,push,13468,680
+2027-06-30,ca,Quebec,students,push,720,40
+2027-08-20,ca,Ontario,batch,email,4657,75
+2027-06-30,ie,Ulster,lapsed,sms,202,11
+2027-06-30,ca,Alberta,students,email,1402,51
+2027-08-20,ca,Alberta,solo,push,1388,29
+2027-08-20,ca,Quebec,solo,push,1082,57
+2027-06-30,ie,Ulster,students,sms,106,6
+2027-06-30,ie,Munster,batch,sms,386,10
+2027-08-20,uk,England,lapsed,email,54588,2489
+2027-06-30,uk,Northern Ireland,students,sms,253,7
+2027-06-30,ca,Quebec,solo,push,954,30
+2027-08-20,uk,Wales,lapsed,sms,1020,56
+2027-08-20,ie,Leinster,solo,sms,1237,57
+2027-08-20,ca,British Columbia,students,push,1351,57
+2027-06-30,uk,England,solo,sms,7290,251
+2027-08-20,uk,Scotland,batch,email,1895,68
+2027-06-30,ca,British Columbia,students,push,1213,49
+2027-06-30,ie,Leinster,solo,push,2585,144
+2027-08-20,ca,British Columbia,parents,push,2351,88
+2027-06-30,uk,Wales,parents,email,3042,138
+2027-06-30,uk,Scotland,students,push,1311,26
+2027-08-20,uk,England,parents,email,49514,2390
+2027-06-30,ca,Alberta,batch,email,1252,19
+2027-06-30,ca,British Columbia,students,email,1789,56
+2027-06-30,ca,Atlantic provinces,parents,email,1804,99
+2027-06-30,uk,Northern Ireland,batch,push,326,16
+2027-06-30,uk,Northern Ireland,solo,email,1165,63
+2027-08-20,ca,British Columbia,solo,push,2025,40
+2027-08-20,ie,Munster,batch,email,1215,49
+2027-06-30,ie,Ulster,students,push,192,7
+2027-08-20,uk,Northern Ireland,parents,push,851,20
+2027-06-30,uk,Wales,solo,push,1231,65
+2027-06-30,uk,Scotland,lapsed,sms,1429,29
+2027-06-30,ie,Leinster,students,sms,1015,34
+2027-08-20,uk,England,lapsed,sms,13972,243
+2027-08-20,ie,Leinster,students,email,2828,117
+2027-08-20,uk,England,batch,push,9945,385
+2027-08-20,ie,Leinster,batch,push,1389,22
+2027-08-20,uk,Wales,parents,email,3389,142
+2027-08-20,ca,Quebec,lapsed,email,3420,79
+2027-08-20,ie,Connacht,students,email,648,16
+2027-08-20,uk,Wales,batch,push,735,33
+2027-06-30,ie,Connacht,solo,sms,248,11
+2027-06-30,ca,Atlantic provinces,batch,sms,236,11
+2027-06-30,ca,Alberta,students,push,972,29
+2027-08-20,uk,Wales,batch,email,1277,20
+2027-06-30,ca,Quebec,lapsed,email,3036,61
+2027-08-20,ie,Ulster,solo,sms,132,4
+2027-08-20,ie,Ulster,lapsed,email,956,53
+2027-08-20,ca,Alberta,solo,email,2632,139
+2027-06-30,uk,Northern Ireland,batch,sms,196,8
+2027-08-20,uk,England,parents,push,22550,1079
+2027-08-20,ca,Atlantic provinces,students,email,857,23
+2027-08-20,uk,England,batch,email,17127,330
+2027-08-20,ie,Ulster,parents,sms,193,11
+2027-06-30,ie,Munster,batch,email,1120,32
+2027-08-20,uk,Scotland,solo,email,3833,187
+2027-08-20,uk,Wales,solo,email,2445,64
+2027-08-20,ca,Ontario,batch,push,2636,94
+2027-06-30,uk,Scotland,students,sms,748,11
+2027-06-30,ca,Ontario,parents,email,11112,570
+2027-06-30,ca,Ontario,students,push,3212,131
+2027-06-30,ie,Ulster,lapsed,email,864,28
+2027-08-20,ie,Connacht,lapsed,email,1744,67
+2027-08-20,ie,Ulster,solo,email,549,20
+2027-06-30,ie,Ulster,batch,push,140,3
+2027-08-20,uk,Northern Ireland,students,email,698,23
+2027-08-20,ie,Connacht,parents,push,741,31
+2027-06-30,uk,Scotland,batch,sms,535,17
+2027-08-20,ie,Ulster,batch,push,150,6
+2027-08-20,uk,Scotland,lapsed,email,6538,354
+2027-06-30,ie,Leinster,parents,email,6522,267
+2027-08-20,ie,Munster,parents,email,3370,141
+2027-06-30,uk,Scotland,solo,email,3610,61
+2027-08-20,ie,Connacht,solo,email,1190,62
+2027-06-30,ca,Atlantic provinces,solo,push,689,21
+2027-08-20,ie,Connacht,batch,sms,185,7
+2027-08-20,ie,Ulster,parents,push,404,14
+2027-06-30,ie,Leinster,lapsed,sms,1814,32
+2027-08-20,uk,Scotland,solo,push,2082,105
+2027-08-20,uk,Northern Ireland,students,push,492,23
+2027-08-20,ca,Quebec,students,push,853,39
+2027-06-30,uk,Scotland,batch,email,1782,27
+2027-08-20,ca,Ontario,solo,push,4907,182
+2027-08-20,ie,Leinster,solo,email,5416,183
+2027-08-20,ie,Munster,solo,push,1416,61
+2027-06-30,uk,Northern Ireland,lapsed,email,1909,91
+2027-06-30,ie,Ulster,parents,push,324,11
+2027-06-30,uk,England,parents,email,43057,1282
+2027-06-30,ie,Munster,lapsed,sms,936,31
+2027-06-30,uk,England,students,sms,6636,225
+2027-08-20,uk,Scotland,students,push,1562,25
+2027-06-30,ca,Atlantic provinces,solo,email,1470,46
+2027-06-30,uk,Northern Ireland,parents,push,758,12
+2027-06-30,ca,British Columbia,parents,email,4318,171
+2027-06-30,ca,Ontario,batch,push,2233,67
+2027-08-20,ie,Connacht,students,sms,224,4
+2027-08-20,uk,Scotland,solo,sms,931,48
+2027-08-20,ca,Alberta,parents,email,3448,186
+2027-08-20,uk,Scotland,parents,email,5260,251
+2027-06-30,ca,Quebec,batch,sms,315,10
+2027-06-30,ie,Connacht,batch,push,265,11
+2027-06-30,ca,Atlantic provinces,lapsed,email,2244,76
+2027-06-30,ie,Munster,students,push,870,42
+2027-08-20,ie,Ulster,students,sms,112,6
+2027-06-30,ie,Munster,solo,push,1166,45
+2027-06-30,uk,England,solo,email,32685,1655
+2027-08-20,ie,Ulster,solo,push,297,5
+2027-08-20,uk,Scotland,batch,sms,611,28
+2027-08-20,ie,Leinster,batch,email,2458,38
+2027-08-20,ca,Atlantic provinces,parents,email,2131,114
+2027-06-30,ie,Leinster,parents,sms,1484,74
+2027-06-30,ie,Ulster,parents,sms,163,6
+2027-08-20,ie,Leinster,parents,sms,1701,56
+2027-08-20,uk,Wales,solo,push,1420,21
+2027-06-30,uk,England,batch,push,9143,432
+2027-08-20,uk,Northern Ireland,parents,email,1799,29
+2027-08-20,uk,Scotland,students,email,2256,58
+2027-06-30,ie,Munster,students,email,1240,64
+2027-08-20,uk,Northern Ireland,batch,sms,209,7
+2027-06-30,ie,Connacht,parents,sms,328,17
+2027-06-30,ca,Atlantic provinces,students,email,807,22
+2027-06-30,ca,British Columbia,parents,push,2241,118
+2027-08-20,ie,Munster,solo,sms,651,25
+2027-06-30,ie,Connacht,batch,sms,169,7
+2027-08-20,ie,Munster,students,sms,553,8
+2027-06-30,ie,Ulster,solo,push,271,5
+2027-06-30,uk,Northern Ireland,batch,email,562,31
+2027-06-30,ca,British Columbia,solo,email,3403,139
+2027-08-20,ca,Alberta,batch,sms,420,21
+2027-08-20,ie,Connacht,solo,push,611,16
+2027-08-20,uk,Northern Ireland,solo,push,637,15
+2027-08-20,ie,Munster,batch,push,714,34
+2027-06-30,ca,British Columbia,lapsed,email,5661,242
+2027-08-20,ca,Ontario,parents,push,6234,219
+2027-06-30,ie,Leinster,solo,sms,1082,42
+2027-06-30,uk,Northern Ireland,students,push,452,11
+2027-08-20,uk,Wales,lapsed,email,4374,182

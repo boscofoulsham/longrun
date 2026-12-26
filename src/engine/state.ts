@@ -66,7 +66,8 @@ function apply(s: RunState, e: RunEvent): void {
         s.result = null;
         for (const n of s.nodes.values()) if (n.status === "failed") Object.assign(n, { status: "pending", attempts: 0 });
       }
-      for (const n of s.nodes.values()) if (n.status === "running") n.status = "pending";
+      // Being cut off is not the step's fault, so it does not use up one of its tries.
+      for (const n of s.nodes.values()) if (n.status === "running") Object.assign(n, { status: "pending", attempts: n.attempts - 1 });
       s.status = s.approved ? "running" : s.plan ? "awaiting_approval" : "planning";
       return;
     case "session":

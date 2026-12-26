@@ -243,7 +243,7 @@ export class Engine {
     await this.live("running");
     const jobs = await loadJobs(git.repo);
     const wanted = type ?? s.type;
-    const job = jobs.find((j) => j.name === wanted) ?? guessJob(goal, jobs);
+    const job = jobs.find((j) => j.name === wanted) ?? guessJob(goal, jobs, await git.files(s.base, 200));
     if (type && job.name !== type) throw new Error(`unknown job type "${type}". Known: ${jobs.map((j) => j.name).join(", ")}. Add your own as .longrun/jobs/${type}.md`);
     await this.loadBrief(goal);
 
@@ -461,14 +461,16 @@ export class Engine {
     const dir = await this.checkout(`step-${node.id}`, await git.head(s.branch), plan.setup);
     const earlier = [...s.nodes.values()].filter((n) => n.status === "done" && n.summary && (node.needs.includes(n.node.id) || node.when?.node === n.node.id || node.id.startsWith("fix-")))
       .map((n) => ({ id: n.node.id, title: n.node.title, summary: n.summary! }));
-    let feedback = s.nodes.get(node.id)?.lastFailure ?? "";
+    const feedback = s.nodes.get(node.id)?.lastFailure ?? "";
+    // Files from a session that longrun or the machine cut off: whoever builds now must know they are there.
+    const leftOver = (await git.changed(dir)).slice(0, 20);
 
     const ask = async (extra: string) => this.session(
       { role: "builder", type: s.type, difficulty: node.difficulty, ...(last && lastBuilder ? { exclude: [lastBuilder] } : {}) }, node.id,
       (previous) => ({
         prompt: builderPrompt({
           plan, node, earlier, brief: this.brief, feedback: extra, minutesLeft: Math.round(Math.min(this.d.config.sessionMinutes, this.minutesLeft())),
-          takeover: previous ? `${previous.ref.id} started this step and ran out of usage part way.` : null,
+          takeover: previous ? `${previous.ref.id} started this step and ran out of usage part way.` : leftOver.length > 0 ? `An earlier session was cut off. Files it had changed: ${leftOver.join(", ")}` : null,
         }),
         cwd: dir, access: "write",
       }),
@@ -495,15 +497,22 @@ export class Engine {
     let commit = await git.commitAll(dir, message);
     if (commit) {
       let merged = await this.merge(s.branch, commit, message);
+      // Another step changed the same lines. Bring its work in here and let the builder sort it out.
+      let conflicts: string[] | null = null;
       for (let i = 0; !merged.ok && i < 2; i++) {
-        // Another step changed the same lines. Bring its work in here and let the builder sort it out.
-        const conflicts = await git.mergeInWorktree(dir, s.branch);
+        conflicts ??= await git.mergeInWorktree(dir, s.branch);
         if (conflicts.length > 0) {
           await this.add({ kind: "note", text: `${node.id} and another step changed the same lines in ${conflicts.join(", ")}` });
-          feedback = `Your work is done, but another step changed the same lines. These files now hold conflict markers: ${conflicts.join(", ")}. Resolve them so both changes survive, and remove every marker.`;
-          said = { ...said, summary: `${said.summary}\n${parseOutcome((await ask(feedback)).result.text).summary}` };
+          const why = `Your work is done, but another step changed the same lines. These files now hold conflict markers: ${conflicts.join(", ")}. Resolve them so both changes survive, and remove every marker.`;
+          const { result: again } = await ask(why);
+          said = { ...said, summary: `${said.summary}\n${parseOutcome(again.text).summary}` };
+          await git.restore(dir, plan.protect);
         }
-        commit = (await git.commitAll(dir, message)) ?? commit;
+        // Refused while markers are left, so a half-resolved file never reaches the branch.
+        const fixed = await git.commitAll(dir, message).catch(() => null);
+        if (!fixed) continue;
+        commit = fixed;
+        conflicts = null;
         merged = await this.merge(s.branch, commit, message);
       }
       if (!merged.ok) {

@@ -1,0 +1,8 @@
+day,shop,item,qty,pence
+2026-01-02,Quay,tea,3,250
+2026-01-02,Quay,bun,3,180
+2026-01-02,Mill,tea,1,250
+2026-01-03,Mill,jam,x,320
+2026-01-03,Mill,bun,4,180
+2026-01-03,Abbey,jam,400,320
+2026-01-04,Quay,tea,-1,250

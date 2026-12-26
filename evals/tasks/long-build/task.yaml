@@ -1,0 +1,4 @@
+id: long-build
+type: code
+goal: "Finish tally, our bookkeeping command line, so that it does everything the documents in docs/ describe and follows CONTRIBUTING.md."
+difficulty: hard

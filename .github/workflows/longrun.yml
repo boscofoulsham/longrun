@@ -1,0 +1,96 @@
+# Run longrun on GitHub's machines, so nothing needs to stay open on yours.
+# Start it from the Actions tab (it works from a phone). Copy this file into any repository to use longrun there.
+# State is pushed to the branch longrun-state/<run> after every step, so a run that hits the time limit
+# is carried on by starting this again with action "resume".
+name: longrun
+run-name: "longrun: ${{ inputs.action }} ${{ inputs.goal || inputs.run }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "plan: write a plan and stop. go: plan and run without asking. approve or resume: carry on with a run. status: look."
+        type: choice
+        options: [plan, go, approve, resume, status]
+        default: plan
+      goal:
+        description: "One sentence (for plan and go)"
+        type: string
+        default: ""
+      run:
+        description: "Run id (for approve, resume and status)"
+        type: string
+        default: ""
+      model:
+        description: "auto, claude, codex, gemini, or your own id"
+        type: string
+        default: auto
+      minutes:
+        description: "Time budget in minutes, at most 330"
+        type: string
+        default: "120"
+
+permissions:
+  contents: write # pushes the work branch and the run state, nothing else
+
+concurrency:
+  group: longrun-${{ inputs.run || github.run_id }}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: boscofoulsham/longrun
+          path: .longrun-tool
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+      # Only the tools whose sign-in is set are installed. Versions are the ones the adapters were tested with.
+      - name: Install
+        env:
+          CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CODEX: ${{ secrets.CODEX_AUTH_JSON }}
+          GEMINI: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mv .longrun-tool "$RUNNER_TEMP/longrun"
+          (cd "$RUNNER_TEMP/longrun" && npm ci --omit=dev)
+          if [ -n "$CLAUDE" ]; then npm install -g @anthropic-ai/claude-code@2.1.358; fi
+          if [ -n "$CODEX" ]; then
+            npm install -g @openai/codex@0.180.0
+            mkdir -p "$HOME/.codex" && (umask 077 && printf '%s' "$CODEX" > "$HOME/.codex/auth.json")
+          fi
+          if [ -n "$GEMINI" ]; then npm install -g @google/gemini-cli@0.74.1; fi
+          git config --global user.name longrun
+          git config --global user.email longrun@users.noreply.github.com
+      - name: Run
+        env:
+          ACTION: ${{ inputs.action }}
+          GOAL: ${{ inputs.goal }}
+          RUN: ${{ inputs.run }}
+          MODEL: ${{ inputs.model }}
+          MINUTES: ${{ inputs.minutes }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          COMMONPLACE_URL: ${{ vars.COMMONPLACE_URL }}
+          COMMONPLACE_TOKEN: ${{ secrets.COMMONPLACE_TOKEN }}
+          LONGRUN_CHAT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          longrun() { node "$RUNNER_TEMP/longrun/src/cli.ts" "$@" --model "$MODEL" --minutes "$MINUTES" --push; }
+          code=0
+          case "$ACTION" in
+            plan) longrun "$GOAL" > out.txt || code=$? ;;
+            go) longrun "$GOAL" --yes > out.txt || code=$? ;;
+            *) longrun "$ACTION" "$RUN" > out.txt || code=$? ;;
+          esac
+          { echo '```text'; cat out.txt; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f out.txt
+          # 3 means paused or waiting for a person: not a failure of this job.
+          if [ "$code" = 3 ]; then echo "::warning::longrun needs you, see the summary"; exit 0; fi
+          exit "$code"

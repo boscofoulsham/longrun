@@ -1,0 +1,4 @@
+id: handover
+type: code
+goal: "Write the two small tools described in SPEC.md, tally.py and best.py."
+difficulty: easy

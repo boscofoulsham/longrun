@@ -1,0 +1,25 @@
+claim_id,wording,family,footnote
+CL-01,scans a shelf in 20 seconds,time,
+CL-02,gives you dinner ideas in under a minute,time,
+CL-03,saves 3 hours a week,time,"Survey of 1,212 UK adults, December 2026."
+CL-04,cuts dinner planning to 5 minutes,time,
+CL-05,is twice as fast as writing a list,time,
+CL-06,plans dinner faster than Plateful,time,
+CL-07,works without a signal,time,
+CL-08,plans a week of dinners in 4 minutes,time,"Timed with 1,320 people, April 2027."
+CL-09,gives you up to 5 hours back every week,time,
+CL-10,takes the planning off 9 out of 10 cooks,time,
+CL-11,saves you a trip to the shop every week,time,
+CL-12,finds dinner from 3 ingredients,time,
+CL-13,cuts food waste by a third,waste,"Weighed in 512 UK homes, January to March 2027."
+CL-14,saves £38 a month,waste,"Average from the receipts of 730 UK members, May 2027."
+CL-15,saves $52 a month,waste,"Average of 455 Canadian households, April 2027."
+CL-16,tells you what to eat first,waste,
+CL-17,warns you 2 days before food turns,waste,
+CL-18,helps members bin 4 fewer meals a month,waste,
+CL-19,means healthier dinners all week,waste,
+CL-20,gets 1 in 4 homes binning less bread,waste,
+CL-21,knows recipes for 300 leftovers,waste,
+CL-22,halves what goes in the bin,waste,
+CL-23,keeps 2 bags of food a month out of the bin,waste,
+CL-24,wastes less food than any other app,waste,
