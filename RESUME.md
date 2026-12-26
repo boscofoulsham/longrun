@@ -8,8 +8,8 @@ Updated 26 December 2026, evening. Version 2.0.0.
 
 1. Run it live on GPT through a ChatGPT plan, and on Gemini, once those sign-ins exist.
 2. Connect the real markscheme v3 and commonplace v3 when they are released, and rerun the tests that use fakes.
-3. Repeat the cheap-builder, strong-checker test (12 of 12 passed) with more runs and with two labs.
-4. Improve replanning, which rescued only 4 of 14 runs, or cut it.
+3. Find jobs where one session really fails, and measure there. On ordinary jobs longrun showed no quality gain.
+4. Improve replanning, which rescued only 6 of 16 runs, or cut it.
 5. Measure the router and memory, which are still unproven.
 
 **To continue in a new chat:** read `AGENTS.md`, this file and `docs/DESIGN.md`, then start at "Next".

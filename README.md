@@ -3,7 +3,7 @@
 [![CI](https://github.com/boscofoulsham/longrun/actions/workflows/ci.yml/badge.svg)](https://github.com/boscofoulsham/longrun/actions/workflows/ci.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-Give it one sentence, approve the plan once, walk away, and come back to work that something other than its author has checked. It is not tied to any AI lab: a job can start on Claude and finish on an OpenAI model.
+Give it one sentence, approve the plan once, walk away, and come back to work that something other than its author has checked. It is not tied to any AI lab: a job can start on one lab's model and carry on with another's.
 
 ```text
 $ longrun "Write the two small tools described in SPEC.md, tally.py and best.py."
@@ -86,14 +86,14 @@ Measured on six realistic jobs. Full tables, limits and the parts that did not h
 | --- | --- | --- |
 | Claude Sonnet, plain | 11 of 12 | 31k |
 | Claude Sonnet, longrun | 21 of 22 | 104k |
-| Claude Haiku, plain | 15 of 18 | 70k |
+| Claude Haiku, plain | 13 of 18 | 70k |
 | Haiku builds and checks, longrun | 9 of 12 | 428k |
-| Haiku builds, Sonnet checks, longrun | 12 of 12 | 344k |
+| Haiku builds, Sonnet checks, longrun | 10 of 12 | 344k |
 
 - **For a job that fits in one sitting, use a strong model on its own.** longrun costs at least three times as much and the work is not measurably better.
-- **Killed after 40 seconds**, 6 of 6 longrun jobs were resumed and passed. Plain sessions left 5 of 6 unfinished.
+- **Use longrun when the job has to survive.** Six jobs were killed part way: longrun resumed and finished all six, and five passed. Plain sessions left five of six unfinished.
 - **Jobs moved between Claude and an OpenAI model**, once in each direction, and both passed.
-- **The checker should be at least as strong as the builder.** Set it with `--checker`.
+- **It says when it cannot do something.** An impossible job is flagged before you approve, or stopped.
 
 ## Limits
 

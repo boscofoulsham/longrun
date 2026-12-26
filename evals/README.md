@@ -1,6 +1,6 @@
 # Evals
 
-Nine realistic jobs, six ordinary and three long, used to compare a plain agent with longrun, and longrun with one of its parts switched off. All companies, people and figures are invented.
+Nine realistic jobs, six ordinary and three long, used to compare a plain agent with longrun, and longrun with one of its parts switched off (not every job was run in every set-up; the proof says which). All companies, people and figures are invented.
 
 | Task | Type | The job |
 | --- | --- | --- |

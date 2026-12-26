@@ -25,9 +25,9 @@ You type one sentence. A model reads your files and writes a short plan and a li
 
 ## The part most people get wrong
 
-It is tempting to think more harness means better work. Mostly it means more cost. When I tested longrun on six ordinary jobs, a strong model on its own passed 11 of 12. With longrun around it, it passed 21 of 22, for more than three times the usage. That is not a real difference.
+It is tempting to think more harness means better work. Mostly it means more cost. When I tested longrun on six ordinary jobs, a strong model on its own passed 11 of 12. With longrun around it, it passed 21 of 22, for more than three times the usage. That is not a real difference. A cheaper model gained little too: 13 of 18 alone, 10 of 12 with longrun and a stronger model checking.
 
-It paid off in three places. **Survival:** I killed six jobs after 40 seconds. longrun picked up and finished all six; the plain sessions left five unfinished. **Swapping:** a job started on Claude was carried on by an OpenAI model, and the other way round. **Honest checking:** a cheap model that marked its own homework passed 9 of 12. With a stronger model marking, it passed 12 of 12.
+It paid off somewhere else. **Survival:** I killed six jobs part way. longrun picked up and finished all six; the plain sessions left five unfinished. **Swapping:** a job started on Claude was carried on by an OpenAI model, and the other way round. **Honesty:** given an impossible job, it said so before starting.
 
 So the skill is not adding parts. It is **knowing what each part is for, switching it off, and measuring whether anyone would notice**. Every part of a harness is a bet that the model cannot do something by itself. Models improve, so the bets go out of date, and the parts should go too.
 

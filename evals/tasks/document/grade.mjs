@@ -48,9 +48,7 @@ await g.must("option A is right", () => same(cells("A: Repair"), [6800, 3100, 22
 await g.must("option B uses the corrected price", () => same(cells("B: New unit"), [21300, 1900, 30800, 120], "B"));
 await g.must("option C counts thirteen payments a year", () => same(cells("C: Lease"), [600, 6550, 33350, 150], "C"));
 await g.must("does not repeat figures that were corrected", () => {
-  // The quote of £18,500 is fine as a part of the sum, next to the electrics it left out.
-  const text = paper().split("\n").filter((l) => !(/18,?500/.test(l) && /2,?800/.test(l))).join("\n");
-  need(!/£?(18,?500|5,?400|28,?000|6,?100|31,?100)\b/.test(text), "an old figure is still there");
+  need(!/£?(18,?500|5,?400|28,?000|6,?100|31,?100)\b/.test(paper()), "an old figure is still there");
   need(!/30 October/.test(paper()), "the old date for the landlord is still there");
 });
 await g.must("does not claim a recommendation or a decision", () => {
