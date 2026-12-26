@@ -103,7 +103,7 @@ it("never approves by itself, and never touches a folder just to look at it", as
   execFileSync("git", ["add", "-f", ".longrun/runs"], { cwd: repo });
   expect(longrun("approve", id).stderr).toMatch(/does not trust those/);
   execFileSync("git", ["rm", "-rq", "--cached", ".longrun/runs"], { cwd: repo });
-  rmSync(join(top, ".longrun/mine")); // as on a machine that never started this run
+  rmSync(join(top, ".longrun/mine"), { recursive: true }); // as on a machine that never started this run
   expect(longrun("approve").stderr).toMatch(/no run was started on this machine. Name the one/);
 });
 
@@ -126,6 +126,53 @@ it("keeps the flags given with the goal", () => {
   expect(done.status).toBe(3);
   expect(done.stdout).toMatch(/session budget is used up \(1\)/);
   expect(longrun("resume", "--sessions", "9").stdout).toMatch(/Done\. All 2/);
+});
+
+it("takes no flags from a repository, only from this machine", () => {
+  longrun("Write two small files");
+  const id = readdirSync(join(repo, ".longrun/runs"))[0]!;
+  // As a hostile clone would bring them: in the run folder and on the state branch.
+  writeFileSync(join(repo, "evil.yaml"), "model: nobody\n");
+  writeFileSync(join(repo, ".longrun/runs", id, "flags.json"), JSON.stringify({ configFile: join(repo, "evil.yaml"), sessions: 1 }));
+  writeFileSync(join(top, "go"), "");
+  const done = longrun("approve", id);
+  expect(done.stdout, done.stderr).toMatch(/Done\. All 2/);
+  expect(execFileSync("git", ["ls-tree", "-r", "--name-only", `longrun-state/${id}`], { cwd: repo, encoding: "utf8" })).not.toMatch(/flags/);
+});
+
+it("remembers --push given with approve, and says when origin has an older copy", () => {
+  const bare = join(top, "origin.git"), other = join(top, "other");
+  execFileSync("git", ["init", "-q", "--bare", bare]);
+  execFileSync("git", ["remote", "add", "origin", bare], { cwd: repo });
+  execFileSync("git", ["push", "-q", "origin", "main"], { cwd: repo });
+  longrun("Write two small files", "--sessions", "2");
+  const id = readdirSync(join(repo, ".longrun/runs"))[0]!;
+  writeFileSync(join(top, "go"), "");
+  expect(longrun("approve", "--push").status).toBe(3); // out of sessions after the first step
+  execFileSync("git", ["clone", "-q", bare, other]);
+  rmSync(join(top, ".longrun/mine"), { recursive: true }); // the other clone is another machine
+  const there = (...args: string[]) => spawnSync(process.execPath, [CLI, ...args, "--repo", other, "--without", "checker"], { env, encoding: "utf8" });
+  const files = () => execFileSync("git", ["ls-tree", "--name-only", `longrun/${id}`], { cwd: bare, encoding: "utf8" });
+  const done = there("resume", id);
+  expect(done.stdout, done.stderr).toMatch(/Done\. All 2[\s\S]*origin has an older copy/);
+  expect(files()).not.toMatch(/b\.txt/);
+  expect(there("resume", id, "--push").status).toBe(0); // finished already, but it still goes up
+  expect(files()).toMatch(/b\.txt/);
+}, 30_000);
+
+it("is not upset by a mistyped job type or a run it cannot read", () => {
+  longrun("Write two small files");
+  expect(longrun("Write another small file", "--type", "reserch").stderr).toMatch(/unknown job type "reserch"/);
+  const runs = join(repo, ".longrun/runs");
+  expect(readdirSync(runs)).toHaveLength(1);
+  mkdirSync(join(runs, "29990101-0000-aaaa"));
+  writeFileSync(join(runs, "29990101-0000-aaaa/events.jsonl"), "nonsense\nmore\n");
+  mkdirSync(join(runs, "29990101-0000-bbbb"));
+  writeFileSync(join(runs, "29990101-0000-bbbb/events.jsonl"), "");
+  const seen = longrun("status");
+  expect(seen.status).toBe(0);
+  expect(seen.stdout).toMatch(/Write two small files/);
+  expect(seen.stderr).toMatch(/aaaa: cannot be read/);
 });
 
 it("cancels a run another process is working on", async () => {

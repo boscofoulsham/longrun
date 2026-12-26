@@ -1,9 +1,12 @@
 // The event log is the only truth about a run, so every write here has to survive kill -9.
 import { randomBytes } from "node:crypto";
-import { appendFile, link, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { link, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import type { EventBody, RunEvent } from "../types.ts";
+
+/** Ids become folder and branch names. */
+export const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 export function runsDir(repo: string): string {
   return join(resolve(repo), ".longrun", "runs");
@@ -89,7 +92,7 @@ export class RunLog {
   #clean = false; // false: the file may end in half a line, check before writing
 
   private constructor(repo: string, id: string) {
-    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) throw new Error(`not a run id: ${JSON.stringify(id)}`);
+    if (!RUN_ID.test(id)) throw new Error(`not a run id: ${JSON.stringify(id)}`);
     this.repo = resolve(repo);
     this.id = id;
     this.dir = join(runsDir(repo), id);
@@ -204,22 +207,23 @@ export class RunLog {
   }
 }
 
-// Ids of runs started or named by the person on this machine. It lives outside the repository on purpose:
-// a repository can carry run folders and branches of its own, and those must never be picked by default.
-const mineFile = () => join(homedir(), ".longrun", "mine");
+// What this machine's owner said about a run: that it is theirs, and the flags given with it. It lives outside the
+// repository on purpose. A repository can carry run folders and branches of its own, and those must never be picked by
+// default, or choose what runs, what is pushed or what is switched off.
+const mineFile = (id: string) => join(homedir(), ".longrun", "mine", `${id}.json`);
 
-export async function isMine(id: string): Promise<boolean> {
-  return ((await readOr(mineFile())) ?? "").split("\n").includes(id);
+/** The flags given for a run on this machine, or null if it was never started or named here. */
+export async function myFlags(id: string): Promise<object | null> {
+  const text = RUN_ID.test(id) ? await readOr(mineFile(id)) : null;
+  return text === null ? null : (JSON.parse(text) as object);
 }
 
-export async function makeMine(id: string): Promise<void> {
-  if (await isMine(id)) return;
-  await mkdir(dirname(mineFile()), { recursive: true });
-  await appendFile(mineFile(), `${id}\n`);
+export async function makeMine(id: string, flags: object): Promise<void> {
+  await atomicWrite(mineFile(id), JSON.stringify(flags));
 }
 
 export async function listRuns(repo: string): Promise<string[]> {
   const ids = await readdir(runsDir(repo)).catch(() => [] as string[]);
-  const real = await Promise.all(ids.map((id) => stat(join(runsDir(repo), id, "events.jsonl")).then(() => id, () => null)));
+  const real = await Promise.all(ids.map((id) => stat(join(runsDir(repo), id, "events.jsonl")).then((f) => (f.size > 0 ? id : null), () => null)));
   return real.filter((id): id is string => id !== null).sort().reverse();
 }

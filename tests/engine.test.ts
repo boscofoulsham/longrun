@@ -1,4 +1,5 @@
 // The whole loop with fake models and real git: every path a long run can take, without a network.
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -307,9 +308,72 @@ describe("engine", () => {
     expect(foldEvents(events).limited.size).toBe(0);
   });
 
+  it("keeps a step that was committed but not merged when longrun stopped", async () => {
+    let builds = 0;
+    const { git, make, log } = await setup((_r, req) => {
+      if (req.role === "planner") return say(yaml(ONE, "done:\n  - {id: any, claim: c, run: \"true\"}\n"));
+      if (++builds > 1) return say("It was already there.\nOUTCOME: done"); // the files are in place, so nothing changes
+      return put(req, "a.txt", "hello\n");
+    });
+    const e = await make();
+    await e.plan("Make a file that says hello", null);
+    await e.approve("test");
+    const branch = e.state().branch;
+    await git.text(["branch", "-f", "looking"]);
+    const look = join(home, "look");
+    // The person looks at the work while the step is being built.
+    const real = git.commitAll.bind(git);
+    git.commitAll = async (d, m) => { const c = await real(d, m); await git.text(["worktree", "add", "-q", look, branch]); return c; };
+    expect((await e.execute()).status).toBe("paused");
+    git.commitAll = real;
+    await git.text(["worktree", "remove", "--force", look]);
+    const s = await (await make(await RunLog.open(git.repo, log.id))).execute();
+    expect(s.status).toBe("done");
+    expect(await git.files(branch, 10)).toContain("a.txt");
+  });
+
+  it("can plan again after a sign-in failure, without counting the wait", async () => {
+    let signedIn = false;
+    const { make, log, git } = await setup((_r, req) => (!signedIn ? fail({ kind: "auth", message: "Not logged in" }) : req.role === "planner" ? say(yaml(ONE)) : put(req, "a.txt", "hello\n")));
+    await expect((await make()).plan("Make a file that says hello", null)).rejects.toThrow(/no model can be used/);
+    signedIn = true;
+    const e = await make(await RunLog.open(git.repo, log.id));
+    await e.plan("Make a file that says hello", null);
+    expect(e.state().status).toBe("awaiting_approval");
+  });
+
+  it("asks a busy checker again before it gives its lab a rest", async () => {
+    let busy = 0;
+    const answer = '```json\n{"claims":[],"task":{"gap":false,"evidence":""}}\n```';
+    const { make } = await setup(
+      (_r, req) => (req.role === "planner" ? say(yaml(ONE)) : put(req, "a.txt", "hello\n")),
+      () => (++busy < 3 ? fail({ kind: "transient", message: "503" }) : say(answer)), { off: [], checker: "beta", model: "alpha" });
+    const s = await go(await make());
+    expect([s.status, busy, s.limited.size]).toEqual(["done", 3, 0]);
+  });
+
+  it("runs set-up again when it was stopped half way", async () => {
+    const stop = new AbortController();
+    const { git, config, log } = await setup((_r, req) => (req.role === "planner" ? say(yaml(ONE, undefined, "setup: sleep 1\n")) : put(req, "a.txt", "hello\n")));
+    const make = async (signal?: AbortSignal) => new Engine({ config, git, log, router: await Router.create(config), commonplace: connectCommonplace(config, git.repo), ...(signal ? { signal } : {}) });
+    const e = await make(stop.signal);
+    await e.plan("Make a file that says hello", null);
+    await e.approve("test");
+    const isSetUp = git.markSetUp.bind(git);
+    let marked = 0;
+    git.markSetUp = async (d) => { marked++; await isSetUp(d); };
+    const add = git.addWorktree.bind(git);
+    git.addWorktree = async (d, at) => { await add(d, at); setTimeout(() => stop.abort(), 100); };
+    await e.execute();
+    expect([stop.signal.aborted, marked]).toEqual([true, 0]);
+    git.addWorktree = add;
+    expect((await (await make()).execute()).status).toBe("done");
+    expect(marked).toBeGreaterThan(0);
+  });
+
   it("checks in a clean copy even when a crash left one behind", async () => {
     const { make, log, git } = await setup((_r, req) => (req.role === "planner" ? say(yaml(ONE)) : put(req, "b.txt", "no\n")), undefined, { budget: { minutes: 10, tokens: 1e6, sessions: 3 } });
-    const left = join(tmpdir(), `longrun-${log.id}`, "check-1");
+    const left = join(tmpdir(), `longrun-${log.id}-${createHash("sha256").update(git.repo).digest("hex").slice(0, 6)}`, "check-1");
     const e = await make();
     await e.plan("Make a file that says hello", null);
     await e.approve("test");

@@ -386,6 +386,14 @@ export class Git {
     await atomicWrite(join(wt.admin, "longrun-base"), commit);
   }
 
+  /** The commit this worktree stands on, when `branch` does not have it yet: work that was committed but never merged. */
+  async unmerged(dir: string, branch: string): Promise<string | null> {
+    const wt = await this.tree(dir);
+    const [base = ""] = (await readFile(join(wt.admin, "longrun-base"), "utf8").catch(() => "")).split(" ");
+    if (!base) return null;
+    return (await this.run(["merge-base", "--is-ancestor", base, `refs/heads/${branch}`])).code === 0 ? null : base;
+  }
+
   /** Moving a checked-out branch would leave that checkout looking as if it had undone the work. */
   async isCheckedOut(branch: string): Promise<boolean> {
     return (await this.text(["worktree", "list", "--porcelain"])).split("\n").includes(`branch refs/heads/${branch}`);

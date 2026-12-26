@@ -1,11 +1,11 @@
 // Copies the run folder to its own branch, so any machine that can fetch the repository can resume.
-// These stay behind: logs and locks, and brief.md, which comes from the owner's private memory.
-const STAYS = new Set(["logs", "lock", "brief.md", "background.log"]);
-import { mkdir, readdir, readFile, rename } from "node:fs/promises";
+// Only these travel. Logs stay behind, and so does brief.md, which comes from the owner's private memory.
+const TRAVELS = ["events.jsonl", "plan.yaml", "plan.md", "report.md", "live.json"];
+import { mkdir, readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { RunEvent } from "../types.ts";
 import type { Git } from "./git.ts";
-import { atomicWrite, RunLog, runsDir } from "./log.ts";
+import { atomicWrite, RUN_ID, RunLog, runsDir } from "./log.ts";
 
 // Well-known key shapes only: a looser rule would trip on ordinary prose in the log and stop checkpoints.
 const SECRET =
@@ -13,22 +13,11 @@ const SECRET =
 
 const stateRef = (id: string) => `refs/heads/longrun-state/${id}`;
 
-/** Every file in the run folder that may travel. Symlinks are ignored. */
-async function runFiles(dir: string, under = ""): Promise<string[]> {
-  const out: string[] = [];
-  for (const e of await readdir(join(dir, under), { withFileTypes: true })) {
-    const path = under ? `${under}/${e.name}` : e.name;
-    if (STAYS.has(path) || /\.(tmp|stale)$/.test(e.name)) continue;
-    if (e.isDirectory()) out.push(...(await runFiles(dir, path)));
-    else if (e.isFile()) out.push(path);
-  }
-  return out.sort();
-}
-
 async function commitState(git: Git, log: RunLog): Promise<string | null> {
   const files: { path: string; data: Buffer }[] = [];
-  for (const path of await runFiles(log.dir)) {
-    const data = await readFile(join(log.dir, path));
+  for (const path of TRAVELS) {
+    const data = await readFile(join(log.dir, path)).catch(() => null);
+    if (!data) continue;
     if (SECRET.test(data.toString("utf8"))) return `the run state was not saved to git: ${path} looks as if it holds a secret`;
     files.push({ path, data });
   }
@@ -81,7 +70,7 @@ export async function fetchRuns(git: Git): Promise<void> {
 
 /** Runs that origin has and this clone has not opened yet, newest first. */
 export async function runsOnOrigin(git: Git): Promise<string[]> {
-  return (await git.text(["for-each-ref", "--format=%(refname:lstrip=4)", "refs/remotes/origin/longrun-state/"])).split("\n").filter(Boolean).sort().reverse();
+  return (await git.text(["for-each-ref", "--format=%(refname:lstrip=4)", "refs/remotes/origin/longrun-state/"])).split("\n").filter((id) => RUN_ID.test(id)).sort().reverse();
 }
 
 const parse = (log: Buffer): RunEvent[] => log.toString("utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as RunEvent);
@@ -146,9 +135,9 @@ export async function takeOver(git: Git, id: string, say: (line: string) => void
     say(`another machine got further with this run, so its copy is used. The one from this machine is kept in ${kept}`);
   }
   // The log goes last: while it is missing or short, a take-over that was killed is simply done again.
-  for (const name of (await git.files(tip!, 10_000)).filter((n) => n !== "events.jsonl")) {
-    if (name.split("/").includes("..")) continue;
-    await atomicWrite(join(dir, name), (await git.run(["cat-file", "blob", `${tip}:${name}`])).stdout);
+  for (const name of TRAVELS.slice(1)) {
+    const file = await git.run(["cat-file", "blob", `${tip}:${name}`]);
+    if (file.code === 0) await atomicWrite(join(dir, name), file.stdout);
   }
   const old = await git.head(stateRef(id)).catch(() => "");
   if (old !== tip) await git.updateRef(stateRef(id), tip!, old);

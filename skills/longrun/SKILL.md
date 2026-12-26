@@ -11,7 +11,7 @@ longrun plans the job, asks once for approval, builds with whichever lab's model
 2. Plan: `longrun "<the goal, in the person's own words>"`. Add `--type research|growth|document|code` only if they said so.
 3. Show the person the printed plan: steps, "done when", assumptions, and the notes under "Look at these". Ask for one yes. Do not approve for them unless they already said to go without asking.
    - Changes: `longrun change <run> "<their words>"`.
-4. Run: `longrun approve <run> --background --push`. It keeps going when this chat ends, for as long as the machine does. With `--push`, any other machine can carry on with `longrun resume <run>`.
+4. Run: `longrun approve <run> --background --push`. It keeps going when this chat ends, for as long as the machine does. With `--push`, any other machine can carry on with `longrun resume <run> --push`. Flags such as `--model` do not travel: give them again there.
 5. Look in: `longrun status <run>`. When it ends, read `longrun report <run>` and tell them the result, what was checked and by whom, and anything marked unproven or skipped.
 
 Rules

@@ -55,7 +55,7 @@ If a lab's usage limit is reached part way through a step, the next lab's model 
 
 - **GitHub Actions:** copy [.github/workflows/longrun.yml](.github/workflows/longrun.yml) into a repository, add a sign-in as a secret (`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_AUTH_JSON` or `GEMINI_API_KEY`), and start it from the Actions tab, which works from a phone. Choose `plan`, read the plan, then `approve`.
 - **Any cloud agent session:** give the agent [skills/longrun/SKILL.md](skills/longrun/SKILL.md). It works in any app that can run a command.
-- **Moving between machines:** with `--push`, the work and its state go to `origin` after every step. On another machine, `longrun resume <run>` carries on.
+- **Moving between machines:** with `--push`, the work and its state go to `origin` after every step. On another machine, `longrun resume <run> --push` carries on. Flags do not travel, so give them again there.
 
 ## What it does, in order
 

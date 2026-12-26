@@ -2,7 +2,6 @@
 // Commands. Each one is thin: open the run, build the engine, call it, print plainly.
 import { spawn } from "node:child_process";
 import { existsSync, lstatSync, openSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -10,13 +9,14 @@ import { parseArgs } from "node:util";
 import { type ConfigFlags, loadConfig } from "./config.ts";
 import { Engine, Interrupted } from "./engine/run.ts";
 import { foldEvents } from "./engine/state.ts";
+import { loadJobs } from "./jobs.ts";
 import { connectCommonplace } from "./links/commonplace.ts";
 import { renderPlan } from "./plan.ts";
 import { renderStatus } from "./report.ts";
 import { Router } from "./router.ts";
 import { fetchRuns, lookAt, runsOnOrigin, takeOver } from "./store/checkpoint.ts";
 import { Git } from "./store/git.ts";
-import { isMine, listRuns, makeMine, newRunId, RunLog, runsDir } from "./store/log.ts";
+import { listRuns, makeMine, myFlags, newRunId, RunLog, runsDir } from "./store/log.ts";
 import type { Part, RunState } from "./types.ts";
 
 const HELP = `longrun: give it one sentence, approve the plan once, come back to checked work.
@@ -108,7 +108,7 @@ async function main(argv: string[]): Promise<number> {
   /** The run the person means. Without an id, only one they started or named before on this machine will do. */
   const pick = async (id: string | undefined): Promise<string> => {
     if (id) return id;
-    for (const k of known) if (await isMine(k)) return k;
+    for (const k of known) if (await myFlags(k)) return k;
     throw new Usage(known.length > 0 ? `no run was started on this machine. Name the one you mean: ${known.slice(0, 5).join(", ")}` : `there are no runs in ${git.repo} yet`);
   };
 
@@ -116,7 +116,12 @@ async function main(argv: string[]): Promise<number> {
     const ids = rest[0] || command === "report" ? [await pick(rest[0])] : known.slice(0, 10);
     if (ids.length === 0) console.log("no runs yet");
     for (const id of ids) {
-      const { events, working, report } = await lookAt(git, id);
+      const seen = await lookAt(git, id).catch((err: unknown) => (rest[0] ? Promise.reject(err as Error) : (err as Error).message));
+      if (typeof seen === "string") {
+        console.error(`${id}: cannot be read (${seen})`);
+        continue;
+      }
+      const { events, working, report } = seen;
       const s = foldEvents(events);
       if (command === "report") console.log(report ?? renderStatus(id, s, working));
       else if (o.json) console.log(JSON.stringify({ id, status: s.status, working, title: s.title, branch: s.branch, result: s.result, spent: s.spent, steps: [...s.nodes.values()].map((n) => ({ id: n.node.id, status: n.status, model: n.model })), checks: s.gates.at(-1)?.claims ?? [] }));
@@ -127,21 +132,21 @@ async function main(argv: string[]): Promise<number> {
 
   if ((command === "change" && rest.length < 2) || (command === "cancel" && rest.length < 1)) throw new Usage(`see longrun --help for how to use ${command}`);
   const config = loadConfig(dir, flags); // before anything is created, so that a typo leaves nothing behind
-  let log = command === "new" ? await RunLog.create(git.repo, newRunId()) : await takeOver(git, await pick(rest[0]), (line) => console.error(line));
-  // What was asked for with the goal still holds when it is approved or resumed. New flags win.
-  const saved = join(log.dir, "flags.json");
-  if (command === "new") await log.writeFile("flags.json", JSON.stringify(flags));
-  else if (existsSync(saved)) {
-    const { configFile, ...before } = JSON.parse(await readFile(saved, "utf8")) as ConfigFlags;
-    // A settings file can choose what runs, so only this machine's own note of one counts.
-    Object.assign(config, loadConfig(dir, { ...before, ...(configFile && existsSync(configFile) && (await isMine(log.id)) ? { configFile } : {}), ...flags }));
+  if (command === "new") {
+    const jobs = (await loadJobs(git.repo)).map((j) => j.name);
+    if (o.type && !jobs.includes(o.type)) throw new Usage(`unknown job type "${o.type}". Known: ${jobs.join(", ")}. Add your own as .longrun/jobs/${o.type}.md`);
   }
-  await makeMine(log.id);
+  let log = command === "new" ? await RunLog.create(git.repo, newRunId()) : await takeOver(git, await pick(rest[0]), (line) => console.error(line));
+  // Flags given on this machine hold for the rest of the run. New ones win. They do not travel with the run.
+  const kept = { ...(await myFlags(log.id)), ...flags };
+  await makeMine(log.id, kept);
+  if (command !== "new") Object.assign(config, loadConfig(dir, { ...kept, ...(kept.configFile && !flags.configFile && !existsSync(kept.configFile) ? { configFile: undefined } : {}) }));
   if (command === "cancel") {
     await stopWorker(log);
     log = await RunLog.open(git.repo, log.id); // it wrote more before it stopped
   }
-  if (o.background && command !== "new" && command !== "change" && command !== "cancel") return background(argv, log);
+  const ready = command === "approve" || (command === "resume" && foldEvents(log.events()).approved);
+  if (o.background && ready && (await log.worker()) === null) return background(argv, log);
 
   const release = await log.lock();
   const stop = new AbortController();
@@ -189,6 +194,8 @@ async function main(argv: string[]): Promise<number> {
       return 130;
     }
     const code = ending(log, s);
+    if (engine.unsaved && !s.result?.includes("NOT ON ORIGIN")) console.log(`Not saved: ${engine.unsaved}`);
+    if (!config.push && (await runsOnOrigin(git)).includes(log.id)) console.log(`origin has an older copy of this run. To bring it up to date: longrun resume ${log.id} --push`);
     return config.push && engine.unsaved ? 1 : code;
   } catch (err) {
     if (err instanceof Interrupted) {

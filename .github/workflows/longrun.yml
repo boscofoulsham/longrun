@@ -22,13 +22,13 @@ on:
         type: string
         default: ""
       model:
-        description: "auto, claude, codex, gemini, or your own id"
+        description: "claude, codex, gemini, or your own id. Empty: what longrun.yaml says. Give it again with approve and resume"
         type: string
-        default: auto
+        default: ""
       minutes:
-        description: "Time budget in minutes, at most 330"
+        description: "Time budget in minutes, at most 330. Empty: what longrun.yaml says"
         type: string
-        default: "120"
+        default: ""
 
 permissions:
   contents: write # pushes the work branch and the run state, nothing else
@@ -82,7 +82,7 @@ jobs:
           COMMONPLACE_TOKEN: ${{ secrets.COMMONPLACE_TOKEN }}
           LONGRUN_CHAT_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          longrun() { node "$RUNNER_TEMP/longrun/src/cli.ts" "$@" --model "$MODEL" --minutes "$MINUTES" --push; }
+          longrun() { node "$RUNNER_TEMP/longrun/src/cli.ts" "$@" ${MODEL:+--model "$MODEL"} ${MINUTES:+--minutes "$MINUTES"} --push; }
           code=0
           OUT="$RUNNER_TEMP/out.txt"
           case "$ACTION" in

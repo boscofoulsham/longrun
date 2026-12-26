@@ -157,6 +157,11 @@ export async function runGate(input: GateInput): Promise<GateOutput> {
   // Records the answers; anything the checker did not answer is unproven, never verified.
   const record = (answers: Map<string, Finding>, by: string): void => {
     for (const item of judged) set(item, answers.get(item.id) ?? { verdict: "unproven", evidence: "the checker gave no usable answer" }, by);
+    // A checker may overturn a command that passed, but its doubt alone does not undo a real exit 0.
+    for (const item of plan.done.filter((d) => d.run)) {
+      const a = answers.get(item.id);
+      if (a?.verdict === "refuted") set(item, a, by);
+    }
     const gap = answers.get("task");
     if (gap) set(task, gap, by);
   };
@@ -174,11 +179,6 @@ export async function runGate(input: GateInput): Promise<GateOutput> {
     if (m.session) sessions.push({ ref: checker.ref, reason: checker.reason, result: m.session });
     if (m.kind === "answered") {
       record(m.answers, m.by);
-      // markscheme may overturn a command that passed for us, but its doubt alone does not undo a real exit 0.
-      for (const item of passed) {
-        const a = m.answers.get(item.id);
-        if (a?.verdict === "refuted") set(item, a, m.by);
-      }
       return finish();
     }
     if (m.kind === "skipped" || input.signal?.aborted) return notChecked(m.why, "none");

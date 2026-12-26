@@ -61,7 +61,7 @@ function apply(s: RunState, e: RunEvent): void {
     case "run.resumed":
       // Someone may have signed in or topped up since. A lab that is still out says so again at once.
       s.limited.clear();
-      if (STOPPED.has(s.status)) {
+      if (STOPPED.has(s.status) || !s.approved) {
         // A person chose to go again, so the budget and the governor start afresh.
         s.spent = emptyState().spent;
         s.gatesBefore = s.gates.length;

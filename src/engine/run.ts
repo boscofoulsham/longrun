@@ -1,5 +1,6 @@
 // The loop. Everything it learns goes to the event log first, then the state is folded again from the log.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -70,7 +71,8 @@ export class Engine {
   }
 
   private get workRoot(): string {
-    return join(tmpdir(), `longrun-${this.d.log.id}`);
+    // Two clones on one machine must not share a folder.
+    return join(tmpdir(), `longrun-${this.d.log.id}-${createHash("sha256").update(this.d.git.repo).digest("hex").slice(0, 6)}`);
   }
 
   // ---------- telling people ----------
@@ -171,10 +173,10 @@ export class Engine {
   }
 
   /** True when the failure means "use another lab"; the lab is then rested. */
-  private async restLab(choice: Choice, r: AgentResult, busyTries: number): Promise<boolean> {
+  private async restLab(choice: Choice, r: AgentResult, busy: number): Promise<boolean> {
     const f = r.failure;
     if (!f) return false;
-    const minutes = f.kind === "limit" ? 60 : f.kind === "auth" ? 24 * 60 : f.kind === "transient" && busyTries >= 2 ? 10 : 0;
+    const minutes = f.kind === "limit" ? 60 : f.kind === "auth" ? 24 * 60 : f.kind === "transient" && busy > 2 ? 10 : 0;
     if (minutes === 0) return false;
     const reset = f.resetsAt ? Date.parse(f.resetsAt) : NaN;
     const until = reset > this.now() ? reset : this.now() + minutes * MINUTE;
@@ -222,6 +224,7 @@ export class Engine {
     await this.d.git.addWorktree(dir, at);
     if (setup && !(await this.d.git.isSetUp(dir))) {
       const r = await runCommand(setup, dir, CHECK_TIMEOUT, join(this.d.log.dir, "logs"), this.d.signal);
+      if (this.d.signal?.aborted) throw new Interrupted("stopped");
       if (r.code !== 0) await this.add({ kind: "note", text: `setup "${setup}" failed in ${name} (exit ${r.code}): ${r.output.slice(-300)}` });
       await this.d.git.markSetUp(dir);
     }
@@ -240,13 +243,17 @@ export class Engine {
     await git.excludeLongrun();
     const jobs = await loadJobs(git.repo);
     if (type && !jobs.some((j) => j.name === type)) throw new Error(`unknown job type "${type}". Known: ${jobs.map((j) => j.name).join(", ")}. Add your own as .longrun/jobs/${type}.md`);
-    if (log.events().length === 0) {
+    const again = log.events().length > 0;
+    if (!again) {
       const title = goal.length > 70 ? `${goal.slice(0, 67)}...` : goal;
       await log.append({ kind: "run.created", goal, type: type ?? "", base: await git.head(), branch: `longrun/${log.id}`, title });
     }
     const s = this.state();
     if (s.approved || s.status === "cancelled") throw new Error(`this run is ${s.approved ? "already approved, so its plan is fixed" : "cancelled"}. Start a new run instead.`);
     await stopOrphans(join(log.dir, "logs"));
+    // The wait since last time was not work, and whoever had to sign in may have done so.
+    const from = log.events().length;
+    if (again) await this.add({ kind: "run.resumed", reason: change ? "asked for another plan" : "asked to resume" });
     if (change) await this.add({ kind: "note", text: `asked for a change to the plan: ${change}` });
     await this.openLive(s.title);
     await this.live("running");
@@ -259,6 +266,7 @@ export class Engine {
     const dir = await this.checkout("baseline", s.base, plan.setup);
     const notes = await checkBaseline(plan, dir, 2 * MINUTE, join(log.dir, "logs")).finally(() => this.drop("baseline"));
     if ((await run("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: git.repo, maxBuffer: 1 << 26 })).stdout.trim()) notes.push("Your folder has changes that are not committed. This run starts from the last commit, without them.");
+    for (const e of log.events().slice(from)) if (e.kind === "note" && e.text.startsWith("setup ")) notes.push(e.text);
     if (jobs.some((j) => j.own && j.name === plan.type)) notes.push(`This repository brings its own "${plan.type}" job type. .longrun/jobs has what it tells the planner and the checker.`);
     const hash = planHash(plan);
     await this.add({ kind: "plan.proposed", plan, hash, notes });
@@ -334,7 +342,10 @@ export class Engine {
   async execute(reason = "resumed"): Promise<RunState> {
     const start = this.state();
     if (!start.approved) throw new Error("the plan is not approved yet");
-    if (start.status === "done" || start.status === "cancelled") return start;
+    if (start.status === "done" || start.status === "cancelled") {
+      if (this.d.config.push) await this.save(); // finished here, but perhaps never pushed
+      return start;
+    }
     if (await this.d.git.isCheckedOut(start.branch)) throw new Error(`${start.branch} is checked out somewhere, and longrun needs to move it. Switch that checkout to another branch, then: longrun resume ${this.d.log.id}`);
     if ((await stopOrphans(join(this.d.log.dir, "logs"))) > 0) this.d.say?.("stopped a session left over from last time");
     await this.openLive(start.title);
@@ -361,7 +372,9 @@ export class Engine {
     for (const n of s.nodes.values()) {
       if (n.status !== "running") continue;
       const commit = await this.d.git.findCommitByTrailer(s.branch, s.base, "Longrun-Step", n.node.id);
-      if (commit) await this.add({ kind: "node.done", node: n.node.id, commit, summary: "Finished just before longrun stopped; its summary was lost.", outcome: null, files: [] });
+      if (!commit) continue;
+      const outcome = await this.d.git.text(["show", "-s", "--format=%(trailers:key=Longrun-Outcome,valueonly)", commit]);
+      await this.add({ kind: "node.done", node: n.node.id, commit, summary: "Finished just before longrun stopped; its summary was lost.", outcome: outcome.trim() || null, files: [] });
     }
   }
 
@@ -441,9 +454,10 @@ export class Engine {
       const { result } = await this.session({ role: "planner", type: s.type, difficulty: "hard" }, undefined, () => ({ prompt: replanPrompt({ plan: s.plan!, state: s, why }), cwd: dir, access: "read" }));
       if (!result.ok) return false;
       // Whatever still waits on a failed step cannot run, so the new plan replaces it.
-      const r = parseReplan(result.text, s, nextSteps(s).blocked.map((b) => b.id));
+      const stuck = nextSteps(s).blocked.map((b) => b.id);
+      const r = parseReplan(result.text, s, stuck);
       await this.add({ kind: "plan.extended", by: "replan", nodes: r.nodes, drop: r.drop, reason: r.reason });
-      return r.nodes.length > 0;
+      return r.nodes.length > 0 || stuck.length > 0; // without the stuck steps there may be nothing left to build
     } catch (err) {
       if (err instanceof Pause || err instanceof Interrupted) throw err;
       await this.add({ kind: "note", text: `the new plan could not be used: ${(err as Error).message.slice(0, 400)}` });
@@ -488,7 +502,8 @@ export class Engine {
       .map((n) => ({ id: n.node.id, title: n.node.title, summary: n.summary! }));
     const feedback = s.nodes.get(node.id)?.lastFailure ?? "";
     // Files from a session that longrun or the machine cut off: whoever builds now must know they are there.
-    const leftOver = (await git.changed(dir)).slice(0, 20);
+    const unmerged = await git.unmerged(dir, s.branch);
+    const leftOver = [...(unmerged ? [`(all of commit ${unmerged.slice(0, 10)}, which you stand on)`] : []), ...(await git.changed(dir)).slice(0, 20)];
 
     const ask = async (extra: string) => this.session(
       { role: "builder", type: s.type, difficulty: node.difficulty, ...(last && lastBuilder ? { exclude: [lastBuilder] } : {}) }, node.id,
@@ -509,7 +524,7 @@ export class Engine {
       const reason = `${result.failure?.kind ?? "error"}: ${result.failure?.message ?? "no reason given"}`.slice(0, 500);
       const final = attempt >= NODE_TRIES;
       // Work that exists is kept: the check decides whether it is good, not how the session ended.
-      if (!final || (await git.changed(dir)).length === 0) {
+      if (!final || ((await git.changed(dir)).length === 0 && !unmerged)) {
         await this.add({ kind: "node.failed", node: node.id, attempt, reason, final });
         if (final) await this.drop(`step-${node.id}`);
         return;
@@ -518,10 +533,11 @@ export class Engine {
     }
     let said = parseOutcome(result.text);
     const files = await git.changed(dir);
-    const message = `${node.title}\n\nLongrun-Step: ${node.id}`;
+    const message = `${node.title}\n\nLongrun-Step: ${node.id}${said.outcome ? `\nLongrun-Outcome: ${said.outcome}` : ""}`;
     let commit: string | null;
     try {
-      commit = await git.commitAll(dir, message);
+      // Nothing new can still mean something to merge: longrun may have been stopped after the commit, before the merge.
+      commit = (await git.commitAll(dir, message)) ?? (await git.unmerged(dir, s.branch));
     } catch (err) {
       // A crash in the middle of a merge can leave conflict markers. The next try is told about them.
       const reason = (err as Error).message.slice(0, 500);
@@ -583,7 +599,7 @@ export class Engine {
     const done = [...s.nodes.values()].filter((n) => n.status === "done");
     const builder = this.lastBuilder();
     const files = (await this.d.git.diffStat(s.base, commit)).split("\n").map((l) => l.split("|")[0]!.trim()).filter(Boolean).slice(0, 200);
-    for (;;) {
+    for (let busy = 0; ; ) {
       const checker = this.on("checker") ? await this.choose({ role: "checker", type: s.type, difficulty: "hard", ...(builder ? { avoidLab: builder.lab, builder: builder.model } : {}) }) : null;
       const dir = await this.checkout(`check-${round}`, commit, plan.setup);
       const out = await runGate({
@@ -597,9 +613,17 @@ export class Engine {
       let again = false;
       for (const x of out.sessions) {
         await this.noteSession("checker", undefined, x, x.result);
-        again ||= await this.restLab(x, x.result, 2);
+        if (x.result.failure?.kind === "transient") busy++;
+        again ||= await this.restLab(x, x.result, busy);
       }
-      if (again) continue;
+      if (again) {
+        busy = 0;
+        continue;
+      }
+      if (out.sessions.at(-1)?.result.failure?.kind === "transient") {
+        await this.wait(busy * 15_000);
+        continue;
+      }
       const passed = out.claims.length > 0 && out.claims.every((c) => c.verdict === "verified");
       await this.add({ kind: "gate", round, commit, claims: out.claims, passed });
       // Work nobody could judge says nothing about who built it.

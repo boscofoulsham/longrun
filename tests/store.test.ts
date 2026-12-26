@@ -40,7 +40,9 @@ describe("event log", () => {
   it("refuses a second holder, takes over a dead one, and lists runs newest first", async () => {
     const { dir } = await repo();
     const log = await RunLog.create(dir, newRunId(new Date("2026-01-01T10:00:00Z")));
-    await RunLog.create(dir, newRunId(new Date("2026-02-01T10:00:00Z")));
+    const newer = await RunLog.create(dir, newRunId(new Date("2026-02-01T10:00:00Z")));
+    await RunLog.create(dir, newRunId(new Date("2026-03-01T10:00:00Z"))); // killed before its first event: not a run
+    for (const l of [log, newer]) await l.append({ kind: "note", text: "x" });
     const release = await log.lock();
     await expect(log.lock()).rejects.toThrow(/another process/);
     await release();
