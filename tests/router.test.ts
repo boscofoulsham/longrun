@@ -68,6 +68,8 @@ describe("builder and planner", () => {
     expect(moved?.ref.id).toBe("claude");
     expect(moved?.reason).toMatch(/codex is out of usage until/);
     expect(r.pick(ask({ limited: new Map([["openai", "2026-12-26T11:00:00Z"]]) }))?.ref.id).toBe("codex");
+    expect((await make({ model: "codex" }, ["codex"])).replaced()).toEqual([expect.stringMatching(/^You chose codex, but it cannot be used: not signed in\. Another/)]);
+    expect((await make({ model: "codex" }, ["claude"])).replaced()).toEqual([]);
     expect((await make({ model: "codex" }, ["codex"])).pick(ask())?.reason).toMatch(/unavailable \(not signed in\)/);
   });
 

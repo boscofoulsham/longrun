@@ -33,6 +33,8 @@ git clone https://github.com/boscofoulsham/longrun && cd longrun && npm ci && np
 longrun models
 ```
 
+That shows which models are ready. longrun uses your subscriptions: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `CODEX_API_KEY` bill by the token, so they are ignored unless you set `LONGRUN_ALLOW_API_KEYS=1`.
+
 Then, in the folder you want work done in:
 
 ```bash

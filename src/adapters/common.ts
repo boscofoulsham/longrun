@@ -7,6 +7,12 @@ import { baseEnv, classifyFailure, noUsage, runProcess, scrubSecrets, type Spawn
 /** API keys bill by the token, so they are only passed when the person says so. */
 export const apiKeysAllowed = (): boolean => process.env["LONGRUN_ALLOW_API_KEYS"] === "1";
 
+/** For the "not signed in" message, so that a key that is set but not used is no riddle. */
+export const unusedKey = (...names: string[]): string => {
+  const name = apiKeysAllowed() ? undefined : names.find((n) => process.env[n]);
+  return name ? ` ${name} is set but not used, because it bills by the token. To allow that, set LONGRUN_ALLOW_API_KEYS=1.` : "";
+};
+
 export function childEnv(ref: ModelRef, names: string[]): Record<string, string> {
   return { ...baseEnv(names), ...ref.env };
 }

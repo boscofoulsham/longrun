@@ -117,13 +117,12 @@ async function main(argv: string[]): Promise<number> {
     const ids = rest[0] || command === "report" ? [await pick(rest[0])] : known.slice(0, 10);
     if (ids.length === 0) console.log("no runs yet");
     for (const id of ids) {
-      const seen = await lookAt(git, id).catch((err: unknown) => (rest[0] ? Promise.reject(err as Error) : (err as Error).message));
+      const seen = await lookAt(git, id).then((x) => ({ ...x, s: foldEvents(x.events) })).catch((err: unknown) => (rest[0] ? Promise.reject(err as Error) : (err as Error).message));
       if (typeof seen === "string") {
         console.error(`${id}: cannot be read (${seen})`);
         continue;
       }
-      const { events, working, report } = seen;
-      const s = foldEvents(events);
+      const { s, working, report } = seen;
       // While a run goes on, its last report is about an earlier stop.
       if (command === "report") console.log(["running", "checking"].includes(s.status) ? renderStatus(id, s, working) : (report ?? renderStatus(id, s, working)));
       else if (o.json) console.log(JSON.stringify({ id, status: s.status, working, title: s.title, branch: s.branch, result: s.result, spent: s.spent, steps: [...s.nodes.values()].map((n) => ({ id: n.node.id, status: n.status, model: n.model })), checks: s.gates.at(-1)?.claims ?? [] }));
@@ -159,8 +158,10 @@ async function main(argv: string[]): Promise<number> {
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
+  const router = await Router.create(config);
+  for (const line of router.replaced()) console.error(`warning: ${line}`);
   const engine = new Engine({
-    config, router: await Router.create(config), git, log, commonplace: connectCommonplace(config, git.repo), signal: stop.signal,
+    config, router, git, log, commonplace: connectCommonplace(config, git.repo), signal: stop.signal,
     say: (line) => console.error(`[${new Date().toTimeString().slice(0, 5)}] ${line}`),
   });
   try {

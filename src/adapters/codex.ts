@@ -1,6 +1,6 @@
 // Codex CLI, non-interactive. Flags checked against `codex exec --help` 0.180.0.
 import type { Adapter, AgentRequest, AgentResult, ModelRef, Usage } from "../types.ts";
-import { apiKeysAllowed, childEnv, findBinary, lastWords, num, type Outcome, parseLine, probe, record, runSession, str, toResult } from "./common.ts";
+import { apiKeysAllowed, childEnv, findBinary, lastWords, num, type Outcome, parseLine, probe, record, runSession, str, toResult, unusedKey } from "./common.ts";
 
 const env = (ref: ModelRef): Record<string, string> =>
   childEnv(ref, ["CODEX_HOME", "CODEX_CA_CERTIFICATE", ...(apiKeysAllowed() ? ["OPENAI_API_KEY", "CODEX_API_KEY"] : [])]);
@@ -44,7 +44,7 @@ export const codex: Adapter = {
     if (ref.args?.some((a) => a === "--oss" || a.startsWith("--local-provider") || /^model_providers?[.=]/.test(a))) return { ok: true, reason: `${bin} uses the provider set in args.` };
     if (apiKeysAllowed() && (process.env["CODEX_API_KEY"] || process.env["OPENAI_API_KEY"])) return { ok: true, reason: `${bin} has an API key.` };
     const proc = await probe([bin, "login", "status"], env(ref));
-    return proc.code === 0 ? { ok: true, reason: `${bin} is signed in.` } : { ok: false, reason: `${bin} is not signed in (try "codex login --device-auth").` };
+    return proc.code === 0 ? { ok: true, reason: `${bin} is signed in.` } : { ok: false, reason: `${bin} is not signed in (try "codex login --device-auth").${unusedKey("CODEX_API_KEY", "OPENAI_API_KEY")}` };
   },
 
   async run(ref, req): Promise<AgentResult> {

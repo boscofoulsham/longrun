@@ -1,7 +1,7 @@
 // Claude Code, headless. Flags checked against `claude --help` 2.1.358.
 import type { Adapter, AgentRequest, AgentResult, ModelRef, Usage } from "../types.ts";
 import { classifyFailure } from "./process.ts";
-import { apiKeysAllowed, childEnv, findBinary, lastWords, num, type Outcome, parseLine, probe, record, runSession, str, toResult } from "./common.ts";
+import { apiKeysAllowed, childEnv, findBinary, lastWords, num, type Outcome, parseLine, probe, record, runSession, str, toResult, unusedKey } from "./common.ts";
 
 // Naming the tools keeps their definitions small and leaves subagents and workflows out.
 const WRITE_TOOLS = "Bash,Edit,Write,Read,Glob,Grep,WebSearch,WebFetch";
@@ -74,7 +74,7 @@ export const claude: Adapter = {
     }
     return proc.code === 0 && status?.["loggedIn"] === true
       ? { ok: true, reason: `${bin} is signed in.` }
-      : { ok: false, reason: `${bin} is not signed in (try "claude setup-token").` };
+      : { ok: false, reason: `${bin} is not signed in (try "claude setup-token").${unusedKey("ANTHROPIC_API_KEY")}` };
   },
 
   async run(ref, req): Promise<AgentResult> {

@@ -270,7 +270,7 @@ export class Engine {
     const dir = await this.checkout("baseline", s.base, plan.setup);
     const notes = await checkBaseline(plan, dir, 2 * MINUTE, join(log.dir, "logs")).finally(() => this.drop("baseline"));
     if ((await run("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd: git.repo, maxBuffer: 1 << 26 })).stdout.trim()) notes.push("Your folder has changes that are not committed. This run starts from the last commit, without them.");
-    notes.push(...hidden);
+    notes.push(...hidden, ...this.d.router.replaced());
     for (const e of log.events().slice(from)) if (e.kind === "note" && e.text.startsWith("setup ")) notes.push(e.text);
     if (jobs.some((j) => j.own && j.name === plan.type)) notes.push(`This repository brings its own "${plan.type}" job type. .longrun/jobs has what it tells the planner and the checker.`);
     const hash = planHash(plan);
@@ -500,7 +500,7 @@ export class Engine {
     const plan = s.plan!;
     const attempt = (s.nodes.get(node.id)?.attempts ?? 0) + 1;
     const last = s.governor.at(-1)?.decision === "switch" && node.id.startsWith("fix-");
-    const lastBuilder = [...s.nodes.values()].filter((n) => n.status === "done" && n.model).at(-1)?.model;
+    const lastBuilder = this.d.log.events().filter((e) => e.kind === "session").filter((e) => e.role === "builder").at(-1)?.model;
     // Marked running before anything slow, so the scheduler does not start it twice.
     await this.add({ kind: "node.started", node: node.id, attempt, model: "choosing" });
     const dir = await this.checkout(`step-${node.id}`, await git.head(s.branch), plan.setup);

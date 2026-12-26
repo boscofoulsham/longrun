@@ -125,6 +125,15 @@ describe("engine", () => {
     expect((await e.execute()).status).toBe("done");
   });
 
+  it("switches away from a model whose sessions never finish", async () => {
+    const { make, said } = await setup(
+      (_r, req) => (req.role === "planner" ? say(yaml(ONE)) : fail({ kind: "error", message: "segfault" })),
+      (_r, req) => put(req, "a.txt", "hello\n"), { model: "alpha" },
+    );
+    expect((await go(await make())).status).toBe("done");
+    expect(said.join("\n")).toMatch(/builder fix-\d on beta/);
+  });
+
   it("repairs, then switches model, then replans, then stops, when nothing helps", async () => {
     const builders: string[] = [];
     const { make } = await setup((ref, req) => {

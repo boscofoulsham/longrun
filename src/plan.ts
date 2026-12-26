@@ -230,7 +230,7 @@ export function hides(run: string): string | null {
   // What is inside quotes, or escaped, is not shell to look at, unless it is run as shell.
   const bare = run.replace(/\\.|'[^']*'|"(?:[^"\\]|\\.)*"/g, "_").replace(/(^|\s)#.*$/, "");
   if (/['"\\]|<</.test(bare)) return "it has more than one line";
-  if (/\beval\b|sh\s+(-\S+\s+)*-\w*c\b/.test(bare) || /\$\(|`|[<>]\(/.test(run.replace(/\$\(wc -[a-z] < [\w./-]+\)/g, ""))) return "it runs shell inside shell";
+  if (/\beval\b|sh\s+(-\S+\s+)*-\w*c\b/.test(bare) || /\$\(|`|[<>]\(/.test(/\[\[/.test(run) ? run : run.replace(/\$\(wc -[a-z] < [\w./-]+\)/g, ""))) return "it runs shell inside shell";
   // Here a missing file looks the same as a clean one, unless the exit code can be looked at on its own.
   if (/&&/.test(bare) && /(^|&&)\s*!/.test(bare)) return "a ! test has to stand alone";
   if (/^\s*(for|while|until|if|case|function|select)\b|^\s*[({]|;|\|\|/.test(bare)) return "it uses a loop, a condition, ; or ||";
