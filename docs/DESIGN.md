@@ -44,7 +44,8 @@ src/engine/state.ts          pure: fold events into state, which nodes are ready
 src/engine/governor.ts       pure: repair, switch, replan, ask or stop
 src/engine/run.ts            the loop
 src/gate.ts                  runs the done commands, then the checker (contract B)
-src/links/commonplace.ts     contracts A and C over MCP, and the local fake
+src/links/commonplace.ts     contracts A and C over MCP, or local files
+src/links/live.ts            the live record: every update is queued in the run folder, sent in order, and sent again if it did not arrive
 src/lessons.ts               what this run should teach the next one
 src/report.ts                the report, and what `status` prints
 src/cli.ts                   commands
@@ -63,6 +64,7 @@ src/cli.ts                   commands
 ## Rules
 
 - **The log is the truth.** State is a fold over `events.jsonl`. A step without `node.done` runs again after a crash.
+- **The live record is a queue, not a call.** An update is written to `live.jsonl` before it is sent, and stays there until the server has it. A run killed between logging its end and queuing it is put right by the next `resume`. A lost answer is settled by reading the run's events back, so nothing is recorded twice. What never arrived is said in the terminal and the report.
 - **Usage limit** (`limit`, `auth`): that lab rests until its reset time (default 60 minutes) and the same step goes on, in the same worktree with the work so far, on another lab's model. No lab left: wait if the budget allows, otherwise finish `paused`, resumable.
 - **Busy** (`transient`): wait and retry the same model, twice.
 - **Unknown is not zero, skipped is not passed.** A session that reports no usage is counted as unknown. A run whose claims nobody could check finishes `needs_you`, not `done`.
@@ -75,4 +77,4 @@ src/cli.ts                   commands
 
 ## Run folder
 
-`<repo>/.longrun/runs/<id>/`: `events.jsonl`, `plan.yaml`, `report.md`, `brief.md`, `logs/`. Work branch `longrun/<id>`. State branch `longrun-state/<id>` holds `events.jsonl`, `plan.yaml`, `plan.md`, `report.md` and `live.json`, and nothing else: logs stay, and `brief.md` comes from private memory. With `--push` both go to `origin` after approval and after every step, so a new machine can `longrun resume <id>`. If a push fails, the result says the work is not on origin and the command exits 1.
+`<repo>/.longrun/runs/<id>/`: `events.jsonl`, `plan.yaml`, `report.md`, `brief.md`, `logs/`. Work branch `longrun/<id>`. State branch `longrun-state/<id>` holds `events.jsonl`, `plan.yaml`, `plan.md`, `report.md`, `live.jsonl` (updates for the memory server) and `live.json` (how many of them arrived), and nothing else: logs stay, and `brief.md` comes from private memory. With `--push` both go to `origin` after approval and after every step, so a new machine can `longrun resume <id>`. If a push fails, the result says the work is not on origin and the command exits 1.

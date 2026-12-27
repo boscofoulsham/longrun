@@ -129,7 +129,7 @@ test("markscheme decides when it is there, and is called as contract B says", as
   expect(out.claims.map((c) => c.checker)).toEqual(["command", "markscheme (stub:big)"]);
   expect(out.sessions[0]!.result.usage).toMatchObject({ inputTokens: 100, outputTokens: 20, known: true });
   const flags = readdirSync(logDir).find((f) => f.endsWith(".flags"))!;
-  expect(JSON.parse(readFileSync(join(logDir, flags), "utf8"))).toMatchObject({ checker: "stub:big", "builder-lab": "lab-a", timeout: "10", repo: dir });
+  expect(JSON.parse(readFileSync(join(logDir, flags), "utf8"))).toMatchObject({ checker: "stub:big", "builder-lab": "other", timeout: "10", repo: dir });
 });
 
 test("markscheme can overturn a command that passed, but its doubt alone does not", async () => {

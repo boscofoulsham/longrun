@@ -33,5 +33,5 @@ parallel: 3 # builders working at once
 push: false # push the work branch and run state to origin after every step (yours only, or --push)
 markscheme: null # argv prefix of the markscheme CLI, for example ["markscheme"]; null uses the built-in checker (yours only)
 results: ~/.longrun/results.jsonl # measured results the router reads and longrun adds to (yours only)
-# commonplace: { url: "https://memory.example.com/mcp", tokenEnv: COMMONPLACE_TOKEN } # unset reads COMMONPLACE_URL, else a local fake (yours only)
+# commonplace: { url: "https://memory.example.com/mcp", tokenEnv: COMMONPLACE_TOKEN } # unset reads COMMONPLACE_URL, else local files (yours only)
 off: [] # parts to switch off: planner, checker, parallel, governor, memory, router (yours only)

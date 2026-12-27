@@ -1,7 +1,7 @@
 // The loop. Everything it learns goes to the event log first, then the state is folded again from the log.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -17,6 +17,7 @@ import { renderReport } from "../report.ts";
 import type { PickInput, Router } from "../router.ts";
 import { checkpoint } from "../store/checkpoint.ts";
 import type { Git } from "../store/git.ts";
+import { LiveRecord } from "../links/live.ts";
 import type { RunLog } from "../store/log.ts";
 import type { AgentRequest, AgentResult, Choice, ClaimResult, Commonplace, Config, EventBody, LiveStatus, Needs, Part, Plan, PlanNode, Role, RunState } from "../types.ts";
 import { decide, decideBlocked, failing } from "./governor.ts";
@@ -54,7 +55,9 @@ const clash = (paths: string[]): string => `Your work is done, but another step 
 
 export class Engine {
   private readonly d: Deps;
-  private liveId: string | null = null;
+  private record: LiveRecord | null = null;
+  /** What was last said about updates that did not arrive. */
+  private told = "";
   private mergeQueue: Promise<unknown> = Promise.resolve();
   private saving: Promise<void> = Promise.resolve();
   private brief = "";
@@ -89,31 +92,40 @@ export class Engine {
     const line = describe(body);
     if (!line) return;
     this.d.say?.(line);
-    if (!this.liveId || body.kind === "run.finished") return; // the handback says how it ended
+    if (!this.record || body.kind === "run.finished") return; // the handback says how it ended
     if (body.kind === "gate") {
       for (const c of body.claims) {
-        await this.d.commonplace.update(this.liveId, { event: { kind: "check", text: `${c.verdict}: ${c.claim}`, data: { claim: c.claim, verdict: c.verdict, evidence: c.evidence, checker: c.checker } } });
+        await this.record.update({ event: { kind: "check", text: `${c.verdict}: ${c.claim}`, data: { claim: c.claim, verdict: c.verdict, evidence: c.evidence, checker: c.checker } } });
       }
       return;
     }
     const kind = body.kind === "governor" || body.kind === "run.approved" || body.kind === "plan.extended" ? "decision" : body.kind === "node.failed" || body.kind === "lab.limited" ? "error" : "progress";
-    await this.d.commonplace.update(this.liveId, { event: { kind, text: line } });
+    await this.record.update({ event: { kind, text: line } });
   }
 
   private async live(status: LiveStatus, needs: Needs | null = null): Promise<void> {
-    if (this.liveId) await this.d.commonplace.update(this.liveId, { status, needs });
+    await this.record?.update({ status, needs });
   }
 
   private async openLive(title: string): Promise<void> {
     if (!this.on("memory")) return;
-    const file = join(this.d.log.dir, "live.json");
-    this.liveId = await readFile(file, "utf8").then((t) => (JSON.parse(t) as { id: string }).id, () => null);
-    if (this.liveId) return;
-    this.liveId = await this.d.commonplace.start({
+    this.record ??= await LiveRecord.open(this.d.commonplace, this.d.log, {
       title, repo: basename(this.d.git.repo), agent: "longrun",
       chat_url: process.env["LONGRUN_CHAT_URL"] ?? null, parent_id: process.env["LONGRUN_PARENT_RUN"] ?? null,
     });
-    if (this.liveId) await this.d.log.writeFile("live.json", `${JSON.stringify({ id: this.liveId })}\n`);
+  }
+
+  /** Before longrun stops for any reason: the live record is brought up to date, or the person is told it is not. */
+  private async settleLive(): Promise<void> {
+    await this.record?.settle();
+    this.tellLive();
+  }
+
+  /** Says what the memory server does not have, once. */
+  tellLive(): void {
+    const behind = (this.record?.behind() ?? []).map((line) => `warning: ${line}`).join("\n");
+    if (behind && behind !== this.told) this.d.say?.(behind);
+    this.told = behind;
   }
 
   /** Saves the run to git, one save at a time. After every step, so a lost machine loses at most the steps in progress. */
@@ -282,6 +294,7 @@ export class Engine {
     await log.writeFile("plan.md", renderPlan(plan, notes));
     await log.writeFile("plan.yaml", stringify(plan));
     await this.live("needs_you", { question: `Approve the plan for: ${s.title}?${plan.left_out?.length ? ` It leaves out: ${plan.left_out.join("; ")}` : ""}`, options: [`longrun approve ${log.id}`, `longrun change ${log.id} "what to change"`, `longrun cancel ${log.id}`], url: null });
+    await this.settleLive();
     if (config.push) await git.createBranch(s.branch, s.base).catch(() => undefined);
     await this.save();
     return plan;
@@ -326,6 +339,7 @@ export class Engine {
 
   async approve(by: string): Promise<void> {
     const s = this.state();
+    if (s.status === "cancelled") await this.catchUp(s);
     if (s.status === "cancelled") throw new Error("this run was cancelled. Start a new run instead.");
     if (s.approved) return;
     if (!s.plan || !s.planHash) throw new Error("there is no plan to approve yet");
@@ -335,6 +349,20 @@ export class Engine {
     await this.openLive(s.title);
     await this.add({ kind: "run.approved", hash: s.planHash, by });
     await this.live("running");
+    await this.save();
+  }
+
+  /** A run that ended while the memory server was away, or was killed before it had said so: put it right now. */
+  private async catchUp(s: RunState): Promise<void> {
+    const changed = async (name: string): Promise<number> => (await stat(join(this.d.log.dir, name)).catch(() => null))?.mtimeMs ?? 0;
+    const unreported = (await changed("report.md")) < (await changed("events.jsonl")); // the report is written after the ending
+    if ((await changed("live.jsonl")) > 0) {
+      await this.openLive(s.title);
+      await this.record?.ended(s.status === "done" ? "done" : "failed", s.result ?? "");
+    }
+    if (!this.record?.waiting() && !unreported) return;
+    await this.settleLive();
+    await this.writeReport();
     await this.save();
   }
 
@@ -354,6 +382,7 @@ export class Engine {
     const start = this.state();
     if (!start.approved) throw new Error("the plan is not approved yet");
     if (start.status === "done" || start.status === "cancelled") {
+      await this.catchUp(start);
       if (this.d.config.push) await this.save(); // finished here, but perhaps never pushed
       const [told = "", late] = (start.result ?? "").split(OFFLINE);
       if (late === undefined || this.unsaved || !this.d.config.push) return start;
@@ -696,16 +725,23 @@ export class Engine {
       const lessons = lessonsFrom(s, events, basename(this.d.git.repo), new Date(this.now()).toISOString().slice(0, 10));
       if (lessons.length > 0) await this.d.commonplace.remember(lessons);
     }
-    const stat = s.approved ? await this.d.git.diffStat(s.base, s.branch).catch(() => "") : "";
-    await this.d.log.writeFile("report.md", renderReport(this.d.log.id, s, events, stat, this.d.commonplace.warnings()));
-    if (this.liveId) {
-      if (status === "done") {
-        await this.d.commonplace.update(this.liveId, { event: { kind: "handback", text: result } });
-        await this.d.commonplace.finish(this.liveId, "done", result);
-      } else if (status === "failed" || status === "cancelled") await this.d.commonplace.finish(this.liveId, "failed", result);
-      else await this.live("needs_you", { question: result, options: [`longrun resume ${this.d.log.id}`, `longrun status ${this.d.log.id}`], url: null });
-    }
+    await this.writeReport(); // now, in case longrun is killed while it waits for the server
+    const before = this.liveWarnings();
+    if (status === "done" || status === "failed" || status === "cancelled") await this.record?.ended(status === "done" ? "done" : "failed", result);
+    else await this.live("needs_you", { question: result, options: [`longrun resume ${this.d.log.id}`, `longrun status ${this.d.log.id}`], url: null });
+    await this.settleLive();
+    if (this.liveWarnings() !== before) await this.writeReport(); // the last updates are the ones that matter most
     await this.save();
+  }
+
+  private liveWarnings(): string {
+    return [...(this.record?.behind() ?? []), ...this.d.commonplace.warnings()].join("\n");
+  }
+
+  private async writeReport(): Promise<void> {
+    const s = this.state();
+    const changed = s.approved ? await this.d.git.diffStat(s.base, s.branch).catch(() => "") : "";
+    await this.d.log.writeFile("report.md", renderReport(this.d.log.id, s, this.d.log.events(), changed, [...(this.record?.behind() ?? []), ...this.d.commonplace.warnings()]));
   }
 
   private async cleanUp(): Promise<void> {

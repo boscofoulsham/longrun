@@ -5,13 +5,14 @@ import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { scrubSecrets } from "../adapters/process.ts";
-import type { Commonplace, Config, LiveEvent, LiveStatus } from "../types.ts";
+import type { Commonplace, Config, LiveEvent, LiveSent, SeenEvent } from "../types.ts";
 
 const LESSONS = "topics/agent-lessons.md";
 const TIMEOUT_MS = 10_000;
 const REST_MS = 60_000; // after a failed connection, so a dead server costs one timeout a minute, not one per update
 type StartInput = Parameters<Commonplace["start"]>[0];
 type Change = Parameters<Commonplace["update"]>[1];
+type Ending = Parameters<Commonplace["finish"]>[1];
 type Json = Record<string, unknown>;
 
 export function connectCommonplace(config: Config, repo: string): Commonplace {
@@ -19,6 +20,7 @@ export function connectCommonplace(config: Config, repo: string): Commonplace {
   return config.commonplace ? new McpCommonplace(config.commonplace, local) : local;
 }
 
+const failedTo = (why: string): LiveSent => ({ ok: false, kind: "failed", why });
 const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const errorText = (e: unknown): string => {
   if (!(e instanceof Error)) return String(e);
@@ -38,15 +40,59 @@ function tidyLessons(lines: string[]): string[] {
     .map((l) => scrubSecrets(l.startsWith("[observed]") ? l : `[observed] ${l}`).slice(0, 2000));
 }
 
+// ---------- what the server takes ----------
+
+// Its limits (docs/runs.md there). One value over a limit gets the whole update refused, so cut it rather than lose it.
+const MAX = { line: 200, agent: 100, text: 4000, question: 1000, options: 10, evidence: 5000, claim: 1500, data: 8000 };
+const WITHHELD = "Withheld by the server's privacy filter. See the report on the machine longrun ran on.";
+// eslint-disable-next-line no-control-regex
+const CONTROL = /\u001b\[[0-9;?]*[A-Za-z]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|[\uD800-\uDFFF]/gu;
+
+/** `keepEnd`: cut from the middle, because the error is at the end of what a command printed. */
+function fit(value: string, max: number, { oneLine = false, keepEnd = false } = {}): string {
+  const text = (oneLine ? value.replace(/\s+/g, " ") : value).replace(CONTROL, "").trim();
+  const head = keepEnd ? Math.floor(max / 4) : max - 5;
+  const cut = text.length <= max ? text : `${text.slice(0, head)} ... ${keepEnd ? text.slice(head + 5 - max) : ""}`;
+  return cut.replace(CONTROL, "").trim() || "(empty)"; // again: a cut can leave half an emoji
+}
+const fitStart = (run: StartInput): Json => Object.fromEntries(Object.entries(run).filter(([, v]) => v !== null)
+  .map(([k, v]) => [k, k === "title" || k === "repo" ? fit(String(v), MAX.line, { oneLine: true }) : k === "agent" ? fit(String(v), MAX.agent, { oneLine: true }) : v]));
+function fitChange({ status, needs, event }: Change): Json {
+  return {
+    ...(status ? { status } : {}),
+    ...(needs === undefined ? {} : { needs: needs && { ...needs, question: fit(needs.question, MAX.question), options: needs.options.slice(0, MAX.options).map((o) => fit(o, MAX.line)) } }),
+    ...(event ? { event: { ...event, text: fit(event.text, MAX.text), ...(isObject(event.data) ? { data: fitData(event.data) } : {}) } } : {})
+  };
+}
+function fitData(data: Json): Json {
+  const out = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === "string" ? (k === "evidence" ? fit(v, MAX.evidence, { keepEnd: true }) : fit(v, MAX.claim)) : v]));
+  // The limit is on the JSON, where a quote or a line break counts twice.
+  while (JSON.stringify(out).length > MAX.data && String(out["evidence"] ?? "").length > 100) out["evidence"] = fit(String(out["evidence"]), Math.floor(String(out["evidence"]).length / 2), { keepEnd: true });
+  return out;
+}
+/** The same change without the words the privacy filter disliked: the status and the verdict still get through. */
+function withoutWords({ status, needs, event }: Change): Change {
+  const verdict = isObject(event?.data) ? event.data["verdict"] : undefined;
+  return {
+    ...(status ? { status } : {}),
+    ...(needs === undefined ? {} : { needs: needs && { question: WITHHELD, options: [], url: null } }),
+    ...(event ? { event: { kind: event.kind, text: WITHHELD, ...(verdict ? { data: { claim: WITHHELD, verdict, evidence: "", checker: "" } } : {}) } } : {})
+  };
+}
+
+/** True when `seen`, read back from the server, is this event as it would have been sent. */
+export const sameEvent = (event: LiveEvent, seen: SeenEvent): boolean => seen.kind === event.kind && (seen.text === fit(event.text, MAX.text) || seen.text === WITHHELD);
+
 // ---------- local files ----------
 
 /** Kept in the owner's home, not in the repository: a clone could bring its own "memory", or a link to the owner's files. */
 export const memoryDir = (repo: string): string =>
   join(homedir(), ".longrun", "memory", `${basename(repo)}-${createHash("sha256").update(resolve(repo)).digest("hex").slice(0, 6)}`);
 
-/** The exact contract shapes, in files. Used until the real server has them. */
+/** The exact contract shapes, in files. Used when no server is configured. */
 class FakeCommonplace implements Commonplace {
   readonly name = "local files";
+  readonly local = true;
   private readonly dir: string;
   private readonly problems = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
@@ -61,51 +107,62 @@ class FakeCommonplace implements Commonplace {
     return [await read("brief.md"), lessons && `Lessons from earlier runs here:\n${lessons}`].filter(Boolean).join("\n\n").slice(0, maxTokens * 4);
   }
 
-  async start(run: StartInput): Promise<string | null> {
+  async start(run: StartInput): Promise<LiveSent> {
     const id = `local-${randomUUID().slice(0, 8)}`;
     const at = new Date().toISOString();
     const { title, repo, chat_url, agent, parent_id } = run;
-    const ok = await this.edit((d) => {
+    const sent = await this.edit((d) => {
       d.runs.push({ id, title, repo, chat_url, agent, parent_id, status: "running", started_at: at, updated_at: at, needs: null, result: null });
     });
-    return ok ? id : null;
+    return sent.ok ? { ok: true, id } : sent;
   }
 
-  async update(id: string, change: Change): Promise<void> {
-    await this.change(id, { ...(change.status ? { status: change.status } : {}), ...(change.needs !== undefined ? { needs: change.needs } : {}) }, change.event);
+  update(id: string, change: Change): Promise<LiveSent> {
+    return this.change(id, { ...(change.status ? { status: change.status } : {}), ...(change.needs !== undefined ? { needs: change.needs } : {}) }, change.event);
   }
 
-  async finish(id: string, status: LiveStatus, result: string): Promise<void> {
-    await this.change(id, { status, result });
+  finish(id: string, status: Ending, result: string): Promise<LiveSent> {
+    return this.change(id, { status, result, needs: null });
   }
+
+  /** A write to a file either happened or it did not, so there is never anything to look up. */
+  async events(): Promise<SeenEvent[]> {
+    return [];
+  }
+
+  wake(): void {}
 
   async remember(lines: string[]): Promise<void> {
     const clean = tidyLessons(lines);
     if (clean.length === 0) return;
-    await this.attempt(async () => {
+    try {
       await mkdir(this.dir, { recursive: true });
       await appendFile(join(this.dir, "lessons.md"), clean.map((l) => `- ${l}\n`).join(""));
-    });
+    } catch (e) {
+      this.problems.add(`lessons were not saved in local files: ${errorText(e)}`);
+    }
   }
 
   warnings(): string[] {
     return [...this.problems];
   }
 
-  private async change(id: string, fields: Json, event?: LiveEvent): Promise<void> {
-    await this.edit((d) => {
+  private async change(id: string, fields: Json, event?: LiveEvent): Promise<LiveSent> {
+    let known = true;
+    const sent = await this.edit((d) => {
       const run = d.runs.find((r) => r["id"] === id);
-      if (!run) throw new Error(`there is no run ${id}`);
+      if (!run) return void (known = false);
       const at = new Date().toISOString();
       Object.assign(run, fields, { updated_at: at });
       if (event) d.events.push({ run_id: id, at, kind: event.kind, text: event.text, data: event.data ?? null });
     });
+    return known ? sent : { ok: false, kind: "gone", why: `there is no run ${id}` };
   }
 
   /** One edit at a time, written to a new file and renamed, so a crash never leaves half a file. */
-  private edit(change: (d: { runs: Json[]; events: Json[] }) => void): Promise<boolean> {
+  private edit(change: (d: { runs: Json[]; events: Json[] }) => void): Promise<LiveSent> {
     const file = join(this.dir, "runs.json");
-    const work = this.queue.then(() => this.attempt(async () => {
+    const work = this.queue.then(async (): Promise<LiveSent> => {
       const text = await readFile(file, "utf8").catch((e: NodeJS.ErrnoException) => {
         if (e.code === "ENOENT") return "{}";
         throw e;
@@ -117,19 +174,10 @@ class FakeCommonplace implements Commonplace {
       const next = `${file}.${process.pid}.tmp`;
       await writeFile(next, JSON.stringify(data, null, 2));
       await rename(next, file);
-    }));
+      return { ok: true };
+    }).catch((e: unknown) => failedTo(errorText(e)));
     this.queue = work.then(() => {});
     return work;
-  }
-
-  private async attempt(work: () => Promise<void>): Promise<boolean> {
-    try {
-      await work();
-      return true;
-    } catch (e) {
-      this.problems.add(`local run state: ${errorText(e)}`);
-      return false;
-    }
   }
 }
 
@@ -143,6 +191,14 @@ class HttpError extends Error {
   }
 }
 
+interface Reply {
+  text: string;
+  data: Json;
+}
+
+/** The server ran the tool, and the tool said no. Anything else that goes wrong may or may not have got through. */
+class ToolError extends Error {}
+
 /** Just enough of MCP Streamable HTTP to call tools. */
 class McpClient {
   private readonly url: string;
@@ -151,6 +207,8 @@ class McpClient {
   private version = "2025-06-18";
   private nextId = 1;
   private connected: Promise<Set<string>> | null = null;
+  /** The server can be reached: it has answered at least once. */
+  answered = false;
 
   constructor(url: string, token: string) {
     this.url = url;
@@ -166,7 +224,7 @@ class McpClient {
     return this.connected;
   }
 
-  async call(name: string, args: Json): Promise<string> {
+  async call(name: string, args: Json): Promise<Reply> {
     await this.tools();
     const request = (): Promise<Json> => this.request("tools/call", { name, arguments: args });
     const result = await request().catch(async (e: unknown) => {
@@ -178,8 +236,9 @@ class McpClient {
     });
     const content = Array.isArray(result["content"]) ? result["content"].filter(isObject) : [];
     const text = content.map((c) => (typeof c["text"] === "string" ? c["text"] : "")).join("\n").trim();
-    if (result["isError"] === true) throw new Error(text || "the tool reported an error");
-    return text || (isObject(result["structuredContent"]) ? JSON.stringify(result["structuredContent"]) : "");
+    if (result["isError"] === true) throw new ToolError(text || "the tool reported an error");
+    // The text is written for a model to read. commonplace puts the fields a program needs in structuredContent.
+    return { text, data: isObject(result["structuredContent"]) ? result["structuredContent"] : parseObject(text) };
   }
 
   private async connect(): Promise<Set<string>> {
@@ -211,6 +270,7 @@ class McpClient {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS)
     });
+    this.answered = true;
     if (!res.ok) {
       await res.body?.cancel();
       throw new HttpError(res.status);
@@ -249,73 +309,82 @@ class McpClient {
 
 class McpCommonplace implements Commonplace {
   readonly name: string;
+  readonly local = false;
   private readonly client: McpClient;
-  private readonly local: FakeCommonplace;
+  private readonly files: FakeCommonplace;
   private readonly token: string;
   private readonly problems = new Set<string>();
-  private readonly localRuns = new Set<string>();
   private restUntil = 0;
+  private restWhy = "";
 
-  constructor(at: { url: string; tokenEnv: string }, local: FakeCommonplace) {
+  constructor(at: { url: string; tokenEnv: string }, files: FakeCommonplace) {
     this.name = `commonplace (${URL.canParse(at.url) ? new URL(at.url).host : "bad url"})`;
     this.token = process.env[at.tokenEnv] ?? "";
     this.client = new McpClient(at.url, this.token);
-    this.local = local;
+    this.files = files;
     if (!this.token) this.problems.add(`commonplace: the variable ${at.tokenEnv} is not set, so calls are made without a sign-in`);
   }
 
   async brief(task: string, maxTokens: number): Promise<string> {
     const max = maxTokens * 4;
     if (await this.has("memory_brief")) {
-      const text = await this.call("memory_brief", { task, max_tokens: maxTokens });
-      if (text !== null) {
-        const reply = parseObject(text);
-        const inner = [reply["brief"], reply["content"], reply["text"]].find((v) => typeof v === "string");
-        return String(inner ?? text).trim().slice(0, max);
-      }
+      const reply = await this.call("memory_brief", { task, max_tokens: maxTokens });
+      if (reply) return (typeof reply.data["brief"] === "string" ? reply.data["brief"] : reply.text).trim().slice(0, max);
     }
     // An older server: past lessons, newest last in the file, and whatever matches the task's words.
     const parts: string[] = [];
     if (await this.has("memory_read")) {
-      const reply = parseObject((await this.call("memory_read", { path: LESSONS })) ?? "");
+      const reply = (await this.call("memory_read", { path: LESSONS }))?.data ?? {};
       const content = typeof reply["content"] === "string" ? reply["content"].replace(/^---\n[\s\S]*?\n---\n/, "").trim() : "";
       if (content) parts.push(`Lessons from earlier work:\n${content.slice(-Math.floor(max / 2))}`);
     }
     if (await this.has("memory_search")) {
       const words = [...new Set(task.toLowerCase().match(/[\p{L}\p{N}-]{4,}/gu) ?? [])];
       const query = words.join(" ").slice(0, 500);
-      const reply = query ? parseObject((await this.call("memory_search", { query, limit: 10 })) ?? "") : {};
+      const reply = (query ? (await this.call("memory_search", { query, limit: 10 }))?.data : null) ?? {};
       const hits = Array.isArray(reply["results"]) ? reply["results"].filter(isObject) : [];
       if (hits.length > 0) parts.push(`From memory:\n${hits.map((h) => `- ${String(h["text"])} (${String(h["path"])}:${String(h["line"])})`).join("\n")}`);
     }
     return parts.join("\n\n").slice(0, max);
   }
 
-  async start(run: StartInput): Promise<string | null> {
-    if (await this.has("run_start")) {
-      const args = Object.fromEntries(Object.entries(run).filter(([, v]) => v !== null));
-      const reply = parseObject((await this.call("run_start", args)) ?? "");
-      const id = reply["id"] ?? reply["run_id"] ?? (isObject(reply["run"]) ? reply["run"]["id"] : undefined);
-      if (typeof id === "string" && id) return id;
-      this.problems.add("commonplace: run_start gave no run id, so live run state is kept in local files");
-    } else if (Date.now() >= this.restUntil) {
-      this.problems.add("commonplace: the server has no run_start yet, so live run state is kept in local files");
+  /** `unsure`: an earlier try may have got through. Then a run like this one that nothing was ever added to is used. */
+  async start(run: StartInput, unsure: boolean): Promise<LiveSent> {
+    const args = fitStart(run);
+    const hidden = fitStart({ ...run, title: "A longrun job (title withheld)" });
+    if (unsure) {
+      const list = await this.send("run_list", { open_only: true, limit: 50 });
+      if (!list.ok) return list;
+      const runs = Array.isArray(list.data["runs"]) ? list.data["runs"].filter(isObject) : [];
+      const mine = runs.find((r) => (r["title"] === args["title"] || r["title"] === hidden["title"]) && r["agent"] === args["agent"] && r["repo"] === args["repo"] && r["status"] === "running" && r["started_at"] === r["updated_at"]);
+      if (typeof mine?.["id"] === "string") return { ok: true, id: mine["id"] };
     }
-    const id = await this.local.start(run);
-    if (id) this.localRuns.add(id);
-    return id;
+    const sent = await this.send("run_start", args, hidden);
+    if (!sent.ok) return sent;
+    const id = isObject(sent.data["run"]) ? sent.data["run"]["id"] : undefined;
+    return typeof id === "string" && id ? { ok: true, id } : failedTo("run_start gave no run id");
   }
 
-  async update(id: string, change: Change): Promise<void> {
-    if (this.isLocal(id)) return this.local.update(id, change);
-    await this.call("run_update", { id, ...change });
+  async update(id: string, change: Change): Promise<LiveSent> {
+    const sent = await this.send("run_update", { id, ...fitChange(change) }, { id, ...withoutWords(change) });
+    if (!sent.ok) return sent;
+    const event = isObject(sent.data["event"]) ? sent.data["event"]["id"] : undefined;
+    return { ok: true, ...(change.event && typeof event === "string" ? { event } : {}) };
   }
 
-  async finish(id: string, status: LiveStatus, result: string): Promise<void> {
-    if (this.isLocal(id)) return this.local.finish(id, status, result);
-    // run_finish is for runs that are over. One that waits for the person stays open, with the result as its handback.
-    if (status === "done" || status === "failed") await this.call("run_finish", { id, status, result });
-    else await this.update(id, { status, event: { kind: "handback", text: result } });
+  finish(id: string, status: Ending, result: string): Promise<LiveSent> {
+    return this.send("run_finish", { id, status, result: fit(result, MAX.text) }, { id, status, result: WITHHELD });
+  }
+
+  async events(id: string): Promise<SeenEvent[] | LiveSent> {
+    const sent = await this.send("run_list", { id });
+    if (!sent.ok) return sent;
+    const events = Array.isArray(sent.data["events"]) ? sent.data["events"].filter(isObject) : [];
+    return events.map((e) => ({ id: String(e["id"] ?? ""), kind: String(e["kind"]), text: typeof e["text"] === "string" ? e["text"] : "" }));
+  }
+
+  wake(): void {
+    this.restUntil = 0;
   }
 
   async remember(lines: string[]): Promise<void> {
@@ -323,16 +392,11 @@ class McpCommonplace implements Commonplace {
     if (clean.length === 0) return;
     if ((await this.has("memory_append")) && (await this.call("memory_append", { path: LESSONS, lines: clean })) !== null) return;
     this.problems.add("commonplace: lessons could not be sent, so they are in ~/.longrun/memory");
-    await this.local.remember(clean);
+    await this.files.remember(clean);
   }
 
   warnings(): string[] {
-    return [...this.problems, ...this.local.warnings()];
-  }
-
-  /** Runs started by an earlier process have ids we never saw, so go by the prefix too. */
-  private isLocal(id: string): boolean {
-    return this.localRuns.has(id) || id.startsWith("local-");
+    return [...this.problems, ...this.files.warnings()];
   }
 
   private async has(tool: string): Promise<boolean> {
@@ -345,7 +409,22 @@ class McpCommonplace implements Commonplace {
     }
   }
 
-  private async call(tool: string, args: Json): Promise<string | null> {
+  /** One call for the live record, or the version without the words if the server's privacy filter refuses them. */
+  private async send(tool: string, args: Json, without?: Json): Promise<Extract<LiveSent, { ok: false }> | { ok: true; data: Json }> {
+    if (Date.now() < this.restUntil) return { ok: false, kind: "failed", why: this.restWhy };
+    try {
+      if (!(await this.client.tools()).has(tool)) return { ok: false, kind: "failed", why: `the server has no ${tool}` };
+      return { ok: true, data: (await this.client.call(tool, args)).data };
+    } catch (e) {
+      const text = errorText(e);
+      if (without && /PRIVACY_REFUSED/.test(text)) return this.send(tool, without);
+      const why = this.reason(e);
+      if (e instanceof ToolError && /NOT_FOUND/.test(text)) return { ok: false, kind: "gone", why };
+      return { ok: false, kind: e instanceof ToolError && /INVALID_FORMAT|PRIVACY_REFUSED|TOO_LARGE|Input validation error/.test(text) ? "refused" : "failed", why };
+    }
+  }
+
+  private async call(tool: string, args: Json): Promise<Reply | null> {
     if (Date.now() < this.restUntil) return null;
     try {
       return await this.client.call(tool, args);
@@ -356,14 +435,20 @@ class McpCommonplace implements Commonplace {
   }
 
   private failed(what: string, e: unknown): void {
+    this.problems.add(`commonplace: ${what}: ${this.reason(e)}`);
+  }
+
+  /** What went wrong, in one line without the token. A server that does not answer is left alone for a while. */
+  private reason(e: unknown): string {
     let why = scrubSecrets(errorText(e));
     if (this.token) why = why.replaceAll(this.token, "[token]");
-    this.problems.add(`commonplace: ${what}: ${why.replace(/\s+/g, " ").slice(0, 200)}`);
+    why = why.replace(/\s+/g, " ").slice(0, 200);
     const network = e instanceof Error && (e.name === "TimeoutError" || e.message === "fetch failed");
-    if (network || what === "cannot connect") this.restUntil = Date.now() + REST_MS;
+    if (network) [this.restUntil, this.restWhy] = [Date.now() + REST_MS, why];
     const proxied = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"].some((n) => process.env[n]);
-    if (network && proxied && process.env["NODE_USE_ENV_PROXY"] !== "1") {
+    if (network && proxied && !this.client.answered && process.env["NODE_USE_ENV_PROXY"] !== "1") {
       this.problems.add("commonplace: a proxy is set, but Node's fetch ignores it unless NODE_USE_ENV_PROXY=1 is also set");
     }
+    return why;
   }
 }

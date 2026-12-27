@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { startFakeCommonplace } from "./fakes/commonplace.ts";
 
 const CLI = resolve("src/cli.ts");
 let top: string;
@@ -225,4 +226,106 @@ it("explains mistakes in plain words", () => {
   expect(longrun("aprove").stderr).toMatch(/not a command/);
   expect(longrun("status", "nope").stderr).toMatch(/nope/);
   expect(longrun("Do a thing", "--minutes", "soon").stderr).toMatch(/--minutes needs a number/);
+});
+
+// The command runs in its own process while this one plays the memory server, so nothing here may block.
+const withServer = async (...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> => {
+  const child = spawn(process.execPath, [CLI, ...args, "--repo", repo, "--without", "checker"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  let [stdout, stderr] = ["", ""];
+  child.stdout.on("data", (d) => (stdout += String(d)));
+  child.stderr.on("data", (d) => (stderr += String(d)));
+  const status = await new Promise<number | null>((done) => child.once("close", done));
+  return { status, stdout, stderr };
+};
+const folder = (): string => join(repo, ".longrun/runs", readdirSync(join(repo, ".longrun/runs"))[0]!);
+
+it("says when the memory server was away, and puts the whole run there once it is back", async () => {
+  const server = await startFakeCommonplace();
+  env = { ...env, COMMONPLACE_URL: server.url, COMMONPLACE_TOKEN: "x", NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" };
+  writeFileSync(join(top, "go"), "");
+  try {
+    server.fail = () => "drop";
+    const planned = await withServer("Write two small files");
+    expect(planned.status, planned.stderr).toBe(0);
+    expect(planned.stderr).toMatch(/warning: this run is NOT on commonplace .*recorded only on this machine/);
+
+    // Still away: the end of the run says it too, in the terminal and in the report.
+    const id = readdirSync(join(repo, ".longrun/runs"))[0]!;
+    const built = await withServer("approve", id);
+    expect(built.status, built.stderr).toBe(0);
+    expect(built.stderr).toMatch(/NOT on commonplace/);
+    expect(readFileSync(join(folder(), "report.md"), "utf8")).toMatch(/## Warnings[\s\S]*NOT on commonplace/);
+    expect(server.runs.size).toBe(0);
+
+    server.fail = undefined;
+    const again = await withServer("resume", id);
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stderr).not.toMatch(/warning: this run/);
+    expect([...server.runs.values()]).toEqual([expect.objectContaining({ status: "done" })]);
+    const said = server.events.map((e) => String(e["text"]));
+    expect(said[0]).toMatch(/planner|plan ready/);
+    expect(said.at(-1)).toMatch(/^Done/);
+    expect(new Set(server.events.map((e) => e["id"])).size).toBe(server.events.length);
+    expect(readFileSync(join(folder(), "report.md"), "utf8")).not.toMatch(/NOT on commonplace/);
+  } finally {
+    await server.close();
+  }
+});
+
+it("finishes the run on the server though the first try failed, and reports it when none works", async () => {
+  const server = await startFakeCommonplace();
+  env = { ...env, COMMONPLACE_URL: server.url, COMMONPLACE_TOKEN: "x", NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" };
+  writeFileSync(join(top, "go"), "");
+  try {
+    let left = 1;
+    server.fail = (tool) => (tool === "run_finish" && left-- > 0 ? "refuse" : undefined);
+    const one = await withServer("Write two small files", "--yes");
+    expect(one.status, one.stderr).toBe(0);
+    expect([...server.runs.values()]).toEqual([expect.objectContaining({ status: "done" })]);
+    expect(one.stderr).not.toMatch(/warning/);
+
+    rmSync(join(repo, ".longrun"), { recursive: true });
+    server.runs.clear();
+    server.fail = (tool) => (tool === "run_finish" ? "refuse" : undefined);
+    const two = await withServer("Write two small files", "--yes");
+    expect(two.status, two.stderr).toBe(0);
+    expect([...server.runs.values()]).toEqual([expect.objectContaining({ status: "running" })]);
+    const told = /is behind: the last 1 update\(s\) of this run did not arrive, so it may still show an old status \(HTTP 503\)/;
+    expect(two.stderr).toMatch(told);
+    expect(readFileSync(join(folder(), "report.md"), "utf8")).toMatch(told);
+  } finally {
+    await server.close();
+  }
+});
+
+it.each(["before the ending was queued", "between the handback and the ending"])("a run killed %s is put right by resume", async (when) => {
+  const server = await startFakeCommonplace();
+  env = { ...env, COMMONPLACE_URL: server.url, COMMONPLACE_TOKEN: "x", NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" };
+  writeFileSync(join(top, "go"), "");
+  try {
+    const done = await withServer("Write two small files", "--yes");
+    expect(done.status, done.stderr).toBe(0);
+    const id = readdirSync(join(repo, ".longrun/runs"))[0]!;
+    // Put everything back to where kill -9 leaves it: the log says done, and nobody else has been told.
+    const lost = when.startsWith("before") ? 2 : 1;
+    const queue = readFileSync(join(folder(), "live.jsonl"), "utf8").trimEnd().split("\n").slice(0, -lost);
+    writeFileSync(join(folder(), "live.jsonl"), `${queue.join("\n")}\n`);
+    if (lost === 2) server.events.pop();
+    const place = JSON.parse(readFileSync(join(folder(), "live.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(folder(), "live.json"), JSON.stringify({ ...place, sent: queue.length, last: server.events.at(-1)!["id"] }));
+    Object.assign([...server.runs.values()][0]!, { status: "running", result: null });
+    rmSync(join(folder(), "report.md"));
+
+    const again = await withServer("resume", id);
+    expect(again.status, again.stderr).toBe(0);
+    expect([...server.runs.values()]).toEqual([expect.objectContaining({ status: "done", result: expect.stringMatching(/^Done/) })]);
+    expect(server.events.filter((e) => e["kind"] === "handback")).toHaveLength(1);
+    expect(readFileSync(join(folder(), "report.md"), "utf8")).toMatch(/Done/);
+
+    const [events, lines] = [server.events.length, readFileSync(join(folder(), "live.jsonl"), "utf8")];
+    expect((await withServer("resume", id)).status).toBe(0);
+    expect([server.events.length, readFileSync(join(folder(), "live.jsonl"), "utf8")]).toEqual([events, lines]);
+  } finally {
+    await server.close();
+  }
 });

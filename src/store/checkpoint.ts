@@ -1,6 +1,6 @@
 // Copies the run folder to its own branch, so any machine that can fetch the repository can resume.
 // Only these travel. Logs stay behind, and so does brief.md, which comes from the owner's private memory.
-const TRAVELS = ["events.jsonl", "plan.yaml", "plan.md", "report.md", "live.json"];
+const TRAVELS = ["events.jsonl", "plan.yaml", "plan.md", "report.md", "live.jsonl", "live.json"];
 import { mkdir, readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { RunEvent } from "../types.ts";
@@ -17,7 +17,7 @@ async function commitState(git: Git, log: RunLog): Promise<string | null> {
   const files: { path: string; data: Buffer }[] = [];
   for (const path of TRAVELS) {
     const data = await readFile(join(log.dir, path)).catch(() => null);
-    // The id of a run kept in local files means nothing on another machine.
+    // The id of a run kept in local files means nothing on another machine. Older versions kept one in live.json.
     if (!data || (path === "live.json" && data.includes('"local-'))) continue;
     if (SECRET.test(data.toString("utf8"))) return `the run state was not saved to git: ${path} looks as if it holds a secret`;
     files.push({ path, data });

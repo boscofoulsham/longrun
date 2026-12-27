@@ -212,6 +212,7 @@ async function main(argv: string[]): Promise<number> {
     if (!engine.state().plan) (err as Error).message += `\nWhen that is sorted out: longrun resume ${log.id}`;
     throw err;
   } finally {
+    engine.tellLive(); // stopped or failed part way: what the memory server does not have yet
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
     await release().catch(() => undefined);

@@ -231,13 +231,25 @@ export interface LiveEvent {
   text: string;
   data?: unknown;
 }
-/** Commonplace, or the local fake. No method may throw: a dead memory server must not stop a run. */
+/** What came of one update. refused: the server will never take it. gone: it has no such run. failed: it may or may not have got through. */
+export type LiveSent = { ok: true; id?: string; event?: string } | { ok: false; kind: "refused" | "gone" | "failed"; why: string };
+export interface SeenEvent {
+  id: string;
+  kind: string;
+  text: string;
+}
+/** Commonplace, or local files. No method may throw: a dead memory server must not stop a run. LiveRecord decides what is sent. */
 export interface Commonplace {
   name: string;
+  /** True when no server is configured, so local files are where the record belongs. */
+  local: boolean;
   brief(task: string, maxTokens: number): Promise<string>; // contract C; "" when there is none
-  start(run: { title: string; repo: string; agent: string; chat_url: string | null; parent_id: string | null }): Promise<string | null>; // run id
-  update(id: string, change: { status?: LiveStatus; needs?: Needs | null; event?: LiveEvent; agent?: string }): Promise<void>;
-  finish(id: string, status: LiveStatus, result: string): Promise<void>;
+  start(run: { title: string; repo: string; agent: string; chat_url: string | null; parent_id: string | null }, unsure: boolean): Promise<LiveSent>; // with the run's id
+  update(id: string, change: { status?: LiveStatus; needs?: Needs | null; event?: LiveEvent }): Promise<LiveSent>; // with the event's id
+  finish(id: string, status: "done" | "failed", result: string): Promise<LiveSent>;
+  events(id: string): Promise<SeenEvent[] | LiveSent>; // oldest first
+  /** Try the server again now, though it did not answer a moment ago. */
+  wake(): void;
   remember(lines: string[]): Promise<void>; // lessons, each starting with [observed]
-  warnings(): string[]; // what failed to send, for the report
+  warnings(): string[]; // what else went wrong, for the report
 }
