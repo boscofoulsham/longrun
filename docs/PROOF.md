@@ -96,7 +96,7 @@ The other long jobs show no gain. On the building job, longrun with Haiku ran ou
 - **GPT through a ChatGPT plan.** The sign-in was refused by an account setting. Codex CLI was run live, with OpenAI's open gpt-oss-20b.
 - **Gemini CLI and Antigravity CLI.** No sign-in here. Tested against recorded replies.
 - **A real usage limit.** Moving to another lab at a limit was tested with recorded limit messages.
-- **A deployed commonplace server.** The runs above used local files. On 27 December the links to markscheme v3 and commonplace v3 were tested against their real code, with scripted models. That found faults the fakes had hidden: run state never reached the real server, and a lab name markscheme does not know made it refuse to check. Both are fixed.
+- **A real commonplace server.** longrun cannot sign in to one yet, deployed or on your own machine, so the runs above used local files. On 27 December the links to markscheme v3 and commonplace v3 were tested against their real code, with scripted models. That found faults the fakes had hidden: run state never reached the real server, and a lab name markscheme does not know made it refuse to check. Both are fixed.
 - **The GitHub Actions workflow with a real sign-in.**
 
 ## Changes to the marking

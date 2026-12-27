@@ -7,7 +7,7 @@ Updated 27 December 2026. Version 2.0.0.
 **Next, in order of value:**
 
 1. Run it live on GPT through a ChatGPT plan, and on Gemini, once those sign-ins exist.
-2. Sign in to a deployed commonplace. The links to markscheme v3 and commonplace v3 now pass against their real code (`tests/real-*.test.ts`), but a deployed server needs a browser sign-in that longrun cannot do.
+2. Sign in to commonplace. The links to markscheme v3 and commonplace v3 pass against their real code (`tests/real-*.test.ts`), but a real server, deployed or local, needs a browser sign-in that longrun cannot do. Until then jobs stay in local files.
 3. Find jobs where one session really fails, and measure there. On ordinary jobs longrun showed no quality gain.
 4. Improve replanning, which rescued only 6 of 16 runs, or cut it.
 5. Measure the router and memory, which are still unproven.
