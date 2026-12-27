@@ -96,7 +96,7 @@ The other long jobs show no gain. On the building job, longrun with Haiku ran ou
 - **GPT through a ChatGPT plan.** The sign-in was refused by an account setting. Codex CLI was run live, with OpenAI's open gpt-oss-20b.
 - **Gemini CLI and Antigravity CLI.** No sign-in here. Tested against recorded replies.
 - **A real usage limit.** Moving to another lab at a limit was tested with recorded limit messages.
-- **markscheme v3 and commonplace v3.** Not released yet. Tested against fakes that follow the agreed contracts.
+- **A deployed commonplace server.** The runs above used local files. On 27 December the links to markscheme v3 and commonplace v3 were tested against their real code, with scripted models. That found faults the fakes had hidden: run state never reached the real server, and a lab name markscheme does not know made it refuse to check. Both are fixed.
 - **The GitHub Actions workflow with a real sign-in.**
 
 ## Changes to the marking
@@ -112,6 +112,8 @@ Three grading points were loosened after first results were in, because they mar
 | Haiku builds, Sonnet checks, longrun | 9 of 12 | 10 of 12 |
 
 Every row in the tables of ordinary and killed jobs was marked again with the same final graders. Early trial runs, and older versions of longrun, are left out except where this page says so.
+
+The raw results behind these tables were not saved in this repository, so nobody can recount them from here. Run it again to check them.
 
 ## Run it again
 
