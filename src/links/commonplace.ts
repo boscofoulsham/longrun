@@ -38,6 +38,40 @@ function tidyLessons(lines: string[]): string[] {
     .map((l) => scrubSecrets(l.startsWith("[observed]") ? l : `[observed] ${l}`).slice(0, 2000));
 }
 
+// ---------- what the server takes ----------
+
+// Its limits (docs/runs.md there). One value over a limit gets the whole update refused, so cut it rather than lose it.
+const MAX = { line: 200, agent: 100, text: 4000, question: 1000, options: 10, evidence: 5000, claim: 1500 };
+const WITHHELD = "Withheld by the server's privacy filter. See the report on the machine longrun ran on.";
+// eslint-disable-next-line no-control-regex
+const CONTROL = /\u001b\[[0-9;?]*[A-Za-z]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|[\uD800-\uDFFF]/gu;
+
+function fit(value: string, max: number, oneLine = false): string {
+  const text = (oneLine ? value.replace(/\s+/g, " ") : value).trim();
+  // Cut first: half an emoji left at the cut is then removed with the other characters the server refuses.
+  return (text.length > max ? `${text.slice(0, max - 4)} ...` : text).replace(CONTROL, "") || "(empty)";
+}
+const fitStart = (run: StartInput): Json => Object.fromEntries(Object.entries(run).filter(([, v]) => v !== null)
+  .map(([k, v]) => [k, k === "title" || k === "repo" ? fit(String(v), MAX.line, true) : k === "agent" ? fit(String(v), MAX.agent, true) : v]));
+function fitChange({ status, needs, event }: Change): Json {
+  return {
+    ...(status ? { status } : {}),
+    ...(needs === undefined ? {} : { needs: needs && { ...needs, question: fit(needs.question, MAX.question), options: needs.options.slice(0, MAX.options).map((o) => fit(o, MAX.line)) } }),
+    ...(event ? { event: { ...event, text: fit(event.text, MAX.text), ...(isObject(event.data) ? { data: fitData(event.data) } : {}) } } : {})
+  };
+}
+const fitData = (data: Json): Json =>
+  Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === "string" ? fit(v, k === "evidence" ? MAX.evidence : MAX.claim) : v]));
+/** The same change without the words the privacy filter disliked: the status and the verdict still get through. */
+function withoutWords({ status, needs, event }: Change): Change {
+  const verdict = isObject(event?.data) ? event.data["verdict"] : undefined;
+  return {
+    ...(status ? { status } : {}),
+    ...(needs === undefined ? {} : { needs: needs && { question: WITHHELD, options: [], url: null } }),
+    ...(event ? { event: { kind: event.kind, text: WITHHELD, ...(verdict ? { data: { claim: WITHHELD, verdict, evidence: "", checker: "" } } : {}) } } : {})
+  };
+}
+
 // ---------- local files ----------
 
 /** Kept in the owner's home, not in the repository: a clone could bring its own "memory", or a link to the owner's files. */
@@ -143,6 +177,11 @@ class HttpError extends Error {
   }
 }
 
+interface Reply {
+  text: string;
+  data: Json;
+}
+
 /** Just enough of MCP Streamable HTTP to call tools. */
 class McpClient {
   private readonly url: string;
@@ -166,7 +205,7 @@ class McpClient {
     return this.connected;
   }
 
-  async call(name: string, args: Json): Promise<string> {
+  async call(name: string, args: Json): Promise<Reply> {
     await this.tools();
     const request = (): Promise<Json> => this.request("tools/call", { name, arguments: args });
     const result = await request().catch(async (e: unknown) => {
@@ -179,7 +218,8 @@ class McpClient {
     const content = Array.isArray(result["content"]) ? result["content"].filter(isObject) : [];
     const text = content.map((c) => (typeof c["text"] === "string" ? c["text"] : "")).join("\n").trim();
     if (result["isError"] === true) throw new Error(text || "the tool reported an error");
-    return text || (isObject(result["structuredContent"]) ? JSON.stringify(result["structuredContent"]) : "");
+    // The text is written for a model to read. commonplace puts the fields a program needs in structuredContent.
+    return { text, data: isObject(result["structuredContent"]) ? result["structuredContent"] : parseObject(text) };
   }
 
   private async connect(): Promise<Set<string>> {
@@ -267,24 +307,20 @@ class McpCommonplace implements Commonplace {
   async brief(task: string, maxTokens: number): Promise<string> {
     const max = maxTokens * 4;
     if (await this.has("memory_brief")) {
-      const text = await this.call("memory_brief", { task, max_tokens: maxTokens });
-      if (text !== null) {
-        const reply = parseObject(text);
-        const inner = [reply["brief"], reply["content"], reply["text"]].find((v) => typeof v === "string");
-        return String(inner ?? text).trim().slice(0, max);
-      }
+      const reply = await this.call("memory_brief", { task, max_tokens: maxTokens });
+      if (reply) return (typeof reply.data["brief"] === "string" ? reply.data["brief"] : reply.text).trim().slice(0, max);
     }
     // An older server: past lessons, newest last in the file, and whatever matches the task's words.
     const parts: string[] = [];
     if (await this.has("memory_read")) {
-      const reply = parseObject((await this.call("memory_read", { path: LESSONS })) ?? "");
+      const reply = (await this.call("memory_read", { path: LESSONS }))?.data ?? {};
       const content = typeof reply["content"] === "string" ? reply["content"].replace(/^---\n[\s\S]*?\n---\n/, "").trim() : "";
       if (content) parts.push(`Lessons from earlier work:\n${content.slice(-Math.floor(max / 2))}`);
     }
     if (await this.has("memory_search")) {
       const words = [...new Set(task.toLowerCase().match(/[\p{L}\p{N}-]{4,}/gu) ?? [])];
       const query = words.join(" ").slice(0, 500);
-      const reply = query ? parseObject((await this.call("memory_search", { query, limit: 10 })) ?? "") : {};
+      const reply = (query ? (await this.call("memory_search", { query, limit: 10 }))?.data : null) ?? {};
       const hits = Array.isArray(reply["results"]) ? reply["results"].filter(isObject) : [];
       if (hits.length > 0) parts.push(`From memory:\n${hits.map((h) => `- ${String(h["text"])} (${String(h["path"])}:${String(h["line"])})`).join("\n")}`);
     }
@@ -293,9 +329,8 @@ class McpCommonplace implements Commonplace {
 
   async start(run: StartInput): Promise<string | null> {
     if (await this.has("run_start")) {
-      const args = Object.fromEntries(Object.entries(run).filter(([, v]) => v !== null));
-      const reply = parseObject((await this.call("run_start", args)) ?? "");
-      const id = reply["id"] ?? reply["run_id"] ?? (isObject(reply["run"]) ? reply["run"]["id"] : undefined);
+      const reply = (await this.unlessPrivate("run_start", fitStart(run), fitStart({ ...run, title: "A longrun job (title withheld)" })))?.data ?? {};
+      const id = isObject(reply["run"]) ? reply["run"]["id"] : undefined;
       if (typeof id === "string" && id) return id;
       this.problems.add("commonplace: run_start gave no run id, so live run state is kept in local files");
     } else if (Date.now() >= this.restUntil) {
@@ -308,13 +343,15 @@ class McpCommonplace implements Commonplace {
 
   async update(id: string, change: Change): Promise<void> {
     if (this.isLocal(id)) return this.local.update(id, change);
-    await this.call("run_update", { id, ...change });
+    await this.unlessPrivate("run_update", { id, ...fitChange(change) }, { id, ...withoutWords(change) });
   }
 
   async finish(id: string, status: LiveStatus, result: string): Promise<void> {
     if (this.isLocal(id)) return this.local.finish(id, status, result);
     // run_finish is for runs that are over. One that waits for the person stays open, with the result as its handback.
-    if (status === "done" || status === "failed") await this.call("run_finish", { id, status, result });
+    if (status === "done" || status === "failed") {
+      await this.unlessPrivate("run_finish", { id, status, result: fit(result, MAX.text) }, { id, status, result: WITHHELD });
+    }
     else await this.update(id, { status, event: { kind: "handback", text: result } });
   }
 
@@ -345,12 +382,20 @@ class McpCommonplace implements Commonplace {
     }
   }
 
-  private async call(tool: string, args: Json): Promise<string | null> {
+  /** Sends args, or the version without the words if the server's privacy filter refuses them. */
+  private async unlessPrivate(tool: string, args: Json, without: Json): Promise<Reply | null> {
+    let refused = false;
+    const reply = await this.call(tool, args, () => (refused = true));
+    return refused ? this.call(tool, without) : reply;
+  }
+
+  private async call(tool: string, args: Json, onPrivate?: () => void): Promise<Reply | null> {
     if (Date.now() < this.restUntil) return null;
     try {
       return await this.client.call(tool, args);
     } catch (e) {
-      if (!/NOT_FOUND/.test(errorText(e))) this.failed(`${tool} failed`, e); // no lessons file yet is normal
+      if (onPrivate && /PRIVACY_REFUSED/.test(errorText(e))) onPrivate();
+      else if (!/NOT_FOUND/.test(errorText(e))) this.failed(`${tool} failed`, e); // no lessons file yet is normal
       return null;
     }
   }

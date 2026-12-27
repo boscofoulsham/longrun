@@ -325,6 +325,9 @@ type MarkschemeRun =
   | { kind: "answered"; answers: Map<string, Finding>; by: string; session: AgentResult }
   | { kind: "skipped" | "unusable"; why: string; session?: AgentResult };
 
+/** The names markscheme takes. longrun lets a person name any lab, and markscheme refuses to start on one it does not know. */
+const LABS = new Set(["anthropic", "openai", "google", "other"]);
+
 async function runMarkscheme(input: GateInput, argv: string[], checker: Choice, claims: DoneItem[], log: string): Promise<MarkschemeRun> {
   const handback = `${log}.handback.json`;
   await writeFile(handback, JSON.stringify({
@@ -338,7 +341,7 @@ async function runMarkscheme(input: GateInput, argv: string[], checker: Choice, 
   const signIn = Object.keys(process.env).filter((n) => /^MARKSCHEME_|_(HOME|CONFIG_DIR|OAUTH_TOKEN)$/.test(n));
   const r = await runProcess({
     argv: [...argv, "verify", "--handback", handback, "--json", "--repo", input.dir, "--checker", model ? `${adapter}:${model}` : adapter,
-      "--builder-lab", input.builderLab, "--timeout", String(Math.ceil(input.timeoutMs / 1000))],
+      "--builder-lab", LABS.has(input.builderLab) ? input.builderLab : "other", "--timeout", String(Math.ceil(input.timeoutMs / 1000))],
     cwd: input.dir, env: { ...baseEnv(signIn), ...checker.ref.env }, timeoutMs: input.timeoutMs + 15_000, logFile: `${log}.markscheme.log`,
     ...(input.signal ? { signal: input.signal } : {})
   });

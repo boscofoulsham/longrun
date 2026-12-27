@@ -27,4 +27,13 @@ jobs:
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
       - run: npm ci
+      # The two tools longrun joins up with, so that a change in either that breaks the join fails here.
+      - name: Get the real commonplace and markscheme
+        run: |
+          for name in mcp-commonplace markscheme; do
+            git clone -q --depth 1 "https://github.com/boscofoulsham/$name" "$RUNNER_TEMP/$name"
+            (cd "$RUNNER_TEMP/$name" && npm ci --omit=optional --no-audit --no-fund)
+          done
+          echo "COMMONPLACE_DIR=$RUNNER_TEMP/mcp-commonplace" >> "$GITHUB_ENV"
+          echo "MARKSCHEME_DIR=$RUNNER_TEMP/markscheme" >> "$GITHUB_ENV"
       - run: npm run check

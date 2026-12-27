@@ -22,6 +22,7 @@ for (let i = 0; i < rest.length; i++) {
 if (!flags.json || !flags.handback) usage("--handback and --json are needed");
 if (!flags.repo || !existsSync(flags.repo)) usage("--repo must exist");
 if (!/^[a-z]+(:.+)?$/.test(flags.checker ?? "")) usage("--checker must be <adapter>[:<model>]");
+if (!["anthropic", "openai", "google", "other"].includes(flags["builder-lab"])) usage("--builder-lab must be one of anthropic, openai, google, other");
 if (!(Number(flags.timeout) > 0)) usage("--timeout must be seconds");
 
 const input = JSON.parse(readFileSync(flags.handback, "utf8"));
