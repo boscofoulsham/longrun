@@ -75,8 +75,16 @@ It does code, research, growth campaigns and documents. Each kind has its own pl
 
 ## Works with
 
-- **[markscheme](https://github.com/boscofoulsham/markscheme)** as the final gate, through `markscheme verify`. Without it a small built-in checker does the job.
-- **[mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace)** for the starting brief, live run state and lessons learnt. Without it, files in `~/.longrun/memory`.
+- **[markscheme](https://github.com/boscofoulsham/markscheme)** as the final gate, through `markscheme verify`. Without it a small built-in checker does the job. To use it, clone it, run `npm ci` there, and put `markscheme: ["node", "/path/to/markscheme/src/cli.ts"]` in `~/.longrun/config.yaml`.
+- **[mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace)** for the starting brief, live run state and lessons learnt. Without it, files in `~/.longrun/memory`. It needs a sign-in token in `COMMONPLACE_TOKEN`. A deployed server gives those only to a browser sign-in, and longrun cannot do one yet, so for now this link works with a server on your own machine.
+
+## Part of a set
+
+Each works alone. Together they are one setup for running agents:
+
+- [mcp-commonplace](https://github.com/boscofoulsham/mcp-commonplace): the memory, and the live list of jobs.
+- [markscheme](https://github.com/boscofoulsham/markscheme): checks whether "done" is true.
+- **longrun**: this repo, long jobs that survive being cut off.
 
 ## Does it help?
 
@@ -100,7 +108,7 @@ Measured on six realistic jobs. Full tables, limits and the parts that did not h
 - Commands planned by the model run on the machine longrun is on, with your user's access. Run it somewhere you would let an agent work: a cloud session, a container, a runner.
 - A finished run means the listed checks passed and a separate session found no gap. It does not mean there are no bugs. Read the report.
 - State from a step that was cut off half way survives on the same machine, not across machines. Another machine starts that step again.
-- Not run live yet: GPT through a ChatGPT plan, Gemini CLI, Antigravity CLI, a real usage limit, and the Actions workflow with a real sign-in. These are tested against recorded replies. Codex CLI has run live with the open model gpt-oss-20b.
+- Not run live yet: GPT through a ChatGPT plan, Gemini CLI, Antigravity CLI, a real usage limit, and the Actions workflow with a real sign-in. These are tested against recorded replies. The links to markscheme and mcp-commonplace are tested against their real code, with scripted models, not against a deployed memory server. Codex CLI has run live with the open model gpt-oss-20b.
 
 ## Licence
 
