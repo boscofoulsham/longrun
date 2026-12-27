@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { appendFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -240,4 +241,49 @@ test("local files hold the exact contract shapes, and updates made at once are a
   expect(Object.keys(saved.events[0]!).sort()).toEqual(["at", "data", "kind", "run_id", "text"]);
   expect(saved.events.map((e) => e["text"])).toEqual(Array.from({ length: 10 }, (_, i) => `step ${i}`));
   expect([...live.behind(), ...c.warnings()]).toEqual([]);
+});
+
+test("the half line of a killed process does not swallow the next update", async () => {
+  server = await startFakeCommonplace();
+  const log = await newLog();
+  const first = await record(connect(server.url), log);
+  await first.update(progress("one"));
+  await appendFile(join(log.dir, "live.jsonl"), '{"change":{"event":{"kind":"prog');
+  await (await record(connect(server.url), log)).update(progress("two"));
+  const third = await record(connect(server.url), log);
+  expect(third.waiting()).toBe(0);
+  await third.finish("failed", "cancelled by a person");
+  expect(texts()).toEqual(["one", "two"]);
+  expect(only()).toMatchObject({ status: "failed" });
+});
+
+test("a count beyond the lines that can be read does not swallow the ending", async () => {
+  server = await startFakeCommonplace();
+  const log = await newLog();
+  await (await record(connect(server.url), log)).update(progress("one"));
+  const place = JSON.parse(await readFile(join(log.dir, "live.json"), "utf8")) as { sent: number };
+  await writeFile(join(log.dir, "live.json"), JSON.stringify({ ...place, sent: place.sent + 2 }));
+  const next = await record(connect(server.url), log);
+  expect(next.waiting()).toBe(0);
+  await next.finish("done", "ok");
+  expect(only()).toMatchObject({ status: "done", result: "ok" });
+});
+
+test("nothing is sent before it is written down, however many updates come at once", async () => {
+  server = await startFakeCommonplace();
+  const log = await newLog();
+  const live = await record(connect(server.url), log);
+  const early: string[] = [];
+  let sent = 0;
+  server.fail = (tool) => {
+    if (tool !== "run_update") return undefined;
+    sent++;
+    const lines = readFileSync(join(log.dir, "live.jsonl"), "utf8").split("\n").filter(Boolean).length;
+    if (lines < sent) early.push(`update ${sent} was sent with ${lines} line(s) on disk`);
+    return undefined;
+  };
+  await Promise.all(["a", "b", "c", "d", "e", "f"].map((t) => live.update(progress(t))));
+  expect(sent).toBe(6);
+  expect(early).toEqual([]);
+  expect(texts()).toEqual(["a", "b", "c", "d", "e", "f"]);
 });

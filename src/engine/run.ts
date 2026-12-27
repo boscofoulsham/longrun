@@ -352,11 +352,15 @@ export class Engine {
     await this.save();
   }
 
-  /** A run that ended while the memory server was away: tell it now. */
+  /** A run that ended while the memory server was away, or was killed before it had said so: put it right now. */
   private async catchUp(s: RunState): Promise<void> {
-    if (!(await stat(join(this.d.log.dir, "live.jsonl")).catch(() => null))) return;
-    await this.openLive(s.title);
-    if (!this.record?.waiting()) return;
+    const changed = async (name: string): Promise<number> => (await stat(join(this.d.log.dir, name)).catch(() => null))?.mtimeMs ?? 0;
+    const unreported = (await changed("report.md")) < (await changed("events.jsonl")); // the report is written after the ending
+    if ((await changed("live.jsonl")) > 0) {
+      await this.openLive(s.title);
+      await this.record?.ended(s.status === "done" ? "done" : "failed", s.result ?? "");
+    }
+    if (!this.record?.waiting() && !unreported) return;
     await this.settleLive();
     await this.writeReport();
     await this.save();
@@ -723,9 +727,7 @@ export class Engine {
     }
     await this.writeReport(); // now, in case longrun is killed while it waits for the server
     const before = this.liveWarnings();
-    if (status === "done") await this.record?.update({ event: { kind: "handback", text: result } });
-    if (status === "done") await this.record?.finish("done", result);
-    else if (status === "failed" || status === "cancelled") await this.record?.finish("failed", result);
+    if (status === "done" || status === "failed" || status === "cancelled") await this.record?.ended(status === "done" ? "done" : "failed", result);
     else await this.live("needs_you", { question: result, options: [`longrun resume ${this.d.log.id}`, `longrun status ${this.d.log.id}`], url: null });
     await this.settleLive();
     if (this.liveWarnings() !== before) await this.writeReport(); // the last updates are the ones that matter most

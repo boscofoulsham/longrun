@@ -64,7 +64,7 @@ src/cli.ts                   commands
 ## Rules
 
 - **The log is the truth.** State is a fold over `events.jsonl`. A step without `node.done` runs again after a crash.
-- **The live record is a queue, not a call.** An update is written to `live.jsonl` before it is sent, and stays there until the server has it. A lost answer is settled by reading the run's events back, so nothing is recorded twice. What never arrived is said in the terminal and the report.
+- **The live record is a queue, not a call.** An update is written to `live.jsonl` before it is sent, and stays there until the server has it. A run killed between logging its end and queuing it is put right by the next `resume`. A lost answer is settled by reading the run's events back, so nothing is recorded twice. What never arrived is said in the terminal and the report.
 - **Usage limit** (`limit`, `auth`): that lab rests until its reset time (default 60 minutes) and the same step goes on, in the same worktree with the work so far, on another lab's model. No lab left: wait if the budget allows, otherwise finish `paused`, resumable.
 - **Busy** (`transient`): wait and retry the same model, twice.
 - **Unknown is not zero, skipped is not passed.** A session that reports no usage is counted as unknown. A run whose claims nobody could check finishes `needs_you`, not `done`.

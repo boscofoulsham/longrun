@@ -297,3 +297,35 @@ it("finishes the run on the server though the first try failed, and reports it w
     await server.close();
   }
 });
+
+it.each(["before the ending was queued", "between the handback and the ending"])("a run killed %s is put right by resume", async (when) => {
+  const server = await startFakeCommonplace();
+  env = { ...env, COMMONPLACE_URL: server.url, COMMONPLACE_TOKEN: "x", NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" };
+  writeFileSync(join(top, "go"), "");
+  try {
+    const done = await withServer("Write two small files", "--yes");
+    expect(done.status, done.stderr).toBe(0);
+    const id = readdirSync(join(repo, ".longrun/runs"))[0]!;
+    // Put everything back to where kill -9 leaves it: the log says done, and nobody else has been told.
+    const lost = when.startsWith("before") ? 2 : 1;
+    const queue = readFileSync(join(folder(), "live.jsonl"), "utf8").trimEnd().split("\n").slice(0, -lost);
+    writeFileSync(join(folder(), "live.jsonl"), `${queue.join("\n")}\n`);
+    if (lost === 2) server.events.pop();
+    const place = JSON.parse(readFileSync(join(folder(), "live.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(folder(), "live.json"), JSON.stringify({ ...place, sent: queue.length, last: server.events.at(-1)!["id"] }));
+    Object.assign([...server.runs.values()][0]!, { status: "running", result: null });
+    rmSync(join(folder(), "report.md"));
+
+    const again = await withServer("resume", id);
+    expect(again.status, again.stderr).toBe(0);
+    expect([...server.runs.values()]).toEqual([expect.objectContaining({ status: "done", result: expect.stringMatching(/^Done/) })]);
+    expect(server.events.filter((e) => e["kind"] === "handback")).toHaveLength(1);
+    expect(readFileSync(join(folder(), "report.md"), "utf8")).toMatch(/Done/);
+
+    const [events, lines] = [server.events.length, readFileSync(join(folder(), "live.jsonl"), "utf8")];
+    expect((await withServer("resume", id)).status).toBe(0);
+    expect([server.events.length, readFileSync(join(folder(), "live.jsonl"), "utf8")]).toEqual([events, lines]);
+  } finally {
+    await server.close();
+  }
+});

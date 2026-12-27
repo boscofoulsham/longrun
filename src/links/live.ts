@@ -48,6 +48,8 @@ export class LiveRecord {
   private unsure: boolean;
   private restarted = false;
   private why = "";
+  /** The file ends in the half line of a process that was killed: the next update must not be glued to it. */
+  private torn = false;
   private work: Promise<void> = Promise.resolve();
 
   private constructor(to: Commonplace, log: RunLog, run: StartInput, entries: Entry[], place: Place, missing: string) {
@@ -58,7 +60,8 @@ export class LiveRecord {
   /** Reads what earlier processes left. Sends nothing. */
   static async open(to: Commonplace, log: RunLog, run: StartInput): Promise<LiveRecord> {
     const read = (name: string): Promise<string> => readFile(join(log.dir, name), "utf8").catch(() => "");
-    const entries = (await read(QUEUE)).split("\n").flatMap((line): Entry[] => {
+    const queue = await read(QUEUE);
+    const entries = queue.split("\n").flatMap((line): Entry[] => {
       try {
         return line ? [JSON.parse(line) as Entry] : [];
       } catch {
@@ -77,7 +80,19 @@ export class LiveRecord {
     } catch {
       // no record yet
     }
-    return new LiveRecord(to, log, run, entries, place, missing);
+    place.sent = Math.min(place.sent, entries.length); // a count beyond the lines would swallow the next update
+    const record = new LiveRecord(to, log, run, entries, place, missing);
+    record.torn = queue !== "" && !queue.endsWith("\n");
+    return record;
+  }
+
+  /** A run can be killed after its log says how it ended and before the ending is queued. Queues what is missing. */
+  async ended(status: "done" | "failed", result: string): Promise<void> {
+    const last = this.entries.at(-1);
+    if (last && "finish" in last && last.finish.status === status) return;
+    const handedBack = last && "change" in last && last.change.event?.kind === "handback";
+    if (status === "done" && !handedBack) await this.update({ event: { kind: "handback", text: result } });
+    await this.finish(status, result);
   }
 
   update(change: Change): Promise<void> {
@@ -105,7 +120,7 @@ export class LiveRecord {
     const { id, refused } = this.place;
     const out: string[] = [];
     const n = this.waiting();
-    const then = `Kept in ${join(this.log.dir, QUEUE)}; the next longrun approve or resume of this run sends it.`;
+    const then = `Kept in ${join(this.log.dir, QUEUE)}; the next longrun approve, or resume once it is approved, sends it.`;
     if (n > 0 && id === null) out.push(`this run is NOT on ${this.to.name}: ${this.why || "nothing was sent yet"}. It is recorded only on this machine. ${then}`);
     else if (n > 0) out.push(`${this.to.name} is behind: the last ${n} update(s) of this run did not arrive, so it may still show an old status (${this.why || "not sent yet"}). ${then}`);
     if (refused.length > 0) out.push(`${this.to.name} refused ${refused.length} update(s), which never arrived: ${refused.slice(0, 3).join("; ")}`);
@@ -119,8 +134,12 @@ export class LiveRecord {
 
   private add(entry: Entry): Promise<void> {
     const clean = scrub(entry);
-    this.entries.push(clean);
-    this.work = this.work.then(() => appendFile(join(this.log.dir, QUEUE), `${JSON.stringify(clean)}\n`));
+    // Counted only once it is on disk, so that nothing can be sent, or marked as sent, that a later process cannot read.
+    this.work = this.work.then(async () => {
+      await appendFile(join(this.log.dir, QUEUE), `${this.torn ? "\n" : ""}${JSON.stringify(clean)}\n`);
+      this.torn = false;
+      this.entries.push(clean);
+    });
     return this.flush();
   }
 
