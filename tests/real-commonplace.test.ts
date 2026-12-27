@@ -52,7 +52,7 @@ describe.skipIf(!DIR)("against the real commonplace code", () => {
     expect(id).toMatch(/^run_/);
     await c.update(id!, { needs: { question: "why ".repeat(600), options: Array<string>(12).fill("x".repeat(300)), url: null } });
     expect((await shown(id!)).run["status"]).toBe("needs_you");
-    const evidence = `\u001b[31mfailed\u001b[0m ${"log line ".repeat(2000)}`;
+    const evidence = `\u001b[31mfailed\u001b[0m ${'"quoted"\n'.repeat(2000)}`;
     await c.update(id!, { status: "checking", event: { kind: "check", text: "e".repeat(9000), data: { claim: "c", verdict: "refuted", evidence, checker: "command" } } });
     const token = ["ghp", "_", "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z0123"].join("");
     await c.update(id!, { event: { kind: "check", text: "leak", data: { claim: token, verdict: "unproven", evidence: "", checker: "command" } } });

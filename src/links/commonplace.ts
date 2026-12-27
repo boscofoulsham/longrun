@@ -41,7 +41,7 @@ function tidyLessons(lines: string[]): string[] {
 // ---------- what the server takes ----------
 
 // Its limits (docs/runs.md there). One value over a limit gets the whole update refused, so cut it rather than lose it.
-const MAX = { line: 200, agent: 100, text: 4000, question: 1000, options: 10, evidence: 5000, claim: 1500 };
+const MAX = { line: 200, agent: 100, text: 4000, question: 1000, options: 10, evidence: 5000, claim: 1500, data: 8000 };
 const WITHHELD = "Withheld by the server's privacy filter. See the report on the machine longrun ran on.";
 // eslint-disable-next-line no-control-regex
 const CONTROL = /\u001b\[[0-9;?]*[A-Za-z]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|[\uD800-\uDFFF]/gu;
@@ -60,8 +60,12 @@ function fitChange({ status, needs, event }: Change): Json {
     ...(event ? { event: { ...event, text: fit(event.text, MAX.text), ...(isObject(event.data) ? { data: fitData(event.data) } : {}) } } : {})
   };
 }
-const fitData = (data: Json): Json =>
-  Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === "string" ? fit(v, k === "evidence" ? MAX.evidence : MAX.claim) : v]));
+function fitData(data: Json): Json {
+  const out = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === "string" ? fit(v, k === "evidence" ? MAX.evidence : MAX.claim) : v]));
+  // The limit is on the JSON, where a quote or a line break counts twice.
+  while (JSON.stringify(out).length > MAX.data && String(out["evidence"] ?? "").length > 100) out["evidence"] = fit(String(out["evidence"]), Math.floor(String(out["evidence"]).length / 2));
+  return out;
+}
 /** The same change without the words the privacy filter disliked: the status and the verdict still get through. */
 function withoutWords({ status, needs, event }: Change): Change {
   const verdict = isObject(event?.data) ? event.data["verdict"] : undefined;
